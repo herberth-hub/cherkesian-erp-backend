@@ -2918,7 +2918,7 @@ const REL_FILTROS = {
   ops:{periodo:true, status:{label:'Status', opts:['aguardando_material','a_iniciar','em_corte','em_producao','em_faccao','concluido']}},
   nfs:{periodo:true, status:{label:'Status', opts:['pendente','autorizada','rejeitada','cancelada','simulada']}},
   clientes:{periodo:true},
-  receber:{periodo:true, status:{label:'Status', opts:['a_vencer','vencendo','vencida','pago']}},
+  receber:{periodo:true, cliente:true, status:{label:'Status', opts:['aberto','a_vencer','vencendo','vencida','pago']}},
   pagar:{periodo:true, status:{label:'Status', opts:['a_vencer','vencendo','vencida','pago']}},
   expedicoes:{periodo:true},
   compras:{periodo:true, status:{label:'Status', opts:['aguardando','recebida','cancelada']}},
@@ -2957,6 +2957,15 @@ async function relatorio(tipo){
   const empSel = emps.length?`<div class="mrow"><label class="fl">Empresa (CNPJ emissor)</label>
       <select id="rel_filial" class="inp"><option value="">— todas as empresas —</option>${emps.map(e=>`<option value="${e.id}">${esc(e.nome)}${e.cnpj?' · '+esc(e.cnpj):''}</option>`).join('')}</select>
       <div class="muted" style="font-size:10.5px;margin-top:3px">Em branco, o relatório junta todas as empresas num arquivo só.</div></div>`:'';
+  // Um cliente só: é o extrato que se manda para cobrar. Em branco, todos.
+  let cliSel='';
+  if(cfg.cliente){
+    let cls=[]; try{ cls=await api('/clientes'); }catch(_){ }
+    cls=(cls||[]).slice().sort((a,b)=>String(a.nome||'').localeCompare(String(b.nome||''),'pt-BR'));
+    cliSel=`<div class="mrow"><label class="fl">Cliente</label>
+      <select id="rel_cliente" class="inp"><option value="">— todos os clientes —</option>${cls.map(c=>'<option value="'+c.id+'">'+esc(c.nome||'')+(c.cnpjCpf?' · '+esc(c.cnpjCpf):'')+'</option>').join('')}</select>
+      <div class="muted" style="font-size:10.5px;margin-top:3px">Para o que um cliente deve: escolha o cliente, status "aberto" e limpe a competência.</div></div>`;
+  }
   const hoje=new Date(); const compAtual=hoje.getFullYear()+'-'+String(hoje.getMonth()+1).padStart(2,'0');
   const periodo = cfg.periodo ? `
     <div class="mrow"><label class="fl">${esc(cfg.periodoLabel||'Competência (mês)')}</label>
@@ -2969,7 +2978,7 @@ async function relatorio(tipo){
       <div class="muted" style="font-size:10.5px;margin-top:3px">Todos os XMLs autorizados do mês e da empresa escolhidos acima, num arquivo só. As canceladas vão numa pasta à parte.</div></div>` : '';
   openModal(`<h3>📄 Gerar relatório</h3>
     <p class="muted" style="font-size:12px;margin:-4px 0 10px">${temFiltro?'Escolha a empresa e a competência (em branco = tudo) e o formato.':'Escolha o formato do relatório.'}</p>
-    ${empSel}${periodo}${status}${colSel}${xmlBtn}
+    ${cliSel}${empSel}${periodo}${status}${colSel}${xmlBtn}
     <div class="mrow"><label class="fl">Formato do arquivo</label>
       <div style="display:flex;gap:8px">
         <button type="button" class="btn-primary" style="flex:1" onclick="APP.relGerar('${tipo}','pdf')">📄 Gerar PDF</button>
@@ -3004,6 +3013,7 @@ function relParams(){
   else { if(de) p.set('de',de); if(ate) p.set('ate',ate); }
   if(se && se.value) p.set('status',se.value);
   if(fi && fi.value) p.set('filialId',fi.value);
+  const cl=$('rel_cliente'); if(cl && cl.value) p.set('clienteId',cl.value);
   const cols=relColsEscolhidas(); if(cols) p.set('colunas',cols);
   return p;
 }
@@ -3017,7 +3027,7 @@ function relGerar(tipo, fmt){
 }
 // Pacote de XMLs da competência — o arquivo que a contabilidade pede todo mês.
 async function relXml(){
-  const p=relParams(); p.delete('status');
+  const p=relParams(); p.delete('status'); p.delete('clienteId');
   if(!p.get('comp') && !p.get('de')){ toast('Escolha a competência (ou um período) para baixar os XMLs.','err'); return; }
   toast('Montando o pacote de XMLs… pode levar alguns segundos.','ok');
   try{
@@ -14486,7 +14496,7 @@ function labExpHTML(d, rows, dataBR, vol, total, denso){
         <div class="ci"><span class="lbl">Código (BIP)</span><div class="bip">${esc(d.codBip)}</div>
           <span class="lbl">Lote tecido</span><div>${esc(d.lote||'—')}</div><span class="lbl">Peso</span><div>______ kg</div></div></div>
       <div class="resumowrap"><table class="resumo"><thead><tr><th>Peça</th><th>Descrição</th><th style="text-align:center">Grade</th><th style="text-align:right">Qt</th></tr></thead><tbody>${rows||'<tr><td colspan=4>—</td></tr>'}</tbody></table></div>
-      <div class="tot"><span>TOTAL DE PEÇAS</span><span>${d.totalPecas}</span></div>
+      <div class="tot"><span>TOTAL DE PEÇAS${d.previa?" · PRÉVIA (conferir)":""}</span><span>${d.totalPecas}</span></div>
       <div class="bc"><img src="${d.barcode}"><div class="bip">${esc(d.codBip)} · NF ${esc(d.nf||'—')} · VOL ${vol}/${total}</div></div>
     </div>
     <div class="foot">CONFERIR NO ATO DO RECEBIMENTO · INFORMAR DIVERGÊNCIAS</div>

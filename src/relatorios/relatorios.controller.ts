@@ -12,8 +12,8 @@ export class RelatoriosController {
   constructor(private readonly relatoriosService: RelatoriosService) {}
 
   /** Filtros comuns a PDF/Excel — `comp` (AAAA-MM) e `filialId` são o que a contabilidade usa. */
-  private filtros(de?: string, ate?: string, status?: string, filialId?: string, comp?: string, colunas?: string) {
-    return { de, ate, status, comp, colunas, filialId: filialId ? Number(filialId) : undefined };
+  private filtros(de?: string, ate?: string, status?: string, filialId?: string, comp?: string, colunas?: string, clienteId?: string) {
+    return { de, ate, status, comp, colunas, filialId: filialId ? Number(filialId) : undefined, clienteId: clienteId ? Number(clienteId) : undefined };
   }
 
   /** Empresas (CNPJs emissores) disponíveis para recortar o relatório. */
@@ -37,10 +37,11 @@ export class RelatoriosController {
     @Query('filialId') filialId: string | undefined,
     @Query('comp') comp: string | undefined,
     @Query('colunas') colunas: string | undefined,
+    @Query('clienteId') clienteId: string | undefined,
     @CurrentUser() user: AuthUser,
     @Res() res: Response,
   ) {
-    const { doc, nome } = await this.relatoriosService.gerar(tipo, user, this.filtros(de, ate, status, filialId, comp, colunas));
+    const { doc, nome } = await this.relatoriosService.gerar(tipo, user, this.filtros(de, ate, status, filialId, comp, colunas, clienteId));
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', `inline; filename="${nome}.pdf"`);
     doc.pipe(res);
@@ -56,10 +57,11 @@ export class RelatoriosController {
     @Query('filialId') filialId: string | undefined,
     @Query('comp') comp: string | undefined,
     @Query('colunas') colunas: string | undefined,
+    @Query('clienteId') clienteId: string | undefined,
     @CurrentUser() user: AuthUser,
     @Res() res: Response,
   ) {
-    const { buffer, nome } = await this.relatoriosService.xlsx(tipo, user, this.filtros(de, ate, status, filialId, comp, colunas));
+    const { buffer, nome } = await this.relatoriosService.xlsx(tipo, user, this.filtros(de, ate, status, filialId, comp, colunas, clienteId));
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
     res.setHeader('Content-Disposition', `attachment; filename="${nome}.xlsx"`);
     res.send(buffer);

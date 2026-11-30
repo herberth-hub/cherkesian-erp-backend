@@ -340,11 +340,47 @@ export class ExpedicoesService {
     const pedido = exp.pedidoId
       ? await this.prisma.pedido.findUnique({ where: { id: exp.pedidoId }, include: { itens: true, filial: true } })
       : null;
-    // Expedição parcial: usa o snapshot (exp.itens); senão, os itens do pedido.
-    const snap = exp.itens as Array<{ produtoId: number | null; descricao: string; quantidade: number; grade?: Record<string, number> | null }> | null;
-    const baseItens: Array<{ produtoId: number | null; descricao: string; quantidade: number; grade: unknown }> =
-      (snap && snap.length) ? snap.map((s) => ({ produtoId: s.produtoId ?? null, descricao: s.descricao, quantidade: s.quantidade, grade: s.grade ?? null }))
-        : (pedido?.itens ?? []).map((i) => ({ produtoId: i.produtoId, descricao: i.descricao, quantidade: i.quantidade, grade: i.grade }));
+    /**
+     * O que vai no volume, na ordem de confiança:
+     *  1) as CAIXAS montadas (peças bipadas — é o que está fisicamente no pacote);
+     *  2) o snapshot da expedição (exp.itens, gravado na parcial/faturamento);
+     *  3) só então o pedido — e aí a etiqueta sai marcada como PRÉVIA.
+     *
+     * Antes ia direto do snapshot para o pedido inteiro. Etiqueta impressa antes
+     * de faturar uma parcial saía com o pedido todo: a EXP-0191 (PV141) foi com
+     * 33 peças bipadas e NF de 33, mas a etiqueta dizia 41.
+     */
+    const snap = exp.itens as Array<{ produtoId: number | null; descricao: string; cor?: string | null; quantidade: number; grade?: Record<string, number> | null }> | null;
+    const caixasExp = (exp.caixas as Array<{ conteudo?: CaixaLinha[] }> | null) ?? [];
+    const linhasCaixa = caixasExp.flatMap((c) => c.conteudo ?? []).filter((l) => Number(l.qtd) > 0);
+    const refs: Array<{ produtoId: number | null; descricao: string; cor?: string | null }> =
+      [...(snap ?? []), ...((pedido?.itens ?? []) as Array<{ produtoId: number | null; descricao: string; cor?: string | null }>)];
+    const norm = (s: unknown) => String(s ?? '').trim().toUpperCase();
+    let previa = false;
+    let baseItens: Array<{ produtoId: number | null; descricao: string; quantidade: number; grade: unknown }>;
+    if (linhasCaixa.length) {
+      const grupos = new Map<string, { produtoId: number | null; descricao: string; quantidade: number; grade: Record<string, number> }>();
+      for (const l of linhasCaixa) {
+        const k = norm(l.descricao) + '|' + norm(l.cor);
+        let g = grupos.get(k);
+        if (!g) {
+          const ref = refs.find((r) => norm(r.descricao) === norm(l.descricao) && norm(r.cor) === norm(l.cor))
+            ?? refs.find((r) => norm(r.descricao) === norm(l.descricao));
+          // Com a cor: dois itens iguais em cores diferentes (polo branca × azul) não se confundem.
+          g = { produtoId: ref?.produtoId ?? null, descricao: l.cor ? `${l.descricao} · ${l.cor}` : l.descricao, quantidade: 0, grade: {} };
+          grupos.set(k, g);
+        }
+        const t = l.tamanho || 'UNICO';
+        g.grade[t] = (g.grade[t] ?? 0) + Number(l.qtd);
+        g.quantidade += Number(l.qtd);
+      }
+      baseItens = [...grupos.values()];
+    } else if (snap && snap.length) {
+      baseItens = snap.map((s) => ({ produtoId: s.produtoId ?? null, descricao: s.descricao, quantidade: s.quantidade, grade: s.grade ?? null }));
+    } else {
+      previa = true;
+      baseItens = (pedido?.itens ?? []).map((i) => ({ produtoId: i.produtoId, descricao: i.descricao, quantidade: i.quantidade, grade: i.grade }));
+    }
     const prodIds = baseItens.map((i) => i.produtoId).filter((x): x is number => !!x);
     const produtos = prodIds.length ? await this.prisma.produto.findMany({ where: { id: { in: prodIds } }, select: { id: true, codigo: true } }) : [];
     const codMap = new Map(produtos.map((p) => [p.id, p.codigo]));
@@ -380,6 +416,8 @@ export class ExpedicoesService {
       volumes: exp.volumes,
       itens,
       totalPecas,
+      // Sem caixas bipadas nem snapshot: conteúdo vem do pedido e pode não ser o do pacote.
+      previa,
       qr: 'data:image/png;base64,' + qr.toString('base64'),
       barcode: 'data:image/png;base64,' + barcode.toString('base64'),
     };

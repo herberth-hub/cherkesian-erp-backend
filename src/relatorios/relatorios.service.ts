@@ -6,6 +6,7 @@ import { novoDocumento, tabela, totalDestaque, money, dataBR, Pdf } from '../doc
 import { Workbook } from 'exceljs';
 import JSZip from 'jszip';
 import { NfeService } from '../nfe/nfe.service';
+import { calcularStatusTitulo } from '../financeiro/titulo-status.util';
 
 type Coluna = { titulo: string; largura: number; alinhamento?: 'left' | 'right' };
 export interface Filtros {
@@ -14,6 +15,8 @@ export interface Filtros {
   status?: string;
   /** CNPJ emissor. Sem ele o relatório sai com TODAS as empresas juntas. */
   filialId?: number;
+  /** Um cliente só (contas a receber): o extrato de quanto ele deve. */
+  clienteId?: number;
   /** Competência "AAAA-MM": preenche o período com o mês inteiro. */
   comp?: string;
   /**
@@ -85,7 +88,11 @@ function periodo(campo: string, f: Filtros): Record<string, unknown> {
 }
 /** Igualdade de status no campo indicado, se informado. */
 function statusEq(campo: string, f: Filtros): Record<string, unknown> {
-  return f.status ? { [campo]: f.status } : {};
+  if (!f.status) return {};
+  // "aberto" não é um status gravado: é tudo que ainda não foi pago
+  // (a vencer, vencendo e vencida). É o que se pede para cobrar um cliente.
+  if (f.status === 'aberto') return { [campo]: { not: 'pago' } };
+  return { [campo]: f.status };
 }
 /** Recorte por CNPJ emissor — é o que separa as empresas no relatório. */
 function filialEq(f: Filtros): Record<string, unknown> {
@@ -187,9 +194,10 @@ export class RelatoriosService {
     const total = bruto.total;
     const { colunas, linhas } = recortarColunas(bruto.colunas, bruto.linhas, f.colunas);
     const descFiltro = [
+      f.clienteNome ? `Cliente: ${f.clienteNome}` : '',
       f.empresaNome ? `Empresa: ${f.empresaNome}` : 'Empresa: TODAS',
       f.comp ? `Competência: ${f.comp}` : (f.de || f.ate ? `Período: ${f.de ? dataBR(f.de) : '…'} a ${f.ate ? dataBR(f.ate) : '…'}` : ''),
-      f.status ? `Status: ${f.status}` : '',
+      f.status ? `Status: ${f.status === 'aberto' ? 'em aberto (não pagos)' : f.status}` : '',
       // Quem lê precisa saber que está vendo um RECORTE, não o relatório inteiro.
       colunas.length < bruto.colunas.length ? `Colunas: ${colunas.map((c) => c.titulo).join(', ')}` : '',
     ].filter(Boolean).join('   ·   ');
@@ -218,8 +226,13 @@ export class RelatoriosService {
   }
 
   /** Aplica a competência sobre o período e resolve o nome da empresa escolhida. */
-  private async normalizar(filtros: Filtros, empresaId: number): Promise<Filtros & { empresaNome?: string; sufixo: string }> {
-    const f: Filtros & { empresaNome?: string; sufixo: string } = { ...filtros, sufixo: '' };
+  private async normalizar(filtros: Filtros, empresaId: number): Promise<Filtros & { empresaNome?: string; clienteNome?: string; sufixo: string }> {
+    const f: Filtros & { empresaNome?: string; clienteNome?: string; sufixo: string } = { ...filtros, sufixo: '' };
+    if (f.clienteId) {
+      const cli = await this.prisma.cliente.findFirst({ where: { id: Number(f.clienteId), empresaId }, select: { nome: true, cnpjCpf: true } });
+      if (!cli) throw new NotFoundException('Cliente não encontrado.');
+      f.clienteNome = cli.cnpjCpf ? `${cli.nome} (${cli.cnpjCpf})` : cli.nome;
+    }
     if (f.comp) {
       const p = periodoDaCompetencia(f.comp);
       if (p.de) { f.de = p.de; f.ate = p.ate; } else delete f.comp;
@@ -231,7 +244,7 @@ export class RelatoriosService {
     }
     // Nome do arquivo: a contadora baixa vários e precisa diferenciar sem abrir.
     const slug = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^A-Za-z0-9]+/g, '-').replace(/^-|-$/g, '').toLowerCase().slice(0, 28);
-    f.sufixo = [f.empresaNome ? slug(f.empresaNome) : '', f.comp || ''].filter(Boolean).join('-');
+    f.sufixo = [f.clienteNome ? slug(f.clienteNome) : '', f.empresaNome ? slug(f.empresaNome) : '', f.comp || ''].filter(Boolean).join('-');
     return f;
   }
 
@@ -601,19 +614,48 @@ export class RelatoriosService {
         area: 'receber',
         titulo: 'Relatório de Contas a Receber',
         build: async (empresaId, f) => {
-          const regs = await this.prisma.contaReceber.findMany({ where: { empresaId, ...filialEq(f), ...periodo('vencimento', f), ...statusEq('status', f) }, orderBy: { vencimento: 'asc' }, take: 500 });
+          // O status GRAVADO envelhece: um título de 31/10 ainda dizia "a_vencer" em
+          // 30/11, enquanto a tela mostrava "vencida". O relatório usa o status do
+          // dia (mesma regra da tela) — para mostrar e para filtrar.
+          const dia = ['a_vencer', 'vencendo', 'vencida'].includes(f.status ?? '') ? f.status : undefined;
+          const filtroStatus = dia ? { status: { not: 'pago' as const } } : statusEq('status', f);
+          const brutos = await this.prisma.contaReceber.findMany({
+            where: { empresaId, ...filialEq(f), ...(f.clienteId ? { clienteId: Number(f.clienteId) } : {}), ...periodo('vencimento', f), ...filtroStatus },
+            orderBy: { vencimento: 'asc' },
+            take: 2000,
+          });
+          const regs = brutos
+            .map((c) => ({ ...c, status: calcularStatusTitulo(c.valor, c.pago, c.vencimento) }))
+            .filter((c) => !dia || c.status === dia)
+            .slice(0, 500);
+          // Título sem o nome do cliente e sem a NF não serve para cobrar ninguém.
+          // ContaReceber não tem relação declarada com Cliente/NotaFiscal: busca em lote.
+          const clis = await this.prisma.cliente.findMany({ where: { id: { in: [...new Set(regs.map((c) => c.clienteId))] } }, select: { id: true, nome: true, fantasia: true } });
+          const nomeCli = new Map(clis.map((c) => [c.id, c.fantasia || c.nome]));
+          const nfIds = [...new Set(regs.map((c) => c.notaFiscalId).filter((x): x is number => !!x))];
+          const nfs = nfIds.length ? await this.prisma.notaFiscal.findMany({ where: { id: { in: nfIds } }, select: { id: true, numero: true } }) : [];
+          const numNf = new Map(nfs.map((x) => [x.id, x.numero]));
           const aberto = regs.filter((c) => c.status !== 'pago').reduce((s, c) => s + (n(c.valor) - n(c.pago)), 0);
           const totJuros = regs.reduce((s, c) => s + n(c.juros), 0);
+          // Oito colunas num A4 em pé: sem o "R$" em cada célula (vai no título) o
+          // valor e a data cabem numa linha só — com ele, quebravam no meio.
+          const num = (v: unknown) => n(v).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
           return {
             colunas: [
-              { titulo: 'Vencimento', largura: 85 },
-              { titulo: 'Valor', largura: 92, alinhamento: 'right' },
-              { titulo: 'Pago', largura: 92, alinhamento: 'right' },
-              { titulo: 'Juros', largura: 82, alinhamento: 'right' },
-              { titulo: 'Saldo', largura: 92, alinhamento: 'right' },
-              { titulo: 'Status', largura: 80 },
+              { titulo: 'Cliente', largura: 104 },
+              { titulo: 'NF / Doc.', largura: 54 },
+              { titulo: 'Venc.', largura: 60 },
+              { titulo: 'Valor R$', largura: 56, alinhamento: 'right' },
+              { titulo: 'Pago R$', largura: 55, alinhamento: 'right' },
+              { titulo: 'Juros R$', largura: 42, alinhamento: 'right' },
+              { titulo: 'Saldo R$', largura: 56, alinhamento: 'right' },
+              { titulo: 'Status', largura: 60 },
             ],
-            linhas: regs.map((c) => [dataBR(c.vencimento), money(c.valor), money(c.pago), money(c.juros), money(n(c.valor) - n(c.pago)), c.status]),
+            linhas: regs.map((c) => [
+              nomeCli.get(c.clienteId) ?? `Cliente ${c.clienteId}`,
+              (c.notaFiscalId ? numNf.get(c.notaFiscalId) : null) ?? c.documento ?? '—',
+              dataBR(c.vencimento), num(c.valor), num(c.pago), num(c.juros), num(n(c.valor) - n(c.pago)), c.status.replace('_', ' '),
+            ]),
             total: { rotulo: `Saldo a receber (aberto)${totJuros > 0 ? ` · Juros recebidos ${money(totJuros)}` : ''}`, valor: money(aberto) },
           };
         },
