@@ -402,6 +402,14 @@ export class ExtratoService {
       });
   }
 
+  /** A API do Cora desta conta, para emitir e consultar boletos. */
+  async coraDaConta(contaBancariaId: number, empresaId: number): Promise<CoraFonte> {
+    const conta = await this.prisma.contaBancaria.findFirst({ where: { id: contaBancariaId, empresaId }, include: { filial: { select: { cnpj: true } } } });
+    if (!conta) throw new NotFoundException('Conta bancária não encontrada.');
+    if (!(String(conta.codigoBanco ?? '') === '403' || /cora/i.test(conta.banco))) throw new BadRequestException(`A conta ${conta.banco} não é do Cora.`);
+    return this.fonteDaConta(conta) as CoraFonte;
+  }
+
   /**
    * Qual API atende esta conta. Hoje só o Cora — Santander e Bradesco entram
    * aqui quando o convênio sair, sem mexer em mais nada.

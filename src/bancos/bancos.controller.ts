@@ -1,6 +1,7 @@
 import { BadRequestException, Body, Controller, Get, Param, ParseIntPipe, Post, Query, Res, StreamableFile } from '@nestjs/common';
 import { Response } from 'express';
 import { BancosService } from './bancos.service';
+import { BoletoCoraService } from './boleto-cora.service';
 import { GerarRemessaDto, ProcessarRetornoDto } from './dto/bancos.dto';
 import { Areas } from '../common/decorators/acesso.decorator';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
@@ -10,7 +11,7 @@ import { AuthUser } from '../auth/auth.types';
 @Areas('receber')
 @Controller('bancos')
 export class BancosController {
-  constructor(private readonly bancos: BancosService) {}
+  constructor(private readonly bancos: BancosService, private readonly cora: BoletoCoraService) {}
 
   @Get('contas')
   contas(@CurrentUser() user: AuthUser) {
@@ -77,6 +78,19 @@ export class BancosController {
     @CurrentUser() user: AuthUser,
   ) {
     return this.bancos.enviarBoletoPorEmail(contaReceberId, user.empresaId, dto?.email, dto?.copiaPara);
+  }
+
+  /** Emite o boleto do título pela API do Cora (sem remessa; baixa automática). */
+  @Post('boletos/:contaReceberId/cora')
+  emitirCora(@Param('contaReceberId', ParseIntPipe) contaReceberId: number, @Body() dto: { contaBancariaId: number }, @CurrentUser() user: AuthUser) {
+    if (!Number(dto?.contaBancariaId)) throw new BadRequestException('Informe a conta Cora (contaBancariaId).');
+    return this.cora.emitir(contaReceberId, user.empresaId, Number(dto.contaBancariaId), user.usuario);
+  }
+
+  /** Consulta agora os boletos do Cora em aberto e baixa os pagos (o mesmo que roda sozinho a cada 30 min). */
+  @Post('boletos/cora/sincronizar')
+  sincronizarCora(@CurrentUser() user: AuthUser) {
+    return this.cora.sincronizar(user.empresaId);
   }
 
   @Get('boletos/:contaReceberId/pdf')

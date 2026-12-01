@@ -134,6 +134,20 @@ export function oQueFalta(env: NodeJS.ProcessEnv = process.env, cnpj?: string | 
 
 type Resposta = { status: number; corpo: string };
 
+/** O boleto como a API do Cora devolve (só o que o ERP usa). Valores em centavos. */
+export interface CoraCobranca {
+  id: string;
+  status: string; // DRAFT | OPEN | IN_PAYMENT | PAID | LATE | CANCELLED
+  code?: string | null;
+  total_amount?: number;
+  total_paid?: number | null;
+  occurrence_date?: string | null;
+  payment_terms?: { due_date?: string };
+  payment_options?: { bank_slip?: { barcode?: string; digitable?: string; our_number?: string; url?: string; registered?: boolean } };
+  payments?: Array<{ id?: string; total_paid?: number; finalized_at?: string; method?: string }>;
+  pix?: { emv?: string };
+}
+
 export class CoraFonte implements FonteExtratoApi {
   readonly nome = 'Cora';
   private readonly base: string;
@@ -184,9 +198,26 @@ export class CoraFonte implements FonteExtratoApi {
     return this.token.valor;
   }
 
-  private async autenticado(metodo: 'GET', caminho: string): Promise<Resposta> {
+  private async autenticado(metodo: 'GET' | 'POST', caminho: string, corpo: string | null = null, extra: Record<string, string> = {}): Promise<Resposta> {
     const token = await this.autenticar();
-    return this.http(metodo, caminho, null, { Authorization: `Bearer ${token}`, Accept: 'application/json' });
+    return this.http(metodo, caminho, corpo, { Authorization: `Bearer ${token}`, Accept: 'application/json', ...extra });
+  }
+
+  /**
+   * Emite um boleto (com PIX) na conta. `chave` é a Idempotency-Key (UUID):
+   * repetir a mesma chave devolve o mesmo boleto em vez de criar outro.
+   */
+  async emitirCobranca(corpo: Record<string, unknown>, chave: string): Promise<CoraCobranca> {
+    const r = await this.autenticado('POST', '/v2/invoices/', JSON.stringify(corpo), { 'Content-Type': 'application/json', 'Idempotency-Key': chave });
+    if (r.status < 200 || r.status >= 300) throw new Error(`Cora recusou a emissão do boleto (HTTP ${r.status}): ${r.corpo.slice(0, 300)}`);
+    try { return JSON.parse(r.corpo) as CoraCobranca; } catch { throw new Error('Cora devolveu um boleto que não é JSON.'); }
+  }
+
+  /** Situação atual de um boleto emitido na conta (OPEN, PAID, CANCELLED…). */
+  async consultarCobranca(id: string): Promise<CoraCobranca> {
+    const r = await this.autenticado('GET', `/v2/invoices/${encodeURIComponent(id)}`);
+    if (r.status !== 200) throw new Error(`Cora recusou a consulta do boleto ${id} (HTTP ${r.status}).`);
+    try { return JSON.parse(r.corpo) as CoraCobranca; } catch { throw new Error('Cora devolveu um boleto que não é JSON.'); }
   }
 
   private http(metodo: string, caminho: string, corpo: string | null, headers: Record<string, string>): Promise<Resposta> {

@@ -8,6 +8,7 @@ import {
   LIQUIDACOES, BAIXAS, REJEICOES, dvNossoNumeroSantander,
 } from './cnab/santander240';
 import { gerarBoletoPdf } from './boleto-pdf';
+import { baixarUrl } from './boleto-cora.service';
 
 const dig = (s: unknown) => String(s ?? '').replace(/\D/g, '');
 
@@ -318,6 +319,12 @@ export class BancosService {
       include: { contaReceber: true, contaBancaria: { include: { filial: true } } },
     });
     if (!b) throw new NotFoundException('Este título ainda não tem boleto — gere a remessa primeiro.');
+    // Boleto do Cora: o PDF oficial é o do banco (com o QR do PIX); o desenho
+    // abaixo é o do Santander e não serve para ele.
+    if (b.provedor === 'cora') {
+      if (!b.pdfUrl) throw new NotFoundException('O Cora não informou o PDF deste boleto.');
+      return { content: await baixarUrl(b.pdfUrl), filename: `boleto-cora-${b.nossoNumero}.pdf`, contentType: 'application/pdf' };
+    }
     const cli = await this.prisma.cliente.findUnique({ where: { id: b.contaReceber.clienteId } });
     if (!cli) throw new NotFoundException('Cliente (pagador) do título não encontrado.');
     const c = b.contaBancaria, f = c.filial;

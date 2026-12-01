@@ -3,6 +3,7 @@ import { BancosController } from './bancos.controller';
 import { BancosService } from './bancos.service';
 import { ExtratoController } from './extrato/extrato.controller';
 import { ExtratoService } from './extrato/extrato.service';
+import { BoletoCoraService } from './boleto-cora.service';
 import { FinanceiroModule } from '../financeiro/financeiro.module';
 import { EmailModule } from '../email/email.module';
 
@@ -13,7 +14,7 @@ import { EmailModule } from '../email/email.module';
 @Module({
   imports: [FinanceiroModule, EmailModule],
   controllers: [BancosController, ExtratoController],
-  providers: [BancosService, ExtratoService],
-  exports: [BancosService, ExtratoService],
+  providers: [BancosService, ExtratoService, BoletoCoraService],
+  exports: [BancosService, ExtratoService, BoletoCoraService],
 })
 export class BancosModule {}

@@ -321,12 +321,20 @@ model Boleto {
   pagoEm          DateTime?
   ocorrencia      String?  // último código/descrição do retorno (ex.: "06 Liquidação")
   motivoRejeicao  String?
+  /// Quem registra e informa o pagamento: "cnab" (remessa/retorno) ou "cora" (API).
+  provedor        String   @default("cnab")
+  /// Id do boleto no banco (Cora: inv_...). É por ele que o pagamento é consultado.
+  externoId       String?
+  /// PDF oficial do banco (Cora) — o ERP não redesenha boleto de outro banco.
+  pdfUrl          String?
+  pixCopiaCola    String?
   criadoEm        DateTime @default(now())
   criadoPor       String?
 
   @@unique([contaBancariaId, nossoNumero])
   @@index([empresaId, status])
   @@index([contaReceberId])
+  @@index([provedor, status])
 }
 
 /// Arquivo de remessa (CNAB) gerado pelo ERP para o usuário subir no banco.
