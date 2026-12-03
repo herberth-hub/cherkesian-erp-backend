@@ -4444,10 +4444,20 @@ const REC_UN = u => { const s=String(u||'').trim().toUpperCase().replace(/[.\s]/
   if(['UN','UND','UNID','UNIDADE','UNIDADES','PC','PÇ','PCS','PECA','PEÇA'].includes(s)) return 'UN';
   return s; };
 function recKgPorMetro(m){ const L=Number(m&&m.largura||0), G=Number(m&&m.gramatura||0); return (L>0&&G>0)?(L*G)/1000:null; }
-function recCustoLinha(cs){
+/**
+ * Custo de UMA linha da BOM, já convertido metro↔quilo.
+ *
+ * `over` é o que está DIGITADO na tela e ainda não foi gravado
+ * ({quantidade, unidade, custo}). É o que deixa a conta reagir a cada tecla sem
+ * salvar nada: a linha é recalculada com o valor da tela, não com o do banco.
+ */
+function recCustoLinha(cs, over){
   const m = recMat(cs.materialId);
-  const qtd = Number(cs.quantidade||0), custo = Number((m&&m.custo)||0);
-  const unRec = REC_UN(cs.unidade), unMat = REC_UN(m&&m.unidade);
+  const o = over||{};
+  const unTxt = (o.unidade!=null?o.unidade:cs.unidade);
+  const qtd = Number((o.quantidade!=null?o.quantidade:cs.quantidade)||0);
+  const custo = Number((o.custo!=null?o.custo:((m&&m.custo)||0))||0);
+  const unRec = REC_UN(unTxt), unMat = REC_UN(m&&m.unidade);
   const suspeito = ((unRec==='M'||unRec==='KG') && qtd>=20)
     ? `${qtd} ${unRec==='M'?'metros':'quilos'} por peça. Veja se não é centímetro ou grama digitado no campo de metro/quilo.` : null;
   const nada = (aviso)=>({subtotal:null, qtdConv:null, unCusto:unMat||unRec, fator:null, aviso, suspeito});
@@ -4464,11 +4474,67 @@ function recCustoLinha(cs){
   }
   if(unRec==='G' && unMat==='KG') return {subtotal:(qtd/1000)*custo, qtdConv:qtd/1000, unCusto:'KG', fator:0.001, aviso:null, suspeito};
   if(unRec==='KG' && unMat==='G') return {subtotal:(qtd*1000)*custo, qtdConv:qtd*1000, unCusto:'G', fator:1000, aviso:null, suspeito};
-  return nada(`A receita está em "${cs.unidade}" e o material é cobrado em "${m.unidade}". Acerte a unidade de um dos dois.`);
+  return nada(`A receita está em "${unTxt}" e o material é cobrado em "${m.unidade}". Acerte a unidade de um dos dois.`);
+}
+function recSubHtml(L){
+  return L.subtotal==null
+    ? `<span class="muted" style="font-size:11px">—</span>`
+    : `<b>${money(L.subtotal)}</b>${L.fator!==1?`<br><span class="muted" style="font-size:10px">${L.qtdConv.toFixed(3)} ${esc(L.unCusto)}</span>`:''}`;
+}
+/**
+ * PRÉVIA AO VIVO DA RECEITA.
+ *
+ * Mexeu na quantidade, na unidade ou no custo: subtotal, conversão, avisos,
+ * total de material e o fechamento de custo refazem a conta na hora, lendo os
+ * campos como estão na tela. Nada é gravado e o modal NÃO é redesenhado — se
+ * fosse, o cursor saltava para fora do campo no meio da digitação.
+ *
+ * O que está na tela e ainda não foi salvo aparece marcado ao lado do 💾: o
+ * número de cima é simulação até você salvar a linha.
+ */
+function recPrevia(cid){
+  const R=window.__REC; if(!R) return;
+  const cs=(R.consumos||[]).find(x=>x.id===cid); if(!cs) return;
+  const num=(v)=>{ const n=Number(String(v==null?'':v).replace(',','.')); return isNaN(n)?0:n; };
+  const over={};
+  const eq=document.getElementById('qt_'+cid); if(eq) over.quantidade=num(eq.value);
+  // Campo de unidade vazio é meio da digitação, não uma escolha: segue valendo
+  // a unidade gravada, senão a conta pula de valor enquanto ele apaga "m".
+  const eu=document.getElementById('un_'+cid); if(eu && String(eu.value).trim()!=='') over.unidade=eu.value;
+  const ec=document.getElementById('cu_'+cid); if(ec && String(ec.value).trim()!=='') over.custo=num(ec.value);
+  R.previa=R.previa||{}; R.previa[cid]=over;
+  recPintarValores();
+}
+function recPintarValores(){
+  const R=window.__REC; if(!R) return;
+  const prev=R.previa||{};
+  let tot=0, nPend=0;
+  (R.consumos||[]).forEach(cs=>{
+    const o=prev[cs.id];
+    const L=recCustoLinha(cs,o);
+    if(L.subtotal==null) nPend++; else tot+=L.subtotal;
+    const td=document.getElementById('sub_'+cs.id); if(td) td.innerHTML=recSubHtml(L);
+    const tr=document.getElementById('avi_'+cs.id);
+    if(tr){ const t=L.aviso||L.suspeito; tr.style.display=t?'':'none'; const c=tr.firstElementChild; if(c) c.innerHTML=t?('⚠ '+esc(t)):''; }
+    const d=document.getElementById('dirty_'+cs.id);
+    if(d){ const mt=recMat(cs.materialId);
+      const muda = !!o && ((o.quantidade!=null && Number(o.quantidade)!==Number(cs.quantidade||0))
+        || (o.unidade!=null && String(o.unidade).trim()!==String(cs.unidade||'').trim())
+        || (o.custo!=null && mt && Number(o.custo.toFixed?o.custo.toFixed(2):o.custo)!==Number(Number(mt.custo||0).toFixed(2))));
+      d.style.display = muda?'':'none'; }
+  });
+  const et=document.getElementById('rec_tot'); if(et) et.textContent=money(tot);
+  const ep=document.getElementById('rec_pend');
+  if(ep){ ep.style.display=nPend?'':'none'; ep.textContent='incompleto · '+nPend+' linha(s) sem conversão'; }
+  const custoAplic=(R.aplicacoes||[]).reduce((s,a)=>s+(Number(a.custo)||0),0);
+  const aplicSemPreco=(R.aplicacoes||[]).filter(a=>!(Number(a.custo)>0)).length;
+  const ef=document.getElementById('rec_fech');
+  if(ef) ef.innerHTML=recFechamentoCusto(tot, custoAplic, nPend, aplicSemPreco);
 }
 function recProdName(pid){ const p=(window.__REC.produtos||[]).find(x=>x.id===pid)|| (window.__REC.prod.id===pid?window.__REC.prod:null); return p?(p.codigo+' · '+p.descricao):('#'+pid); }
 function renderReceita(){
   const R=window.__REC; if(!R) return;
+  R.previa={}; // o modal é redesenhado a partir do que está GRAVADO: a simulação da tela morre aqui
   const verR$ = recVeValores();
   const isConj = (R.componentes&&R.componentes.length)>0;
   // ----- Linhas de material (BOM) -----
@@ -4484,20 +4550,22 @@ function renderReceita(){
       </td></tr>` : '';
     const mat = recMat(cs.materialId);
     const L = recCustoLinha(cs);
-    const subCel = L.subtotal==null
-      ? `<span class="muted" style="font-size:11px">—</span>`
-      : `<b>${money(L.subtotal)}</b>${L.fator!==1?`<br><span class="muted" style="font-size:10px">${L.qtdConv.toFixed(3)} ${esc(L.unCusto)}</span>`:''}`;
-    const avisoRow = (L.aviso||L.suspeito) ? `<tr><td colspan="7" style="background:#fff7ed;border-top:1px solid #f3dcc0;padding:6px 10px;font-size:11.5px;color:#8a5a1b">⚠ ${esc(L.aviso||L.suspeito)}</td></tr>` : '';
+    const subCel = recSubHtml(L);
+    // A linha de aviso existe sempre (escondida quando não há nada a dizer):
+    // assim a prévia só liga/desliga a visibilidade, sem remexer na tabela.
+    const avisoTxt = L.aviso||L.suspeito;
+    const avisoRow = `<tr id="avi_${cs.id}" style="${avisoTxt?'':'display:none'}"><td colspan="7" style="background:#fff7ed;border-top:1px solid #f3dcc0;padding:6px 10px;font-size:11.5px;color:#8a5a1b">${avisoTxt?'⚠ '+esc(avisoTxt):''}</td></tr>`;
     return `<tr>
         <td style="padding:6px 8px;border-top:1px solid #eee"><span class="mono gold">${esc(recMatName(cs.materialId).split(' · ')[0])}</span> ${esc((recMatName(cs.materialId).split(' · ')[1])||'')}</td>
-        <td style="padding:4px 8px;border-top:1px solid #eee;text-align:right"><input class="inp" id="qt_${cs.id}" type="number" step="0.0001" min="0" onwheel="this.blur()" value="${esc(String(cs.quantidade))}" style="width:88px;text-align:right;padding:5px 6px;font-size:12px"></td>
-        <td style="padding:4px 8px;border-top:1px solid #eee"><input class="inp" id="un_${cs.id}" value="${esc(cs.unidade)}" style="width:56px;padding:5px 6px;font-size:12px"></td>
+        <td style="padding:4px 8px;border-top:1px solid #eee;text-align:right"><input class="inp" id="qt_${cs.id}" type="number" step="0.0001" min="0" onwheel="this.blur()" oninput="APP.recPrevia(${cs.id})" value="${esc(String(cs.quantidade))}" style="width:88px;text-align:right;padding:5px 6px;font-size:12px"></td>
+        <td style="padding:4px 8px;border-top:1px solid #eee"><input class="inp" id="un_${cs.id}" oninput="APP.recPrevia(${cs.id})" value="${esc(cs.unidade)}" style="width:56px;padding:5px 6px;font-size:12px"></td>
         ${verR$?`<td style="padding:4px 8px;border-top:1px solid #eee;text-align:right">
-          ${mat?`<input class="inp" id="cu_${cs.id}" type="number" step="0.01" min="0" onwheel="this.blur()" value="${esc(String(Number(mat.custo||0).toFixed(2)))}" onchange="APP.recSalvarCusto(${cs.id})" title="Preço de compra do material. Salvar aqui muda a ficha do material — vale para TODOS os produtos que o usam." style="width:86px;text-align:right;padding:5px 6px;font-size:12px">
+          ${mat?`<input class="inp" id="cu_${cs.id}" type="number" step="0.01" min="0" onwheel="this.blur()" oninput="APP.recPrevia(${cs.id})" value="${esc(String(Number(mat.custo||0).toFixed(2)))}" onchange="APP.recSalvarCusto(${cs.id})" title="Preço de compra do material. Salvar aqui muda a ficha do material — vale para TODOS os produtos que o usam." style="width:86px;text-align:right;padding:5px 6px;font-size:12px">
             <div class="muted" style="font-size:10px;margin-top:2px">R$ / ${esc(mat.unidade||'un')}</div>`:'<span class="muted" style="font-size:11px">—</span>'}</td>
-        <td style="padding:6px 8px;border-top:1px solid #eee;text-align:right">${subCel}</td>`:''}
+        <td id="sub_${cs.id}" style="padding:6px 8px;border-top:1px solid #eee;text-align:right">${subCel}</td>`:''}
         <td style="padding:6px 8px;border-top:1px solid #eee;text-align:center">${temPT?'<span class="pill green" style="font-size:10px">'+Object.keys(pt).length+' tam.</span>':'<span class="muted" style="font-size:11px">—</span>'}</td>
         <td style="padding:6px 8px;border-top:1px solid #eee;white-space:nowrap;text-align:right">
+          <span id="dirty_${cs.id}" class="pill" style="display:none;background:#fff2d8;color:#8a5a1b;font-size:10px;margin-right:4px" title="O valor na tela ainda não foi gravado — clique no 💾">não salvo</span>
           <button class="btn-sm" onclick="APP.recSalvarLinha(${cs.id})">💾</button>
           <button class="btn-sm" onclick="APP.recToggle(${aberto?0:cs.id})">📐 tam.</button>
           <button class="btn-sm" style="color:#c14a34" onclick="APP.recRemover(${cs.id})">✕</button>
@@ -4546,8 +4614,8 @@ function renderReceita(){
     <div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:13px;background:#fff;border:1px solid #e7e3d8;border-radius:10px;overflow:hidden">
       <thead><tr><th style="text-align:left;padding:7px 8px;background:#F4F2ED;font-size:11px">Material</th><th style="text-align:right;padding:7px 8px;background:#F4F2ED;font-size:11px">Qtd base</th><th style="text-align:left;padding:7px 8px;background:#F4F2ED;font-size:11px">Un.</th>${verR$?'<th style="text-align:right;padding:7px 8px;background:#F4F2ED;font-size:11px">Custo un.</th><th style="text-align:right;padding:7px 8px;background:#F4F2ED;font-size:11px">Subtotal</th>':''}<th style="text-align:center;padding:7px 8px;background:#F4F2ED;font-size:11px">Por tam.</th><th style="background:#F4F2ED"></th></tr></thead>
       <tbody>${bomRows||`<tr><td colspan="${verR$?7:5}" style="padding:8px;text-align:center;color:#999">Sem materiais na receita.</td></tr>`}</tbody></table></div>
-    ${verR$?`<div style="margin-top:6px;font-size:12px">Custo de material (qtd base): <b style="font-size:14px">${money(custoTot)}</b>
-      ${nPend?`<span class="pill" style="background:#fff2d8;color:#8a5a1b;font-size:10px;margin-left:6px">incompleto · ${nPend} linha(s) sem conversão</span>`:''}
+    ${verR$?`<div style="margin-top:6px;font-size:12px">Custo de material (qtd base): <b id="rec_tot" style="font-size:14px">${money(custoTot)}</b>
+      <span id="rec_pend" class="pill" style="background:#fff2d8;color:#8a5a1b;font-size:10px;margin-left:6px;${nPend?'':'display:none'}">incompleto · ${nPend} linha(s) sem conversão</span>
       <div class="muted" style="font-size:11px;margin-top:2px">Tecido comprado por quilo e consumido em metro é convertido pela ficha do material (largura × gramatura). O custo unitário é o preço de compra — editar aqui muda a ficha do material.</div></div>`:''}
     <div style="display:flex;gap:6px;align-items:end;margin-top:8px">
       <div style="flex:1"><label class="fl">Adicionar material</label><input id="rec_mat" class="inp" list="rec_mats" placeholder="digite código ou descrição…"><datalist id="rec_mats">${matOpts}</datalist></div>
@@ -4572,7 +4640,7 @@ function renderReceita(){
     </div>
     <div style="margin-top:6px"><button class="btn-primary" onclick="APP.recAplicSalvar()">Salvar aplicações</button></div>
 
-    ${verR$?recFechamentoCusto(custoTot, custoAplic, nPend, aplicSemPreco):''}
+    ${verR$?`<div id="rec_fech">${recFechamentoCusto(custoTot, custoAplic, nPend, aplicSemPreco)}</div>`:''}
 
     <div class="mactions"><button class="btn-primary" onclick="APP.closeModal()">Fechar</button></div>`);
 }
@@ -18282,7 +18350,7 @@ window.APP = {
   mkPalette, mkPickBase, mkAddCamada, mkDown, mkCtrl, mkSize, mkCor, mkFrente, mkTras, mkDel, mkLogoUpload, mkNovo, mkLoad, mkSave, mkImprimir,
   viewSGQ, sgqVideo, sgqConcluir, sgqDesmarcar, sgqDelDoc, sgqFormDoc, sgqSaveDoc, sgqFormManual, sgqSaveManual, sgqImprimir,
   closeModal, _winMin, _winClose, _winRestore, _winMax, viewRepresentantes, repMover, formCliente, saveCliente, cliFiltrar, cliUniAdd, cliUniDel, buscarCnpjCliente, nfeCompletarCliente, buscarCnpjUnidade, buscarCepUnidade, buscarCnpjFilial, buscarCepFilial, buscarCepCliente, buscarCnpjForn, buscarCepForn, buscarCepDestAvulso, maskDoc, clienteResumo, formAcessoPortal, apSugereLogin, apVoltar, renderCliPortal, saveAcessoPortal, formCreditoConfig, renderCreditoConfig, creditoCfgToggle, saveCreditoConfig, creditoTestar, consultarCredito, liberarCredito, cadProdDeLivre, formProduto, saveProduto, prodTipoToggle, formProdutoRevenda, saveProdutoRevenda, tecPick, tecDD, tecDDHide, tecDDPick, tecTamToggle, pesoTamToggle, codTamToggle, formEmbalagens, embSalvar, embDel,
-  formReceita, recToggle, recAddMaterial, recSalvarLinha, recSalvarCusto, recSalvarFaccao, recFilialSel, recAliq, recMargemAlvo, recIndustrialDetalhe, recIndPctLigar, recIndPct, recSalvarPorTamanho, recLimparPorTamanho, recRemover, recCompAdd, recCompQtd, recCompDel, recSalvarComponentes, recAplicAdd, recAplicSet, recAplicDel, recAplicSalvar,
+  formReceita, recToggle, recAddMaterial, recSalvarLinha, recSalvarCusto, recPrevia, recSalvarFaccao, recFilialSel, recAliq, recMargemAlvo, recIndustrialDetalhe, recIndPctLigar, recIndPct, recSalvarPorTamanho, recLimparPorTamanho, recRemover, recCompAdd, recCompQtd, recCompDel, recSalvarComponentes, recAplicAdd, recAplicSet, recAplicDel, recAplicSalvar,
   formMaterial, saveMaterial, renderMatCores, addCorArtigo, formFornecedor, saveFornecedor, fornRender, fornFiltrar, fornecedorResumo, fornAbrirMaterial, fornNovoMaterial, fornAbrirProduto, fornNovoProduto, cliNovoProduto, verCatalogoForn, uploadCatalogoForn, uploadCatalogoFornGo, fornecedorCredito, saveFornCredito, fornecedorSituacaoReceita,
   renderPedidos, pedLimparFiltros, pedToggleView, pedToggleFeitos, pedEncerrado, formPedido, pedidoCopiar, pedPrefillCliente, pedCliPick, pedCliDD, pedCliDDHide, pedCliDDPick, calcVenc, pedComis, pedOcSel, pedOcDel, pedOcAbrir, pedEntregaToggle, pedEntregaCep, pedEntregaPadraoIdent, pedEntregaLimpar, pedEntregaSalvarPadrao, addItem, rmItem, itemGradeInp, itemSync, itemCor, itemCorPick, itemProd, itemDD, itemDDHide, itemDDPick, itemQty, savePedido, aprovarPedido, pedAcoesMenu, pedAcoesRun, pedAcoesFechar, pedObs, pedObsSalvar, pedidoExpedir, retificarPedido, pedBonificar, pedParciais, pedResidual, imprimirResidual, formExpParcial, saveExpParcial, expUsarEstoque, expUsarResidual, expZerar, expListaSeparacao, excluirPedido, cancelarPedido, pedToggleAll, pedSelInfo, pedCancelarSel, pedExcluirSel, pedBaixarSel, pedEmailSel, gerarOp, avisoSemReceita, avisoProntaEntrega, prodFiltrar, prodView, prodGrupo, prodGaleria, prodTabela, prodMargem, prodMargemSelo, prodFotoBox, prodFotosObservar, prodPainel, prodPainelFechar, prodMais, prodDuplicar, menuFlutuante, corHex,
   pcorAbrir, pcorAdicionar, pcorRemover, pcorMockupSel, pcorMockupDel, itemOutraCor, pedTotais, pedPendencias,
