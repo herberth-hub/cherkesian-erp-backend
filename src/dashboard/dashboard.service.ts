@@ -3,8 +3,8 @@ import { PrismaService } from '../prisma/prisma.service';
 import { Acesso, Prisma } from '@prisma/client';
 import { FinanceiroService } from '../financeiro/financeiro.service';
 import { AuthUser } from '../auth/auth.types';
-import { escopoCarteira } from '../common/rbac/carteira';
-import { podeVerDinheiroDaEmpresa } from '../common/rbac/acesso.config';
+import { clientesDoRepresentante, ehVendedor, escopoCarteira } from '../common/rbac/carteira';
+import { perfilPodeAcessar, podeVerDinheiroDaEmpresa } from '../common/rbac/acesso.config';
 import { opViva, whereOpViva } from '../ops/op-status';
 
 /** Conta ocorrências de uma chave num array (ex.: etapas de pedido). */
@@ -468,6 +468,215 @@ export class DashboardService {
     ];
     const geral = round(pilares.reduce((s, p) => s + p.indice, 0) / pilares.length);
     return { geral, statusGeral: statusDe(geral), pilares, atualizadoEm: agora.toISOString() };
+  }
+
+  /**
+   * PAINEL DO VENDEDOR — o Painel do Diretor da carteira de UMA pessoa.
+   *
+   * O vendedor enxerga só a carteira dele (`escopoCarteira`); quem não é vendedor
+   * pode abrir a carteira de um representante por `?rep=NOME` (o dono acompanha a
+   * equipe sem entrar na conta de ninguém) e, sem `rep`, vê a base inteira.
+   *
+   * Tudo aqui é da carteira: orçamento, venda, comissão e inadimplência. A VENDA
+   * é medida pelo PEDIDO (valorTotal, por `data`), não pela NF-e: a nota é emitida
+   * por um CNPJ da casa e não carrega o vendedor, então faturamento por filial não
+   * responde "quanto eu vendi".
+   */
+  async painelVendedor(user: AuthUser, rep?: string) {
+    const empresaId = user.empresaId;
+    const esc = await escopoCarteira(this.prisma, user);
+    let clienteIds: number[] | null = null;
+    let nome = user.nome;
+    let escopo: 'carteira' | 'empresa' = 'carteira';
+
+    if (esc.limitado) {
+      clienteIds = esc.clienteIds; // vendedor: sempre a carteira dele, `rep` é ignorado
+    } else if (rep && rep.trim()) {
+      nome = rep.trim();
+      clienteIds = await clientesDoRepresentante(this.prisma, empresaId, nome);
+    } else {
+      nome = 'Empresa (todos os representantes)';
+      escopo = 'empresa';
+    }
+    const soDaCarteira: Prisma.PedidoWhereInput = clienteIds ? { clienteId: { in: clienteIds } } : {};
+
+    const agora = new Date();
+    const y = agora.getUTCFullYear(), mo = agora.getUTCMonth();
+    const iniMes = new Date(Date.UTC(y, mo, 1));
+    const iniMesAnt = new Date(Date.UTC(y, mo - 1, 1));
+    const ini12 = new Date(Date.UTC(y, mo - 11, 1)); // janela da evolução: 12 meses fechados + o corrente
+    const hoje0 = new Date(); hoje0.setHours(0, 0, 0, 0);
+
+    const [pedidos, clientes, receber, comissoes] = await Promise.all([
+      this.prisma.pedido.findMany({
+        where: { empresaId, ...soDaCarteira },
+        select: { id: true, numero: true, clienteId: true, etapa: true, valorTotal: true, data: true, prazoEntrega: true },
+        orderBy: { data: 'desc' },
+      }),
+      this.prisma.cliente.findMany({
+        where: clienteIds ? { empresaId, id: { in: clienteIds } } : { empresaId },
+        select: { id: true, nome: true, fantasia: true },
+      }),
+      this.prisma.contaReceber.findMany({
+        where: clienteIds ? { empresaId, clienteId: { in: clienteIds } } : { empresaId },
+        select: { id: true, clienteId: true, documento: true, valor: true, pago: true, vencimento: true },
+      }),
+      // Comissão é casada pelo NOME do vendedor (mesma regra da tela de Comissões).
+      // A consultoria tem `vendas` mas NÃO tem `comissoes` — e não pode ver o que
+      // a casa paga de comissão. Sem a área, o bloco nem é consultado.
+      !perfilPodeAcessar(user.acesso, 'comissoes')
+        ? Promise.resolve([] as Array<{ comissao: Prisma.Decimal; statusPgto: string }>)
+        : escopo === 'empresa'
+          ? this.prisma.comissao.findMany({ where: { empresaId }, select: { comissao: true, statusPgto: true } })
+          : this.prisma.comissao.findMany({
+              where: { empresaId, vendedor: { equals: nome, mode: 'insensitive' } },
+              select: { comissao: true, statusPgto: true },
+            }),
+    ]);
+
+    const nomeCliente = new Map(clientes.map((c) => [c.id, c.fantasia || c.nome]));
+    const val = (p: { valorTotal: Prisma.Decimal }) => Number(p.valorTotal);
+    const ehOrcamento = (e: string) => e === 'orcamento';
+    const ehVenda = (e: string) => e !== 'orcamento' && e !== 'cancelado';
+
+    // ===== Orçamento × venda no mês =====
+    const noMes = (d: Date, de: Date, ate?: Date) => d >= de && (!ate || d < ate);
+    const vendidoMes = pedidos.filter((p) => ehVenda(p.etapa) && noMes(p.data, iniMes)).reduce((s, p) => s + val(p), 0);
+    const vendidoAnt = pedidos.filter((p) => ehVenda(p.etapa) && noMes(p.data, iniMesAnt, iniMes)).reduce((s, p) => s + val(p), 0);
+    const pedidosMes = pedidos.filter((p) => ehVenda(p.etapa) && noMes(p.data, iniMes)).length;
+    const crescPct = vendidoAnt > 0 ? ((vendidoMes - vendidoAnt) / vendidoAnt) * 100 : null;
+
+    const orcAbertos = pedidos.filter((p) => ehOrcamento(p.etapa));
+    const vendas = pedidos.filter((p) => ehVenda(p.etapa));
+    const baseConv = vendas.length + orcAbertos.length;
+    const conversao = baseConv > 0 ? (vendas.length / baseConv) * 100 : 0;
+    const ticket = vendas.length ? vendas.reduce((s, p) => s + val(p), 0) / vendas.length : 0;
+    const pipeline = orcAbertos.reduce((s, p) => s + val(p), 0);
+
+    // ===== Evolução mês a mês (12 meses + o corrente) =====
+    const MESES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
+    const serie = new Map<string, { mes: string; label: string; orcado: number; vendido: number; orcamentos: number; pedidos: number }>();
+    for (let i = 0; i < 12; i++) {
+      const d = new Date(Date.UTC(y, mo - 11 + i, 1));
+      const k = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
+      serie.set(k, { mes: k, label: `${MESES[d.getUTCMonth()]}/${String(d.getUTCFullYear()).slice(2)}`, orcado: 0, vendido: 0, orcamentos: 0, pedidos: 0 });
+    }
+    for (const p of pedidos) {
+      if (p.data < ini12 || p.etapa === 'cancelado') continue;
+      const d = new Date(p.data);
+      const k = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
+      const linha = serie.get(k);
+      if (!linha) continue;
+      // Todo pedido nasce orçamento: o que virou venda conta nos dois lados —
+      // é assim que a barra "vendido" se lê contra a "orçado" do mesmo mês.
+      linha.orcado += val(p); linha.orcamentos += 1;
+      if (ehVenda(p.etapa)) { linha.vendido += val(p); linha.pedidos += 1; }
+    }
+    const evolucao = [...serie.values()].map((l) => ({
+      ...l,
+      orcado: Number(l.orcado.toFixed(2)),
+      vendido: Number(l.vendido.toFixed(2)),
+      conversao: l.orcado > 0 ? Number(((l.vendido / l.orcado) * 100).toFixed(1)) : 0,
+    }));
+
+    // ===== Funil por etapa =====
+    const funil = [
+      { chave: 'orcamento', label: 'Orçamento', qtd: orcAbertos.length, valor: pipeline },
+      ...(['aprovado', 'piloto', 'material', 'compra', 'producao', 'estoque', 'expedicao', 'parcial', 'concluido'] as const).map((e) => {
+        const arr = pedidos.filter((p) => p.etapa === e);
+        return { chave: e as string, label: e.charAt(0).toUpperCase() + e.slice(1), qtd: arr.length, valor: Number(arr.reduce((s, p) => s + val(p), 0).toFixed(2)) };
+      }),
+    ].map((f) => ({ ...f, valor: Number(Number(f.valor).toFixed(2)) }));
+
+    // ===== Inadimplentes da carteira =====
+    const saldoDe = (r: { valor: Prisma.Decimal; pago: Prisma.Decimal }) => Number(r.valor) - Number(r.pago);
+    const vencidos = receber.filter((r) => saldoDe(r) > 0.005 && r.vencimento < hoje0);
+    const porCliente = new Map<number, { clienteId: number; nome: string; titulos: number; valorVencido: number; maisAntigo: Date }>();
+    for (const r of vencidos) {
+      const atual = porCliente.get(r.clienteId) ?? {
+        clienteId: r.clienteId, nome: nomeCliente.get(r.clienteId) ?? `Cliente ${r.clienteId}`,
+        titulos: 0, valorVencido: 0, maisAntigo: r.vencimento,
+      };
+      atual.titulos += 1;
+      atual.valorVencido += saldoDe(r);
+      if (r.vencimento < atual.maisAntigo) atual.maisAntigo = r.vencimento;
+      porCliente.set(r.clienteId, atual);
+    }
+    const dias = (d: Date) => Math.floor((hoje0.getTime() - new Date(d).setHours(0, 0, 0, 0)) / 86400000);
+    const inadimplentes = [...porCliente.values()]
+      .map((c) => ({ ...c, valorVencido: Number(c.valorVencido.toFixed(2)), diasAtraso: dias(c.maisAntigo), maisAntigo: c.maisAntigo.toISOString().slice(0, 10) }))
+      .sort((a, b) => b.valorVencido - a.valorVencido);
+    const aReceber = receber.reduce((s, r) => s + Math.max(0, saldoDe(r)), 0);
+    const vencidoTotal = vencidos.reduce((s, r) => s + saldoDe(r), 0);
+
+    // ===== Orçamentos parados (o que ele tem para cobrar hoje) =====
+    const orcamentosAbertos = orcAbertos
+      .map((p) => ({
+        id: p.id, numero: p.numero, cliente: nomeCliente.get(p.clienteId) ?? `Cliente ${p.clienteId}`,
+        valor: Number(val(p).toFixed(2)), data: p.data.toISOString().slice(0, 10), diasParado: dias(p.data),
+      }))
+      .sort((a, b) => b.diasParado - a.diasParado)
+      .slice(0, 20);
+
+    // ===== Top clientes (12 meses) =====
+    const porCli = new Map<number, { clienteId: number; nome: string; valor: number; pedidos: number }>();
+    for (const p of vendas) {
+      if (p.data < ini12) continue;
+      const a = porCli.get(p.clienteId) ?? { clienteId: p.clienteId, nome: nomeCliente.get(p.clienteId) ?? `Cliente ${p.clienteId}`, valor: 0, pedidos: 0 };
+      a.valor += val(p); a.pedidos += 1;
+      porCli.set(p.clienteId, a);
+    }
+    const topClientes = [...porCli.values()]
+      .map((c) => ({ ...c, valor: Number(c.valor.toFixed(2)) }))
+      .sort((a, b) => b.valor - a.valor)
+      .slice(0, 8);
+
+    // ===== Comissão dele =====
+    const comissaoPaga = comissoes.filter((c) => /pag/i.test(c.statusPgto)).reduce((s, c) => s + Number(c.comissao), 0);
+    const comissaoAPagar = comissoes.reduce((s, c) => s + Number(c.comissao), 0) - comissaoPaga;
+
+    const round = (n: number) => Math.max(0, Math.min(100, Math.round(n)));
+    const statusDe = (i: number) => (i >= 80 ? 'bom' : i >= 60 ? 'atencao' : 'critico');
+    const cobrancaSaude = aReceber > 0 ? (1 - vencidoTotal / aReceber) * 100 : 100;
+    const crescIdx = vendidoAnt > 0 ? Math.min(100, (vendidoMes / vendidoAnt) * 100) : vendidoMes > 0 ? 100 : 50;
+    const indice = round(0.4 * conversao + 0.3 * crescIdx + 0.3 * cobrancaSaude);
+
+    return {
+      vendedor: { nome, escopo, clientes: clientes.length, carteiraVazia: escopo === 'carteira' && clientes.length === 0 },
+      indice, status: statusDe(indice),
+      resumo: {
+        vendidoMes: Number(vendidoMes.toFixed(2)),
+        vendidoMesAnterior: Number(vendidoAnt.toFixed(2)),
+        crescPct: crescPct == null ? null : Number(crescPct.toFixed(1)),
+        pedidosMes,
+        ticketMedio: Number(ticket.toFixed(2)),
+        conversaoPct: Number(conversao.toFixed(1)),
+        pipelineValor: Number(pipeline.toFixed(2)),
+        pipelineQtd: orcAbertos.length,
+        aReceber: Number(aReceber.toFixed(2)),
+        inadimplenciaValor: Number(vencidoTotal.toFixed(2)),
+        inadimplentesQtd: inadimplentes.length,
+        comissaoAPagar: Number(comissaoAPagar.toFixed(2)),
+        comissaoPaga: Number(comissaoPaga.toFixed(2)),
+      },
+      evolucao, funil, inadimplentes, orcamentosAbertos, topClientes,
+      atualizadoEm: agora.toISOString(),
+    };
+  }
+
+  /** Nomes de representante que têm carteira — alimenta o seletor do painel (só p/ quem não é vendedor). */
+  async representantesDoPainel(user: AuthUser): Promise<string[]> {
+    if (ehVendedor(user)) return [user.nome];
+    const [cls, cts] = await Promise.all([
+      this.prisma.cliente.findMany({ where: { empresaId: user.empresaId }, select: { representante: true } }),
+      this.prisma.contrato.findMany({ where: { empresaId: user.empresaId }, select: { vendedor: true } }),
+    ]);
+    const nomes = new Set<string>();
+    for (const c of [...cls.map((x) => x.representante), ...cts.map((x) => x.vendedor)]) {
+      const n = String(c ?? '').trim();
+      if (n) nomes.add(n.toUpperCase());
+    }
+    return [...nomes].sort();
   }
 
   /**

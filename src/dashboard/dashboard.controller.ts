@@ -35,6 +35,26 @@ export class DashboardController {
     return this.dashboardService.indices(user.empresaId);
   }
 
+  /**
+   * Painel do Vendedor: o mesmo acompanhamento do diretor, só que da CARTEIRA.
+   *
+   * Área `vendas` (não `diretoria`): os números são da carteira de quem pede —
+   * o perfil `vendedor` é travado na própria carteira pelo serviço, e `?rep=` só
+   * vale para quem não é vendedor (o dono abrindo o painel da equipe).
+   */
+  @Areas('vendas')
+  @Get('vendedor')
+  painelVendedor(@CurrentUser() user: AuthUser, @Query('rep') rep?: string) {
+    return this.dashboardService.painelVendedor(user, rep);
+  }
+
+  /** Representantes com carteira — alimenta o seletor do Painel do Vendedor. */
+  @Areas('vendas')
+  @Get('vendedor/representantes')
+  representantesDoPainel(@CurrentUser() user: AuthUser) {
+    return this.dashboardService.representantesDoPainel(user);
+  }
+
   /** Mapa mental de causa raiz de um pilar (drill-down até o registro).
    *  Mesma área do painel: o drill de Faturamento desce até o título em aberto. */
   @Areas('diretoria')

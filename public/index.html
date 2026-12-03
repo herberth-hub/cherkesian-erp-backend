@@ -325,8 +325,8 @@ const ACCESS = {
   // e Comissões saiu da consultoria (não deve ver o que a casa paga de comissão).
   // SEM 'receber' desde 17/11/2026 — contas a receber passou a ser do dono, do
   // financeiro e da contabilidade. Precisa casar com ACESSO_AREAS do backend.
-  comercial:['dashboard','tv','vendas','crm','contratos','clientes','representantes','medidas','comissoes','precificacao','notas','agente','sgq','anomalias'],
-  vendedor:['dashboard','tv','crm','vendas','clientes','comissoes','medidas','sgq','anomalias'],
+  comercial:['dashboard','painelvend','tv','vendas','crm','contratos','clientes','representantes','medidas','comissoes','precificacao','notas','agente','sgq','anomalias'],
+  vendedor:['dashboard','painelvend','tv','crm','vendas','clientes','comissoes','medidas','sgq','anomalias'],
   producao:['dashboard','tv','pcp','producao','kits','piloto','compras','estoque','entrada','medidas','produtos','materia','aviamentos','regras','agente','sgq','engenharia'],
   chao:['tv','producao','kits','piloto','estoque','sgq'],
   expedicao:['dashboard','tv','estoque','expedicao','kits','notas','agente','sgq','anomalias'],
@@ -345,7 +345,7 @@ const ROTA_AREAS = {
   // Painel do Diretor exige a área PRÓPRIA `diretoria`, não `dashboard`: ele mostra
   // faturamento do mês, inadimplência, ticket e pipeline em reais. Enquanto a área
   // era `dashboard`, só o menu escondia a tela — a API atendia qualquer perfil.
-  dashboard:['dashboard'], diretoria:['diretoria'], bi:['bi'], tv:['dashboard','tv'], agente:['dashboard'],
+  dashboard:['dashboard'], diretoria:['diretoria'], painelvend:['vendas'], bi:['bi'], tv:['dashboard','tv'], agente:['dashboard'],
   vendas:['vendas'], crm:['crm'], anomalias:['anomalias'], contratos:['vendas','clientes'],
   clientes:['clientes','cadastros'], representantes:['clientes','cadastros'], medidas:['medidas'],
   comissoes:['comissoes'], precificacao:['cadastros','vendas'],
@@ -360,7 +360,7 @@ const ROTA_AREAS = {
   portal:['portal'],
 };
 const NAVDEF = [
-  ['Visão geral', [['dashboard','Dashboard','grid'],['diretoria','Painel do Diretor','trend'],['bi','BI Produção','trend'],['tv','Painel de TV','tv'],['agente','Assistente IA','spark']]],
+  ['Visão geral', [['dashboard','Dashboard','grid'],['diretoria','Painel do Diretor','trend'],['painelvend','Painel do Vendedor','pct'],['bi','BI Produção','trend'],['tv','Painel de TV','tv'],['agente','Assistente IA','spark']]],
   ['Comercial', [['vendas','Vendas / Pedidos','cart'],['crm','CRM · Funil','trend'],['anomalias','Anomalias','shield'],['contratos','Contratos','file'],['clientes','Clientes','users'],['representantes','Representantes','users'],['medidas','Ficha de Medidas','ruler'],['comissoes','Comissões','pct'],['precificacao','Precificação','tag']]],
   ['Produção / PCP', [['pcp','Painel de PCP','cal'],['producao','Ordens de Produção','fact'],['kits','Kits / Rastreio','box'],['piloto','Peças Piloto','clip'],['compras','Ordens de Compra','bag']]],
   ['Estoque & Logística', [['estoque','Estoque','box'],['expedicao','Expedição','truck'],['notas','Notas Fiscais','file'],['entrada','Notas de Entrada','bag']]],
@@ -379,10 +379,11 @@ const NAV_SIGLA = {
   'Integrações':'IN', 'Administração':'AD', 'Portal':'PT',
 };
 // telas já implementadas nesta fatia vertical
-const READY = new Set(['dashboard','diretoria','bi','banco','clientes','contratos','crm','rh','produtos','vendas','materia','fornecedores','receber','pagar','fluxo','comissoes','impostos','pcp','producao','kits','piloto','compras','estoque','expedicao','usuarios','logs','medidas','precificacao','aviamentos','tv','regras','empresa','notas','entrada','agente','filiais','mercadolivre','tray','whatsapp','portal','representantes','pct','sgq','engenharia','anomalias']);
+const READY = new Set(['dashboard','diretoria','painelvend','bi','banco','clientes','contratos','crm','rh','produtos','vendas','materia','fornecedores','receber','pagar','fluxo','comissoes','impostos','pcp','producao','kits','piloto','compras','estoque','expedicao','usuarios','logs','medidas','precificacao','aviamentos','tv','regras','empresa','notas','entrada','agente','filiais','mercadolivre','tray','whatsapp','portal','representantes','pct','sgq','engenharia','anomalias']);
 const TITLES = {
   dashboard:['Dashboard','Visão geral · indicadores consolidados'],
   diretoria:['Painel do Diretor','Índice de acompanhamento por pilar: Clientes, Pedidos, Produção, Entrega e Faturamento'],
+  painelvend:['Painel do Vendedor','Sua carteira: orçamentos, vendas, evolução, comissão e inadimplência'],
   bi:['BI de Produção','Produtividade da cadeia: lead time, gargalos, facções, faturamento × produção'],
   vendas:['Vendas / Pedidos','Do orçamento à expedição · automação'],
   anomalias:['Anomalias de Pedido','Problemas e trocas de clientes · quem trata, o que foi decidido e como terminou'],
@@ -958,6 +959,7 @@ async function loadRoute(silencioso){
 async function despacharRota(c){
     if(S.route==='dashboard') return await viewDashboard(c);
     if(S.route==='diretoria') return await viewDiretoria(c);
+    if(S.route==='painelvend') return await viewPainelVendedor(c);
     if(S.route==='clientes') return await viewClientes(c);
     if(S.route==='representantes') return await viewRepresentantes(c);
     if(S.route==='produtos') return await viewProdutos(c);
@@ -1045,6 +1047,152 @@ async function viewDiretoria(c){
           <div class="muted" style="font-size:12px;margin-top:2px">Média dos 5 pilares · acompanhamento executivo</div></div></div>`
     + `<div class="cards" style="grid-template-columns:repeat(auto-fit,minmax(300px,1fr))">${cards}</div>`
     + `<div class="muted" style="font-size:11px;margin-top:12px">Como lemos cada índice: <b>Clientes</b> = % de clientes que compraram nos últimos 90 dias · <b>Pedidos</b> = conversão de orçamentos em pedidos · <b>Produção</b> = OPs dentro do prazo · <b>Entrega</b> = pedidos sem atraso · <b>Faturamento</b> = crescimento do mês + saúde da cobrança.</div>`;
+}
+// ===== Painel do Vendedor =====
+// Mesmo acompanhamento do Painel do Diretor, só que da CARTEIRA de uma pessoa.
+// Duas séries no gráfico: ORÇADO (ouro) × VENDIDO (azul-petróleo) — par escolhido
+// por separar bem também para quem não distingue vermelho/verde.
+const PV_ORC='#C9A227', PV_VEN='#1f6f8b';
+function pvKpi(label, valor, extra, cor){
+  return `<div class="card" style="padding:13px 15px">
+    <div class="muted" style="font-size:11px;text-transform:uppercase;letter-spacing:.5px;font-weight:700">${esc(label)}</div>
+    <div style="font-size:21px;font-weight:800;line-height:1.25;color:${cor||'#242a26'}">${valor}</div>
+    ${extra?`<div class="muted" style="font-size:11.5px;margin-top:1px">${extra}</div>`:''}
+  </div>`;
+}
+// Barras agrupadas orçado × vendido, 12 meses. Eixo único (nunca dois eixos).
+function pvGrafico(ev){
+  if(!ev||!ev.length) return '<div class="empty">Sem histórico no período.</div>';
+  const W=960,H=260,ML=66,MR=14,MT=16,MB=42, PW=W-ML-MR, PH=H-MT-MB;
+  const max=Math.max(1,...ev.map(m=>Math.max(m.orcado,m.vendido)));
+  const passo=PW/ev.length, bw=Math.min(17,(passo-9)/2);
+  const yDe=v=>MT+PH-(v/max)*PH;
+  const kFmt=v=>v>=1000?(v/1000).toFixed(v>=10000?0:1).replace('.',',')+'k':String(Math.round(v));
+  let grid='';
+  for(let i=0;i<=4;i++){ const v=max*i/4, y=yDe(v);
+    grid+=`<line x1="${ML}" y1="${y.toFixed(1)}" x2="${W-MR}" y2="${y.toFixed(1)}" stroke="#ece4cf" stroke-width="1"/>
+      <text x="${ML-7}" y="${(y+3.5).toFixed(1)}" text-anchor="end" font-size="10" fill="#8f8a7d">${kFmt(v)}</text>`; }
+  const barras=ev.map((m,i)=>{
+    const x=ML+i*passo+(passo-bw*2-3)/2;
+    const yO=yDe(m.orcado), yV=yDe(m.vendido);
+    const ult=i===ev.length-1;
+    return `<g>
+      <rect x="${x.toFixed(1)}" y="${yO.toFixed(1)}" width="${bw.toFixed(1)}" height="${Math.max(0,MT+PH-yO).toFixed(1)}" rx="3" fill="${PV_ORC}"><title>${esc(m.label)} · orçado ${money(m.orcado)} (${m.orcamentos} orç.)</title></rect>
+      <rect x="${(x+bw+3).toFixed(1)}" y="${yV.toFixed(1)}" width="${bw.toFixed(1)}" height="${Math.max(0,MT+PH-yV).toFixed(1)}" rx="3" fill="${PV_VEN}"><title>${esc(m.label)} · vendido ${money(m.vendido)} (${m.pedidos} pedido(s) · ${m.conversao}% de conversão)</title></rect>
+      ${ult&&m.vendido>0?`<text x="${(x+bw+3+bw/2).toFixed(1)}" y="${(yV-5).toFixed(1)}" text-anchor="middle" font-size="10.5" font-weight="800" fill="${PV_VEN}">${kFmt(m.vendido)}</text>`:''}
+      <text x="${(ML+i*passo+passo/2).toFixed(1)}" y="${H-MB+16}" text-anchor="middle" font-size="10.5" fill="${ult?'#242a26':'#8f8a7d'}" font-weight="${ult?'800':'400'}">${esc(m.label)}</text>
+    </g>`;
+  }).join('');
+  return `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto" role="img" aria-label="Orçado e vendido por mês">
+    ${grid}<line x1="${ML}" y1="${MT+PH}" x2="${W-MR}" y2="${MT+PH}" stroke="#d9d0b8" stroke-width="1.5"/>${barras}</svg>
+  <div style="display:flex;gap:16px;justify-content:center;font-size:12px;margin-top:2px">
+    <span><span style="display:inline-block;width:11px;height:11px;border-radius:3px;background:${PV_ORC};vertical-align:-1px"></span> Orçado</span>
+    <span><span style="display:inline-block;width:11px;height:11px;border-radius:3px;background:${PV_VEN};vertical-align:-1px"></span> Vendido (aprovado)</span>
+  </div>`;
+}
+async function viewPainelVendedor(c){
+  const rep = S.pvRep || '';
+  let d; try{ d=await api('/dashboard/vendedor'+(rep?('?rep='+encodeURIComponent(rep)):'')); }
+  catch(e){ c.innerHTML=`<div class="empty" style="color:#c14a34">Erro ao carregar: ${esc(e.message)}</div>`; return; }
+  const r=d.resumo||{}, cor=idxCor(d.status);
+  const souVendedor = (S.user&&S.user.acesso)==='vendedor';
+
+  // Seletor de representante — só p/ quem NÃO é vendedor (ele é travado na carteira dele).
+  let seletor='';
+  if(!souVendedor){
+    let reps=[]; try{ reps=await api('/dashboard/vendedor/representantes',{silent:true}); }catch(e){}
+    seletor=`<select id="pv_rep" onchange="APP.pvTrocarRep(this.value)" style="padding:6px 9px;border-radius:8px;border:1px solid #e0d7bf;font-size:12.5px">
+      <option value="">Empresa (todos)</option>
+      ${(reps||[]).map(n=>`<option value="${esc(n)}" ${rep===n?'selected':''}>${esc(n)}</option>`).join('')}</select>`;
+  }
+
+  const cresc = r.crescPct==null ? '<span class="muted">sem mês anterior</span>'
+    : `<b style="color:${r.crescPct>=0?'#1f8a4c':'#c14a34'}">${r.crescPct>=0?'▲ +':'▼ '}${Math.abs(r.crescPct).toFixed(1)}%</b> vs mês anterior (${money(r.vendidoMesAnterior)})`;
+
+  const kpis = [
+    pvKpi('Vendido no mês', money(r.vendidoMes), cresc, PV_VEN),
+    pvKpi('Pedidos no mês', r.pedidosMes, `ticket médio ${money(r.ticketMedio)}`),
+    pvKpi('Conversão', (r.conversaoPct||0).toFixed(1)+'%', 'orçamentos que viraram pedido'),
+    pvKpi('Pipeline em aberto', money(r.pipelineValor), `${r.pipelineQtd} orçamento(s) esperando resposta`, PV_ORC),
+    pvKpi('Comissão a receber', money(r.comissaoAPagar), `já pago ${money(r.comissaoPaga)}`, '#1f8a4c'),
+    pvKpi('Inadimplência da carteira', money(r.inadimplenciaValor), `${r.inadimplentesQtd} cliente(s) · a receber ${money(r.aReceber)}`, r.inadimplenciaValor>0?'#c14a34':'#242a26'),
+  ].join('');
+
+  const inad = (d.inadimplentes||[]).length ? `<table class="tbl"><thead><tr>
+      <th>Cliente</th><th style="text-align:right">Vencido</th><th style="text-align:right">Títulos</th><th style="text-align:right">Atraso</th><th></th></tr></thead><tbody>
+      ${d.inadimplentes.map(i=>`<tr>
+        <td><b>${esc(i.nome)}</b></td>
+        <td style="text-align:right;color:#c14a34;font-weight:800">${money(i.valorVencido)}</td>
+        <td style="text-align:right">${i.titulos}</td>
+        <td style="text-align:right"><span style="background:${i.diasAtraso>60?'#c14a3422':'#C9A22722'};color:${i.diasAtraso>60?'#c14a34':'#8a6d1e'};border-radius:6px;padding:1px 8px;font-weight:800;font-size:11.5px">${i.diasAtraso} dia(s)</span></td>
+        <td style="text-align:right"><button class="btn-sm" onclick="APP.pvIr('clientes','${esc(String(i.nome).replace(/'/g,'&#39;'))}')">abrir →</button></td>
+      </tr>`).join('')}</tbody></table>`
+    : '<div class="empty">Nenhum título vencido na carteira. 👏</div>';
+
+  const orcs = (d.orcamentosAbertos||[]).length ? `<table class="tbl"><thead><tr>
+      <th>Orçamento</th><th>Cliente</th><th style="text-align:right">Valor</th><th style="text-align:right">Parado há</th><th></th></tr></thead><tbody>
+      ${d.orcamentosAbertos.map(o=>`<tr>
+        <td><b>${esc(o.numero)}</b></td><td>${esc(o.cliente)}</td>
+        <td style="text-align:right;font-weight:700">${money(o.valor)}</td>
+        <td style="text-align:right"><span style="background:${o.diasParado>15?'#c14a3422':'#f3ecd8'};color:${o.diasParado>15?'#c14a34':'#5a564c'};border-radius:6px;padding:1px 8px;font-weight:800;font-size:11.5px">${o.diasParado} dia(s)</span></td>
+        <td style="text-align:right"><button class="btn-sm" onclick="APP.pvIr('vendas','${esc(String(o.numero).replace(/'/g,'&#39;'))}')">abrir →</button></td>
+      </tr>`).join('')}</tbody></table>`
+    : '<div class="empty">Nenhum orçamento em aberto.</div>';
+
+  const maxTop=Math.max(1,...(d.topClientes||[]).map(t=>t.valor));
+  const top = (d.topClientes||[]).length ? (d.topClientes||[]).map(t=>`<div style="margin-bottom:9px">
+      <div style="display:flex;justify-content:space-between;gap:10px;font-size:12.5px">
+        <span style="font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(t.nome)}</span>
+        <b style="white-space:nowrap">${money(t.valor)} <span class="muted" style="font-weight:400">· ${t.pedidos} ped.</span></b></div>
+      <div style="height:7px;background:#ece4cf;border-radius:5px;overflow:hidden;margin-top:3px">
+        <div style="height:100%;width:${(t.valor/maxTop*100).toFixed(1)}%;background:${PV_VEN};border-radius:5px"></div></div>
+    </div>`).join('') : '<div class="empty">Sem vendas nos últimos 12 meses.</div>';
+
+  const funil = (d.funil||[]).filter(f=>f.qtd>0).map(f=>`<div style="display:flex;justify-content:space-between;gap:10px;padding:5px 0;border-top:1px solid #f2ecdb;font-size:12.5px">
+      <span class="muted">${esc(f.label)}</span><b>${f.qtd} · ${money(f.valor)}</b></div>`).join('') || '<div class="empty">Sem pedidos.</div>';
+
+  const vazia = d.vendedor&&d.vendedor.carteiraVazia
+    ? `<div class="card" style="padding:12px 15px;margin-bottom:12px;border-color:#e8c9a0;background:#fff8ee;font-size:12.5px">
+        ⚠️ <b>Carteira vazia.</b> Nenhum cliente está marcado com o representante <b>${esc(d.vendedor.nome)}</b>. Peça ao administrador para preencher o campo <i>Representante</i> na ficha dos clientes — é ele que liga o cliente ao vendedor.</div>` : '';
+
+  c.innerHTML = toolbar('Painel do Vendedor', null, null,
+      `<div style="display:flex;gap:8px;align-items:center">${seletor}<span class="muted" style="font-size:11.5px">índice 0–100 · conversão + crescimento + cobrança</span></div>`)
+    + vazia
+    + `<div class="card" style="padding:20px;display:flex;align-items:center;gap:20px;margin-bottom:14px;background:linear-gradient(135deg,#fbf7e8,#fffdf7);border-color:#efe2b8">
+        ${idxRing(d.indice,104,cor)}
+        <div style="flex:1;min-width:0">
+          <div style="font-size:12.5px;color:#8a6d1e;font-weight:700;text-transform:uppercase;letter-spacing:.6px">Carteira · ${esc(d.vendedor&&d.vendedor.nome||'')}</div>
+          <div style="font-size:25px;font-weight:800;color:${cor};line-height:1.15">${idxTxt(d.status)}</div>
+          <div class="muted" style="font-size:12px;margin-top:2px">${(d.vendedor&&d.vendedor.clientes)||0} cliente(s) na carteira · atualizado agora</div>
+        </div></div>`
+    + `<div class="cards" style="grid-template-columns:repeat(auto-fit,minmax(215px,1fr));margin-bottom:14px">${kpis}</div>`
+    + `<div class="card" style="padding:16px;margin-bottom:14px">
+        <div style="font-weight:800;font-size:14.5px;margin-bottom:2px">📈 Evolução · orçado × vendido (12 meses)</div>
+        <div class="muted" style="font-size:11.5px;margin-bottom:8px">Passe o mouse em cada barra para ver valor, quantidade e conversão do mês.</div>
+        ${pvGrafico(d.evolucao)}</div>`
+    + `<div class="cards" style="grid-template-columns:repeat(auto-fit,minmax(330px,1fr))">
+        <div class="card" style="padding:16px"><div style="font-weight:800;font-size:14.5px;margin-bottom:6px">🏆 Maiores clientes (12 meses)</div>${top}</div>
+        <div class="card" style="padding:16px"><div style="font-weight:800;font-size:14.5px;margin-bottom:2px">🔻 Funil da carteira</div>
+          <div class="muted" style="font-size:11.5px;margin-bottom:4px">Onde está cada pedido seu agora.</div>${funil}</div>
+      </div>`
+    + `<div class="card" style="padding:16px;margin-top:14px"><div style="font-weight:800;font-size:14.5px;margin-bottom:2px">⏳ Orçamentos esperando resposta</div>
+        <div class="muted" style="font-size:11.5px;margin-bottom:8px">Os mais parados primeiro — é aqui que a conversão sobe.</div>${orcs}</div>`
+    + `<div class="card" style="padding:16px;margin-top:14px"><div style="font-weight:800;font-size:14.5px;margin-bottom:2px">💸 Inadimplentes da sua carteira</div>
+        <div class="muted" style="font-size:11.5px;margin-bottom:8px">Título vencido e ainda em aberto. Cliente devendo trava pedido novo.</div>${inad}</div>`;
+}
+function pvTrocarRep(v){ S.pvRep=v||''; go('painelvend'); }
+// Navega até a tela e já filtra — mesmo caminho do drill do Painel do Diretor.
+function pvIr(rota, termo){
+  const MAP={ vendas:['ped_q','renderPedidos'], receber:['rc_busca','receberFiltrar'], clientes:['cli_busca','cliFiltrar'] };
+  if(!canAccess(rota)){ toast('Seu perfil não acessa essa área.','err'); return; }
+  go(rota);
+  const cfg=MAP[rota];
+  if(cfg && termo){
+    let tries=0;
+    const tick=()=>{ const inp=$(cfg[0]); if(inp){ inp.value=termo; try{ APP[cfg[1]] && APP[cfg[1]](); }catch(e){} toast('Filtrando por "'+termo+'"','ok'); }
+      else if(tries++<12){ setTimeout(tick,180); } };
+    setTimeout(tick,220);
+  }
 }
 // ===== Causa raiz (mapa mental) do Painel do Diretor =====
 function drillCor(s){ return s==='bom'?'#1f8a4c':s==='atencao'?'#C9A227':(s==='critico'?'#c14a34':'#8a8a8a'); }
@@ -18175,6 +18323,7 @@ window.APP = {
   bancoSet, bancoImportarForm, bancoImportar, bancoPuxarApi, bancoPuxarApiOk, bancoTestarApi,
   bancoStatusApi, bancoTestarConta, copiarTexto, bancoSugestoes, bancoConciliar, bancoIgnorar, bancoIgnorarOutro, bancoIgnorarSalvar, bancoDesconciliar,
   drillAbrir, drillToggle, drillIr,
+  pvTrocarRep, pvIr,
 };
 document.getElementById('modal').addEventListener('click', e=>{ if(e.target.id==='modal') closeModal(); });
 // PWA: registra o service worker (torna o app instalável no celular).

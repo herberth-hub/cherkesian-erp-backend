@@ -2,6 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { Acesso, Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { ACESSO_AREAS, ALL_AREAS, Area } from '../common/rbac/acesso.config';
+import { escopoCarteira } from '../common/rbac/carteira';
 import { AuthUser } from '../auth/auth.types';
 
 type CriarDto = {
@@ -50,8 +51,67 @@ export class NotificacoesService {
   }
 
   /**
+   * Vendedor só recebe tarefa de cliente da carteira dele.
+   *
+   * O filtro por ÁREA não basta: `pedido_novo` é disparado para a área `vendas`,
+   * que todo vendedor enxerga — então a Sabrina via no pop-up os pedidos
+   * aprovados da empresa inteira (INTS, Consigaz…), que não são dela. Aqui a
+   * notificação é amarrada ao cliente pela referência (`refTipo`/`refId`) e só
+   * passa se esse cliente estiver na carteira.
+   *
+   * O que não dá para amarrar a um cliente fica DE FORA para o vendedor: é
+   * melhor não mostrar uma tarefa do que mostrar a de outra carteira. Nenhum
+   * outro perfil é afetado (`escopoCarteira` devolve `limitado: false`).
+   */
+  private async filtrarCarteira<T extends { refTipo: string | null; refId: number | null }>(
+    lista: T[],
+    user: AuthUser,
+  ): Promise<T[]> {
+    const esc = await escopoCarteira(this.prisma, user);
+    if (!esc.limitado || !lista.length) return lista;
+    const dela = new Set(esc.clienteIds);
+
+    const refsDe = (tipo: string): number[] => [
+      ...new Set(lista.filter((n) => n.refTipo === tipo && n.refId).map((n) => n.refId as number)),
+    ];
+
+    const anomaliaIds = refsDe('anomalia');
+    const anomalias = anomaliaIds.length
+      ? await this.prisma.anomalia.findMany({
+          where: { id: { in: anomaliaIds } },
+          select: { id: true, clienteId: true, pedidoId: true },
+        })
+      : [];
+
+    // Pedidos citados direto + os que vêm pela anomalia (que às vezes só traz o pedido).
+    const pedidoIds = [
+      ...new Set([...refsDe('pedido'), ...anomalias.map((a) => a.pedidoId).filter((x): x is number => !!x)]),
+    ];
+    const pedidos = pedidoIds.length
+      ? await this.prisma.pedido.findMany({ where: { id: { in: pedidoIds } }, select: { id: true, clienteId: true } })
+      : [];
+
+    const clienteDoPedido = new Map(pedidos.map((p) => [p.id, p.clienteId]));
+    const clienteDaAnomalia = new Map(
+      anomalias.map((a) => [a.id, a.clienteId ?? (a.pedidoId ? clienteDoPedido.get(a.pedidoId) ?? null : null)]),
+    );
+
+    return lista.filter((n) => {
+      if (!n.refId) return false;
+      const cli =
+        n.refTipo === 'pedido'
+          ? clienteDoPedido.get(n.refId) ?? null
+          : n.refTipo === 'anomalia'
+            ? clienteDaAnomalia.get(n.refId) ?? null
+            : null;
+      return cli !== null && dela.has(cli);
+    });
+  }
+
+  /**
    * Notificações que ESTE usuário ainda não deu ciência, dentro da janela, cujas
-   * áreas-alvo o perfil dele enxerga (perfil `total` vê todas).
+   * áreas-alvo o perfil dele enxerga (perfil `total` vê todas) — e, para o
+   * perfil `vendedor`, só as da carteira dele.
    */
   async pendentes(user: AuthUser) {
     const desde = new Date(Date.now() - JANELA_DIAS * 24 * 60 * 60 * 1000);
@@ -68,8 +128,9 @@ export class NotificacoesService {
       if (!arr.length) return false;
       return arr.some((a) => (areasUsuario as readonly string[]).includes(a));
     };
-    return recentes
-      .filter((n) => n.ciencias.length === 0 && podeVer(n.areas))
+    const visiveis = recentes.filter((n) => n.ciencias.length === 0 && podeVer(n.areas));
+    const daCarteira = await this.filtrarCarteira(visiveis, user);
+    return daCarteira
       .map((n) => ({
         id: n.id,
         tipo: n.tipo,

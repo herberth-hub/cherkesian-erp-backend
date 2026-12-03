@@ -23,20 +23,37 @@ const norm = (s: unknown): string =>
 
 export const ehVendedor = (user: AuthUser): boolean => user.acesso === 'vendedor';
 
-/** Ids dos clientes da carteira do vendedor. Vazio = carteira vazia (vê nada). */
-export async function clientesDaCarteira(prisma: PrismaService, user: AuthUser): Promise<number[]> {
-  const alvo = norm(user.nome);
+/**
+ * Ids dos clientes da carteira de UM representante, pelo nome (e, quando houver,
+ * pelo `Pedido.vendedorId`). Separado de `clientesDaCarteira` porque o Painel do
+ * Vendedor precisa montar a carteira de um nome qualquer — o dono abre o painel
+ * da Sabrina sem estar logado como ela.
+ */
+export async function clientesDoRepresentante(
+  prisma: PrismaService,
+  empresaId: number,
+  nome: string,
+  vendedorId?: number | null,
+): Promise<number[]> {
+  const alvo = norm(nome);
   if (!alvo) return [];
   const [cls, cts, peds] = await Promise.all([
-    prisma.cliente.findMany({ where: { empresaId: user.empresaId }, select: { id: true, representante: true } }),
-    prisma.contrato.findMany({ where: { empresaId: user.empresaId }, select: { clienteId: true, vendedor: true } }),
-    prisma.pedido.findMany({ where: { empresaId: user.empresaId }, select: { clienteId: true, comissaoRepresentante: true, vendedorId: true } }),
+    prisma.cliente.findMany({ where: { empresaId }, select: { id: true, representante: true } }),
+    prisma.contrato.findMany({ where: { empresaId }, select: { clienteId: true, vendedor: true } }),
+    prisma.pedido.findMany({ where: { empresaId }, select: { clienteId: true, comissaoRepresentante: true, vendedorId: true } }),
   ]);
   const ids = new Set<number>();
   for (const c of cls) if (norm(c.representante) === alvo) ids.add(c.id);
   for (const c of cts) if (norm(c.vendedor) === alvo) ids.add(c.clienteId);
-  for (const p of peds) if (p.vendedorId === user.sub || norm(p.comissaoRepresentante) === alvo) ids.add(p.clienteId);
+  for (const p of peds) {
+    if ((vendedorId != null && p.vendedorId === vendedorId) || norm(p.comissaoRepresentante) === alvo) ids.add(p.clienteId);
+  }
   return [...ids];
+}
+
+/** Ids dos clientes da carteira do vendedor. Vazio = carteira vazia (vê nada). */
+export async function clientesDaCarteira(prisma: PrismaService, user: AuthUser): Promise<number[]> {
+  return clientesDoRepresentante(prisma, user.empresaId, user.nome, user.sub);
 }
 
 /**

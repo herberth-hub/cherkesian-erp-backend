@@ -4,7 +4,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { CreateClienteDto } from './dto/create-cliente.dto';
 import { UpdateClienteDto } from './dto/update-cliente.dto';
 import { AuthUser } from '../auth/auth.types';
-import { escopoCarteira } from '../common/rbac/carteira';
+import { ehVendedor, escopoCarteira } from '../common/rbac/carteira';
 import { LookupService } from '../lookup/lookup.service';
 
 /** Campos fiscais que a NF-e exige do destinatário (mesma regra do nfe.service). */
@@ -36,9 +36,8 @@ export class ClientesService {
    *
    * O código IBGE do município vem pelo CEP (o lookup de CNPJ não traz).
    */
-  async completarFiscal(id: number, empresaId: number, sobrescrever = false) {
-    const cliente = await this.prisma.cliente.findUnique({ where: { id } });
-    if (!cliente || cliente.empresaId !== empresaId) throw new NotFoundException(`Cliente ${id} não encontrado.`);
+  async completarFiscal(id: number, empresaId: number, sobrescrever = false, user?: AuthUser) {
+    const cliente = await this.findOne(id, empresaId, user); // vendedor: só da carteira dele
     const doc = String(cliente.cnpjCpf ?? '').replace(/\D/g, '');
     if (doc.length !== 14) {
       throw new BadRequestException(
@@ -177,8 +176,8 @@ export class ClientesService {
   }
 
   /** Ficha/extrato do cliente: orçamentos, pedidos e NFs (quantidades + valores). */
-  async resumo(id: number, empresaId: number, acesso?: string) {
-    const cliente = await this.findOne(id, empresaId);
+  async resumo(id: number, empresaId: number, acesso?: string, user?: AuthUser) {
+    const cliente = await this.findOne(id, empresaId, user); // mesma trava de carteira da ficha
     const pedidos = await this.prisma.pedido.findMany({
       where: { empresaId, clienteId: id },
       select: { id: true, numero: true, etapa: true, status: true, valorTotal: true, data: true },
@@ -404,7 +403,18 @@ export class ClientesService {
     };
   }
 
-  create(dto: CreateClienteDto, empresaId: number): Promise<Cliente> {
+  /**
+   * CLIENTE NOVO DE VENDEDOR NASCE NA CARTEIRA DELE.
+   *
+   * A carteira é derivada de `Cliente.representante` (ver `carteira.ts`). Até
+   * dez/2026 o cadastro gravava só o que vinha no formulário: a Sabrina cadastrou
+   * um cliente, o campo Representante ficou em branco, e o cliente sumiu — não
+   * entrava na carteira, então nem ela, que acabara de criá-lo, conseguia abrir.
+   * Para o perfil `vendedor` o representante é ELE, e não é escolha do formulário
+   * (senão daria para cadastrar cliente na carteira do colega).
+   */
+  create(dto: CreateClienteDto, empresaId: number, user?: AuthUser): Promise<Cliente> {
+    const representante = user && ehVendedor(user) ? user.nome : dto.representante;
     return this.prisma.cliente.create({
       data: {
         empresaId,
@@ -417,7 +427,7 @@ export class ClientesService {
         email: dto.email,
         cidadeUf: dto.cidadeUf,
         segmento: dto.segmento,
-        representante: dto.representante,
+        representante,
         comissaoPercent: dto.comissaoPercent ?? undefined,
         comissaoComImposto: dto.comissaoComImposto ?? undefined,
         clienteNovo: dto.clienteNovo ?? true,
@@ -429,8 +439,11 @@ export class ClientesService {
     });
   }
 
-  async update(id: number, dto: UpdateClienteDto, empresaId: number): Promise<Cliente> {
-    await this.findOne(id, empresaId);
+  async update(id: number, dto: UpdateClienteDto, empresaId: number, user?: AuthUser): Promise<Cliente> {
+    // `user` => o vendedor só edita cliente da carteira dele (findOne barra o resto)
+    // e NÃO troca o representante: passar a conta para outro é do administrador.
+    await this.findOne(id, empresaId, user);
+    const vendedor = !!user && ehVendedor(user);
     // unidades: quando enviadas, substituem a lista inteira (apaga e recria).
     const trocaUnidades = Array.isArray(dto.unidades);
     return this.prisma.cliente.update({
@@ -445,7 +458,7 @@ export class ClientesService {
         email: dto.email,
         cidadeUf: dto.cidadeUf,
         segmento: dto.segmento,
-        representante: dto.representante,
+        representante: vendedor ? undefined : dto.representante,
         comissaoPercent: dto.comissaoPercent ?? undefined,
         comissaoComImposto: dto.comissaoComImposto ?? undefined,
         clienteNovo: dto.clienteNovo,
@@ -481,8 +494,8 @@ export class ClientesService {
     };
   }
 
-  async remove(id: number, empresaId: number): Promise<{ removido: true; id: number }> {
-    await this.findOne(id, empresaId);
+  async remove(id: number, empresaId: number, user?: AuthUser): Promise<{ removido: true; id: number }> {
+    await this.findOne(id, empresaId, user); // vendedor não apaga cliente de outra carteira
     const [pedidos, titulos, medidas] = await Promise.all([
       this.prisma.pedido.count({ where: { clienteId: id } }),
       this.prisma.contaReceber.count({ where: { clienteId: id } }),

@@ -41,7 +41,7 @@ export class ClientesController {
     @Query('sobrescrever') sobrescrever: string,
     @CurrentUser() user: AuthUser,
   ) {
-    return this.clientesService.completarFiscal(id, user.empresaId, sobrescrever === '1' || sobrescrever === 'true');
+    return this.clientesService.completarFiscal(id, user.empresaId, sobrescrever === '1' || sobrescrever === 'true', user);
   }
 
   /** Cadastro de representantes: carteira de clientes por representante + ranking. */
@@ -58,12 +58,12 @@ export class ClientesController {
   /** Ficha do cliente: orçamentos, pedidos e NFs (quantidades + valores). */
   @Get(':id/resumo')
   resumo(@Param('id', ParseIntPipe) id: number, @CurrentUser() user: AuthUser) {
-    return this.clientesService.resumo(id, user.empresaId, user.acesso);
+    return this.clientesService.resumo(id, user.empresaId, user.acesso, user);
   }
 
   @Post()
   create(@Body() dto: CreateClienteDto, @CurrentUser() user: AuthUser) {
-    return this.clientesService.create(dto, user.empresaId);
+    return this.clientesService.create(dto, user.empresaId, user);
   }
 
   @Patch(':id')
@@ -72,11 +72,11 @@ export class ClientesController {
     @Body() dto: UpdateClienteDto,
     @CurrentUser() user: AuthUser,
   ) {
-    return this.clientesService.update(id, dto, user.empresaId);
+    return this.clientesService.update(id, dto, user.empresaId, user);
   }
 
   @Delete(':id')
   remove(@Param('id', ParseIntPipe) id: number, @CurrentUser() user: AuthUser) {
-    return this.clientesService.remove(id, user.empresaId);
+    return this.clientesService.remove(id, user.empresaId, user);
   }
 }
