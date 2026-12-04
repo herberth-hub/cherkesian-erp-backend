@@ -22,3 +22,7 @@ npm-debug.log*
 Thumbs.db
 .idea
 .vscode
+
+# exportacao gerencial (dados reais de cliente/financeiro) - nunca commitar
+/export-gerencial
+*.zip

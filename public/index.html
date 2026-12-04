@@ -2690,6 +2690,11 @@ function pedAcoesGrupos(p){
        off:orc?'O orçamento precisa ser aprovado antes de expedir':canc?'Pedido cancelado':expAberta?'Já existe expedição aberta deste pedido — use a tela de Expedição':null},
       {ic:'📦',lbl:'Expedição parcial',fn:()=>formExpParcial(p.id),
        off:orc?'O orçamento precisa ser aprovado antes de expedir':canc?'Pedido cancelado':expAberta?'Já existe expedição aberta deste pedido — use a tela de Expedição':null},
+      // Uma etiqueta POR PEÇA (a que se bipa na conferência). O endpoint é da
+      // expedição, mas quem procura isso está olhando o pedido — então o botão
+      // mora aqui e resolve a expedição sozinho.
+      {ic:'🏷',lbl:'Etiquetas por peça',fn:()=>pedidoEtiquetasPeca(p.id,p.numero),
+       off:orc?'O orçamento precisa ser aprovado antes de etiquetar':canc?'Pedido cancelado':null},
     ]],
     ['PRODUÇÃO',[
       {ic:'⚙️',lbl:'Gerar OP',fn:()=>gerarOp(p.id),
@@ -14864,6 +14869,31 @@ function fecharScanner(){
   try{ if(_scan.raf)cancelAnimationFrame(_scan.raf); if(_scan.zx){ _scan.zx.reset(); } if(_scan.stream)_scan.stream.getTracks().forEach(t=>t.stop()); }catch(e){}
   _scan={stream:null,raf:null,zx:null}; const ov=document.getElementById('scanov'); if(ov) ov.remove();
 }
+/**
+ * Etiquetas POR PEÇA a partir do PEDIDO.
+ *
+ * Quem precisa delas está na tela de Pedidos, não na de Expedições — mas o
+ * endpoint pede o id da EXPEDIÇÃO. Então aqui a expedição é achada pelo pedido:
+ *  - nenhuma  -> diz o que fazer (gerar a expedição), em vez de dar erro seco;
+ *  - uma      -> imprime direto;
+ *  - várias   -> deixa escolher, porque cada remessa tem as SUAS peças e
+ *                imprimir a errada manda etiqueta trocada para o chão de fábrica.
+ */
+async function pedidoEtiquetasPeca(pedidoId, numero){
+  let exps;
+  try{ exps=await api('/expedicoes'); }
+  catch(e){ toast(e.message,'err'); return; }
+  const minhas=(exps||[]).filter(e=>Number(e.pedidoId)===Number(pedidoId));
+  if(!minhas.length){
+    toast('O pedido '+(numero||'')+' ainda não tem expedição — use "🚚 Expedir tudo" primeiro; as etiquetas por peça saem da remessa.','err');
+    return;
+  }
+  if(minhas.length===1) return etiquetasUnitariasExp(minhas[0].id);
+  openModal(`<h3>Etiquetas por peça · ${esc(numero||'')}</h3>
+    <p class="muted" style="margin:0 0 10px">Este pedido tem mais de uma remessa. Cada uma tem as suas peças — escolha de qual você quer as etiquetas.</p>
+    ${minhas.map(e=>`<div style="margin-bottom:6px"><button class="btn-sm" style="width:100%;text-align:left"
+       onclick="APP.closeModal();APP.etiquetasUnitariasExp(${e.id})">🏷 <b>${esc(e.numero)}</b> · ${e.pecas||0} peça(s)${e.nf?' · NF '+esc(e.nf):' · sem NF'}${e.conferenciaStatus==='despachado'?' · despachada':''}</button></div>`).join('')}`);
+}
 async function etiquetasUnitariasExp(id){
   try{
     const d=await api('/expedicoes/'+id+'/etiquetas-unitarias');
@@ -18375,7 +18405,7 @@ window.APP = {
   formMedida, saveMedida, removeMedida, loadCusto, calcPreco,
   formAviamento, saveAviamento, matAtivo, aviRender, matRender, gerarDoc,
   notifCiente, notifCienteTodas, notifImprimir,
-  emitirNfe, emitirNfePrompt, emitirNfeConfirmar, formFaturamento, fatCalc, emitirFaturamentoConfirmar, emitirRemessaFuturaPrompt, emitirRemessaFuturaConfirmar, etiquetaExpedicao, etiquetaExpedicaoPrompt, etiquetasUnitariasExp, estornarExp, canhotoExp, verCanhoto, abrirScanner, fecharScanner, formConferencia, conferirBip, devolverBip, confToggleDevolver, confSetCaixa, confSetTipo, confNovaCaixa, faturarConferido, despacharConferidoSemNf, formEditarExpItens, saveEditarExpItens, zerarConferencia, zerarCaixaConf, despacharExp, despacharDireto, expToggleDone, renderExpedicoes, expBuscar, renderExpTable, formEmailDoc, formEmailOc, sendEmailDoc,
+  emitirNfe, emitirNfePrompt, emitirNfeConfirmar, formFaturamento, fatCalc, emitirFaturamentoConfirmar, emitirRemessaFuturaPrompt, emitirRemessaFuturaConfirmar, etiquetaExpedicao, etiquetaExpedicaoPrompt, etiquetasUnitariasExp, pedidoEtiquetasPeca, estornarExp, canhotoExp, verCanhoto, abrirScanner, fecharScanner, formConferencia, conferirBip, devolverBip, confToggleDevolver, confSetCaixa, confSetTipo, confNovaCaixa, faturarConferido, despacharConferidoSemNf, formEditarExpItens, saveEditarExpItens, zerarConferencia, zerarCaixaConf, despacharExp, despacharDireto, expToggleDone, renderExpedicoes, expBuscar, renderExpTable, formEmailDoc, formEmailOc, sendEmailDoc,
   formCaixas, cxSetCombo, cxSetQtd, cxSetPeso, cxSetTipo, cxAddLinha, cxDelLinha, cxAddBox, cxDelBox, saveCaixas, imprimirEtiquetasCaixas,
   formNfeAvulsa, nfAdd, nfDel, nfProd, nfCalc, nfPedSel, nfRemessaToggle, nfBonifToggle, nfAvulsoToggle, nfFornHint, saveNfeAvulsa, consultarNfe,
   cancelarNfe, nfCopiar, nfChaveCopiar, cobrancaDaNotaPrompt, cobrancaDaNota, expCobrancaForm, expCobrancaSalvar, expRastreioForm, expRastreioSalvar, expRastreioCel, devVendaForm, devVendaRascunho, devVendaEmitir, cartaCorrecaoNfe, baixarCartaCorrecao, cartaPdfNaJanela, enviarNfeEmail, enviarNfeEmailConfirmar, excluirNfe, baixarNfeArquivo, previaNfe, nfFiltrar, nfMesFiltrar, nfFaturamentoMeses, nfEhFaturamento, nfPedidosVendaFutura, nfChaveMes, nfMesLabel, sincronizarCfop,
