@@ -221,6 +221,16 @@ export class NfeController {
     return this.nfeService.cancelar(id, user.empresaId, dto.justificativa, user.usuario);
   }
 
+  /**
+   * Cancela o ENVIO de uma nota que não foi autorizada (pendente/rejeitada):
+   * confere a situação na SEFAZ e só então desfaz. Não é o cancelamento fiscal.
+   */
+  @Post(':id/cancelar-envio')
+  @HttpCode(HttpStatus.OK)
+  cancelarEnvio(@Param('id', ParseIntPipe) id: number, @CurrentUser() user: AuthUser) {
+    return this.nfeService.cancelarEnvio(id, user.empresaId, user.usuario);
+  }
+
   /** Carta de Correção Eletrônica (CC-e) para uma nota autorizada. */
   @Post(':id/carta-correcao')
   @HttpCode(HttpStatus.OK)

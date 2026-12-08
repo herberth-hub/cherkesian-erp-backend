@@ -15338,7 +15338,7 @@ function nfPollStart(){
   if(_nfTimer){ clearInterval(_nfTimer); _nfTimer=null; }
   nfAutoConsultarPendentes(false); // 1ª verificação (mostra o aviso)
   _nfTimer=setInterval(()=>{
-    if(S.route!=='nfs' || !document.getElementById('nfLista')){ clearInterval(_nfTimer); _nfTimer=null; return; }
+    if(S.route!=='notas' || !document.getElementById('nfLista')){ clearInterval(_nfTimer); _nfTimer=null; return; }
     if((window.__NFS||[]).some(n=>n.status==='pendente' && n.provedor==='focusnfe')) nfAutoConsultarPendentes(true); // silencioso
   }, 45000);
 }
@@ -15350,7 +15350,7 @@ async function nfAutoConsultarPendentes(quiet){
   if(aviso && !quiet) aviso.innerHTML=`🔄 Verificando ${pend.length} nota(s) pendente(s) na SEFAZ…`;
   let mudou=0, autoriz=0, rej=0;
   for(const n of pend){
-    if(S.route!=='nfs') return; // usuário saiu da tela
+    if(S.route!=='notas') return; // usuário saiu da tela
     try{
       const r=await api('/nfe/'+n.id+'/consultar',{method:'POST',silent:true});
       const idx=(window.__NFS||[]).findIndex(x=>x.id===n.id);
@@ -15360,7 +15360,7 @@ async function nfAutoConsultarPendentes(quiet){
       }
     }catch(_){}
   }
-  if(S.route!=='nfs') return;
+  if(S.route!=='notas') return;
   if(aviso) aviso.textContent='';
   if(mudou){ nfFiltrar(); toast(`${mudou} nota(s) atualizada(s)`+(autoriz?` · ${autoriz} autorizada(s)`:'')+(rej?` · ${rej} rejeitada(s)`:'')+'.', rej?'err':'ok'); }
 }
@@ -15522,6 +15522,11 @@ function nfAcoes(n){
     // Passou o prazo de cancelamento e a CC-e não resolve (ela não troca destinatário):
     // o caminho é a NF de ENTRADA de devolução, que estorna a venda.
     if(n.tipo==='venda'||n.tipo==='faturamento') b.push(`<button class="btn-sm" style="color:#8a5a00" title="Anula esta venda por NF de entrada (devolução) — use quando passou o prazo de cancelamento" onclick="APP.devVendaForm(${n.id},'${esc(n.numero)}')">↩ Devolver</button>`);
+  } else if(n.status==='pendente' && n.provedor==='focusnfe'){
+    // Nota enviada e ainda não autorizada: "Cancelar envio" confere a situação na
+    // SEFAZ antes de desfazer. O Excluir direto apagava sem perguntar — se a SEFAZ
+    // autorizasse depois, ficava uma nota válida lá fora sem registro aqui.
+    b.push(`<button class="btn-sm danger" title="Desfaz o envio desta nota: confere na SEFAZ e, se ela não foi autorizada, apaga o registro, libera a expedição e devolve o número" onclick="APP.cancelarEnvioNfe(${n.id},'${esc(n.numero)}')">✖ Cancelar envio</button>`);
   } else if(n.status!=='cancelada'){
     b.push(`<button class="btn-sm danger" onclick="APP.excluirNfe(${n.id},'${esc(n.numero)}')">Excluir</button>`);
   }
@@ -15599,6 +15604,26 @@ async function enviarNfeEmailConfirmar(id){
   try{ const r=await api('/nfe/'+id+'/email',{method:'POST',body}); closeModal();
     toast((r.simulado?'[SIMULADO] ':'')+'NF enviada para '+r.para+' ('+r.anexos+' anexo(s)).', r.simulado?'err':'ok'); }
   catch(e){ toast('Falha ao enviar: '+(e.message||e),'err'); }
+}
+// Cancelar ENVIO: não é o cancelamento fiscal (esse é o "Cancelar" da nota autorizada).
+// O servidor pergunta à SEFAZ o que houve com a nota e só desfaz se ela não vale.
+async function cancelarEnvioNfe(id,numero){
+  if(!(await uiConfirm({tipo:'warn', titulo:'Cancelar o envio da NF '+numero+'?', ok:'Cancelar envio', cancel:'Voltar',
+    msg:'O sistema confere agora a situação da nota na SEFAZ. Se ela NÃO foi autorizada (rejeitada ou nem chegou), o registro é apagado, a expedição fica livre para emitir de novo e o número volta para a série. Se a SEFAZ já tiver autorizado, nada é apagado e você é avisado.'}))) return;
+  uiSpinnerOpen({nota:'Conferindo a nota na SEFAZ'});
+  try{
+    const r=await api('/nfe/'+id+'/cancelar-envio',{method:'POST',silent:true});
+    uiSpinnerClose();
+    const porque = r.situacao==='rejeitada' ? 'A SEFAZ tinha recusado a nota: '+(r.motivoSefaz||'rejeitada')+'.'
+      : r.situacao==='nao_enviada' ? 'A nota não tinha chegado ao provedor.' : '';
+    await uiAlert({tipo:'ok', titulo:'Envio da NF '+numero+' cancelado', ok:'Entendi',
+      msg:[porque, r.numeroReutilizado?'O número '+r.numeroReutilizado+' voltou para a série.':'', r.expedicaoLiberada?'A expedição está livre: corrija o que a SEFAZ apontou e emita de novo.':''].filter(Boolean).join(' ')});
+    loadRoute();
+  }catch(e){
+    uiSpinnerClose();
+    await uiAlert({tipo:'err', titulo:'O envio não foi cancelado', msg:(e.message||String(e)), ok:'Entendi'});
+    loadRoute(); // a nota pode ter mudado de situação (ex.: virou autorizada)
+  }
 }
 async function excluirNfe(id,numero){
   if(!(await uiConfirm({tipo:'err', titulo:'Excluir registro da NF '+numero+'?', msg:'Só notas não autorizadas. Se for o último número, ele volta a ficar disponível.', ok:'Excluir'}))) return;
@@ -18408,7 +18433,7 @@ window.APP = {
   emitirNfe, emitirNfePrompt, emitirNfeConfirmar, formFaturamento, fatCalc, emitirFaturamentoConfirmar, emitirRemessaFuturaPrompt, emitirRemessaFuturaConfirmar, etiquetaExpedicao, etiquetaExpedicaoPrompt, etiquetasUnitariasExp, pedidoEtiquetasPeca, estornarExp, canhotoExp, verCanhoto, abrirScanner, fecharScanner, formConferencia, conferirBip, devolverBip, confToggleDevolver, confSetCaixa, confSetTipo, confNovaCaixa, faturarConferido, despacharConferidoSemNf, formEditarExpItens, saveEditarExpItens, zerarConferencia, zerarCaixaConf, despacharExp, despacharDireto, expToggleDone, renderExpedicoes, expBuscar, renderExpTable, formEmailDoc, formEmailOc, sendEmailDoc,
   formCaixas, cxSetCombo, cxSetQtd, cxSetPeso, cxSetTipo, cxAddLinha, cxDelLinha, cxAddBox, cxDelBox, saveCaixas, imprimirEtiquetasCaixas,
   formNfeAvulsa, nfAdd, nfDel, nfProd, nfCalc, nfPedSel, nfRemessaToggle, nfBonifToggle, nfAvulsoToggle, nfFornHint, saveNfeAvulsa, consultarNfe,
-  cancelarNfe, nfCopiar, nfChaveCopiar, cobrancaDaNotaPrompt, cobrancaDaNota, expCobrancaForm, expCobrancaSalvar, expRastreioForm, expRastreioSalvar, expRastreioCel, devVendaForm, devVendaRascunho, devVendaEmitir, cartaCorrecaoNfe, baixarCartaCorrecao, cartaPdfNaJanela, enviarNfeEmail, enviarNfeEmailConfirmar, excluirNfe, baixarNfeArquivo, previaNfe, nfFiltrar, nfMesFiltrar, nfFaturamentoMeses, nfEhFaturamento, nfPedidosVendaFutura, nfChaveMes, nfMesLabel, sincronizarCfop,
+  cancelarNfe, cancelarEnvioNfe, nfCopiar, nfChaveCopiar, cobrancaDaNotaPrompt, cobrancaDaNota, expCobrancaForm, expCobrancaSalvar, expRastreioForm, expRastreioSalvar, expRastreioCel, devVendaForm, devVendaRascunho, devVendaEmitir, cartaCorrecaoNfe, baixarCartaCorrecao, cartaPdfNaJanela, enviarNfeEmail, enviarNfeEmailConfirmar, excluirNfe, baixarNfeArquivo, previaNfe, nfFiltrar, nfMesFiltrar, nfFaturamentoMeses, nfEhFaturamento, nfPedidosVendaFutura, nfChaveMes, nfMesLabel, sincronizarCfop,
   saveEmpresa, testarEmailConfig, empLogoSel, empLogoDel, formProdutoFiscal, saveProdutoFiscal,
   formFilial, saveFilial, flLogoSel, flLogoDel, gerenciarContas, renderContasModal, saveConta, formContaEdit, saveContaEdit, delConta, gerenciarTransportadoras, renderTranspList, formTransp, saveTransp, delTransp, viewMercadoLivre, mlSalvarConfig, mlConectar, mlDesconectar, mlCarregarPedidos, mlImportar, mlImportarConfirmar, mlCadProd,
   viewTray, trayNova, traySalvar, trayConectar, trayDesconectar, trayRemover, trayPedidos, trayImportar, trayCategorias, trayProdutos,

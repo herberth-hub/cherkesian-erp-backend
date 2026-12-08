@@ -11,6 +11,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { EmailService } from '../email/email.service';
 import { renderPreviaNfe, PreviaNfeData } from './nfe-previa.renderer';
 import { conferirQuantidades } from './quantidade-item';
+import { decidirCancelamentoDeEnvio, RespostaProvedor } from './cancelar-envio';
 
 /** Só dígitos (CNPJ/CPF/CEP/telefone). */
 const digitos = (v?: string | null) => (v ?? '').replace(/\D/g, '');
@@ -990,6 +991,77 @@ export class NfeService {
   }
 
   /**
+   * CANCELAR ENVIO — desfaz uma nota que foi enviada e NÃO virou documento
+   * fiscal (a SEFAZ recusou, ou ela nem chegou ao provedor).
+   *
+   * Não é o cancelamento na SEFAZ: aquele é para nota AUTORIZADA, com
+   * justificativa e prazo. E não é o Excluir às cegas: aqui o sistema PERGUNTA
+   * ao provedor o que aconteceu com a nota antes de tocar em qualquer coisa
+   * (regras em cancelar-envio.ts):
+   *  - rejeitada / nunca enviada → apaga o registro, libera a expedição para
+   *    reemitir e devolve o número (se for o último), sem abrir buraco na série;
+   *  - já autorizada → NÃO desfaz: atualiza a nota aqui e avisa que o caminho é
+   *    o cancelamento na SEFAZ (apagar deixaria nota válida sem controle);
+   *  - na fila da SEFAZ / sem resposta → NÃO desfaz e avisa para tentar de novo.
+   */
+  async cancelarEnvio(id: number, empresaId: number, usuario: string) {
+    const nota = await this.prisma.notaFiscal.findUnique({ where: { id } });
+    if (!nota || nota.empresaId !== empresaId) throw new NotFoundException(`Nota ${id} não encontrada.`);
+    if (nota.status === 'autorizada') {
+      throw new ConflictException(`A nota ${nota.numero} já está AUTORIZADA — não há envio a cancelar. Use "Cancelar" (cancelamento na SEFAZ, com justificativa).`);
+    }
+    if (nota.status === 'cancelada') throw new ConflictException(`A nota ${nota.numero} já está cancelada.`);
+
+    let situacao: 'rejeitada' | 'nao_enviada' | 'simulada' = 'simulada';
+    let motivoSefaz: string | null = null;
+
+    if (nota.provedor === 'focusnfe') {
+      const filial = nota.filialId ? await this.prisma.filial.findUnique({ where: { id: nota.filialId } }) : null;
+      const token = this.tokenDaFilial(filial);
+      if (!token) throw new BadRequestException('Provedor Focus não configurado (sem token) — não dá para confirmar a situação da nota na SEFAZ.');
+      const ref = this.refDaNota(nota);
+      const respostas: RespostaProvedor[] = [];
+      for (const amb of this.ambientesParaLeitura(filial?.nfeAmbiente)) {
+        const r = await this.consultarFocusUm(token, ref, amb);
+        respostas.push({ http: r.http, status: r.status, codigo: r.codigo, motivo: r.motivo });
+        if (r.status) break; // a nota existe neste ambiente — não precisa perguntar ao outro
+      }
+      const d = decidirCancelamentoDeEnvio(respostas);
+      if (!d.podeDesfazer) {
+        if (d.situacao === 'autorizada' || d.situacao === 'cancelada' || d.situacao === 'denegada') {
+          // Traz a nota para a situação real antes de avisar (ela não é mais "pendente").
+          await this.consultar(id, empresaId).catch(() => undefined);
+        }
+        const msg: Record<string, string> = {
+          autorizada: `A SEFAZ JÁ AUTORIZOU a nota ${nota.numero} — não há mais envio a cancelar. Ela foi atualizada para "autorizada"; para desfazer, use "Cancelar" (cancelamento na SEFAZ, com justificativa, dentro do prazo legal).`,
+          processando: `A SEFAZ ainda está processando a nota ${nota.numero}. Não existe como interromper um envio em andamento — aguarde alguns instantes e tente de novo.`,
+          denegada: `A nota ${nota.numero} foi DENEGADA pela SEFAZ (${d.motivo}). O número fica consumido e não há envio a cancelar — regularize a situação e emita outra nota.`,
+          cancelada: `A nota ${nota.numero} já consta CANCELADA na SEFAZ — o registro foi atualizado.`,
+          indefinida: `Não consegui confirmar na SEFAZ a situação da nota ${nota.numero} (${d.motivo}). O envio NÃO foi cancelado — tente de novo em instantes.`,
+        };
+        throw new ConflictException(msg[d.situacao] ?? msg.indefinida);
+      }
+      situacao = d.situacao === 'nao_enviada' ? 'nao_enviada' : 'rejeitada';
+      motivoSefaz = d.motivo;
+      // Grava o que a SEFAZ respondeu: é o status "rejeitada" que autoriza o
+      // excluir() abaixo a devolver o número para a série.
+      await this.prisma.notaFiscal.update({ where: { id }, data: { status: 'rejeitada', motivo: d.motivo } });
+    }
+
+    const r = await this.excluir(id, empresaId);
+    this.logger.log(`Envio da NF ${nota.numero} cancelado por ${usuario} (${situacao}${motivoSefaz ? ': ' + motivoSefaz : ''}).`);
+    return {
+      cancelado: true,
+      id,
+      numero: nota.numero,
+      situacao,
+      motivoSefaz,
+      numeroReutilizado: r.numeroReutilizado,
+      expedicaoLiberada: nota.expedicaoId ?? null,
+    };
+  }
+
+  /**
    * EXCLUI o registro local de uma nota NÃO autorizada (rejeitada/cancelada/
    * pendente-com-erro/simulada) e, se for o último número emitido, DEVOLVE o
    * sequencial para reutilização. Nota autorizada precisa ser cancelada antes.
@@ -1403,11 +1475,14 @@ export class NfeService {
         motivo:
           (body['mensagem_sefaz'] as string) ||
           erros ||
+          (body['mensagem'] as string) ||
           `Consulta ao provedor: ${status || 'sem status'}.`,
+        http: res.status,
+        codigo: String(body['codigo'] ?? ''),
       };
     } catch (err) {
       this.logger.error(`Falha ao consultar Focus: ${String(err)}`);
-      return { status: '', chave: null, protocolo: null, motivo: `Erro ao consultar: ${String(err)}` };
+      return { status: '', chave: null, protocolo: null, motivo: `Erro ao consultar: ${String(err)}`, http: 0, codigo: '' };
     }
   }
 
