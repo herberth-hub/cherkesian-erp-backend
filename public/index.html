@@ -325,7 +325,7 @@ const ACCESS = {
   // e Comissões saiu da consultoria (não deve ver o que a casa paga de comissão).
   // SEM 'receber' desde 17/11/2026 — contas a receber passou a ser do dono, do
   // financeiro e da contabilidade. Precisa casar com ACESSO_AREAS do backend.
-  comercial:['dashboard','painelvend','tv','vendas','crm','contratos','clientes','representantes','medidas','comissoes','precificacao','notas','agente','sgq','anomalias'],
+  comercial:['dashboard','painelvend','tv','vendas','crm','contratos','posvenda','clientes','representantes','medidas','comissoes','precificacao','notas','agente','sgq','anomalias'],
   vendedor:['dashboard','painelvend','tv','crm','vendas','clientes','comissoes','medidas','sgq','anomalias'],
   producao:['dashboard','tv','pcp','producao','kits','piloto','compras','estoque','entrada','medidas','produtos','materia','aviamentos','regras','agente','sgq','engenharia'],
   chao:['tv','producao','kits','piloto','estoque','sgq'],
@@ -346,7 +346,7 @@ const ROTA_AREAS = {
   // faturamento do mês, inadimplência, ticket e pipeline em reais. Enquanto a área
   // era `dashboard`, só o menu escondia a tela — a API atendia qualquer perfil.
   dashboard:['dashboard'], diretoria:['diretoria'], painelvend:['vendas'], bi:['bi'], tv:['dashboard','tv'], agente:['dashboard'],
-  vendas:['vendas'], crm:['crm'], anomalias:['anomalias'], contratos:['vendas','clientes'],
+  vendas:['vendas'], crm:['crm'], anomalias:['anomalias'], contratos:['vendas','clientes'], posvenda:['vendas','clientes'],
   clientes:['clientes','cadastros'], representantes:['clientes','cadastros'], medidas:['medidas'],
   comissoes:['comissoes'], precificacao:['cadastros','vendas'],
   pcp:['pcp'], producao:['pcp','producao'], kits:['pcp','producao','expedicao','estoque'], piloto:['piloto'], compras:['compras'],
@@ -361,7 +361,7 @@ const ROTA_AREAS = {
 };
 const NAVDEF = [
   ['Visão geral', [['dashboard','Dashboard','grid'],['diretoria','Painel do Diretor','trend'],['painelvend','Painel do Vendedor','pct'],['bi','BI Produção','trend'],['tv','Painel de TV','tv'],['agente','Assistente IA','spark']]],
-  ['Comercial', [['vendas','Vendas / Pedidos','cart'],['crm','CRM · Funil','trend'],['anomalias','Anomalias','shield'],['contratos','Contratos','file'],['clientes','Clientes','users'],['representantes','Representantes','users'],['medidas','Ficha de Medidas','ruler'],['comissoes','Comissões','pct'],['precificacao','Precificação','tag']]],
+  ['Comercial', [['vendas','Vendas / Pedidos','cart'],['crm','CRM · Funil','trend'],['anomalias','Anomalias','shield'],['contratos','Contratos','file'],['posvenda','Pós-venda','spark'],['clientes','Clientes','users'],['representantes','Representantes','users'],['medidas','Ficha de Medidas','ruler'],['comissoes','Comissões','pct'],['precificacao','Precificação','tag']]],
   ['Produção / PCP', [['pcp','Painel de PCP','cal'],['producao','Ordens de Produção','fact'],['kits','Kits / Rastreio','box'],['piloto','Peças Piloto','clip'],['compras','Ordens de Compra','bag']]],
   ['Estoque & Logística', [['estoque','Estoque','box'],['expedicao','Expedição','truck'],['notas','Notas Fiscais','file'],['entrada','Notas de Entrada','bag']]],
   ['Financeiro', [['receber','A Receber','in'],['pagar','A Pagar','out'],['banco','Conciliação Bancária','trend'],['fluxo','Fluxo de Caixa','trend'],['impostos','Impostos','file']]],
@@ -967,6 +967,7 @@ async function despacharRota(c){
     if(S.route==='fornecedores') return await viewFornecedores(c);
     if(S.route==='vendas') return await viewPedidos(c);
     if(S.route==='contratos') return await viewContratos(c);
+    if(S.route==='posvenda') return await viewPosVenda(c);
     if(S.route==='crm') return await viewCrm(c);
     if(S.route==='anomalias') return await viewAnomalias(c);
     if(S.route==='rh') return await viewRh(c);
@@ -7001,6 +7002,177 @@ function receberPreset(kind){
   else if(kind==='venc'){ if(de)de.value=''; if(ate)ate.value=isoLocal(hoje); if(stt)stt.value='aberto'; }
   receberFiltrar();
 }
+// ---------- Pós-venda (pesquisa de satisfação por entrega) ----------
+const PV_ST = { pendente:['gold','a enviar'], enviada:['blue','aguardando resposta'], respondida:['green','respondida'], sem_contato:['red','sem e-mail'], agrupada:['gray','agrupada'] };
+const PV_ORIGEM = { canhoto:'canhoto assinado', prazo:'prazo após a saída', manual:'confirmada à mão' };
+function pvData(v){ return v?new Date(v).toLocaleDateString('pt-BR'):'—'; }
+function pvNota(n){ if(n==null) return '<span class="muted">—</span>'; const cor=n<=2?'#c14a34':(n===3?'#8a6a00':'#1f8a4c'); return `<b style="color:${cor}">${n}</b>`; }
+function pvRec(n){ if(n==null) return '<span class="muted">—</span>'; const cor=n<=6?'#c14a34':(n<=8?'#8a6a00':'#1f8a4c'); return `<b style="color:${cor}">${n}</b>`; }
+function pvCritica(p){ return p.status==='respondida' && (p.criticos||[]).length>0; }
+async function viewPosVenda(c){
+  let d; try{ d=await api('/pos-venda'); }catch(e){ c.innerHTML=panelTable(null,null,'Não foi possível carregar o pós-venda: '+(e.message||e)); return; }
+  window.__PV=d; const r=d.resumo, cf=d.config;
+  const m=v=>v==null?'—':v.toFixed(1).replace('.',',');
+  const aEnviar=d.pesquisas.filter(p=>p.status==='pendente');
+  c.innerHTML = toolbar('Pós-venda', null, null,
+      `<select id="pv_f" class="inp" onchange="APP.pvRender()" style="font-size:12px;padding:6px 8px">
+         <option value="">Todas as entregas</option><option value="critica">Avaliação baixa sem retorno</option><option value="respondida">Respondidas</option>
+         <option value="pendente">A enviar</option><option value="enviada">Aguardando resposta</option><option value="sem_contato">Sem e-mail</option></select>
+       <input id="pv_busca" class="inp" placeholder="buscar cliente, pedido, NF…" oninput="APP.pvRender()" style="width:210px;font-size:12px;padding:6px 8px">
+       <button class="btn-sm" onclick="APP.pvConfig()">⚙️ Configurar</button>`)
+    + `<div class="muted" style="font-size:12px;margin:-4px 0 10px">O sistema identifica que o cliente recebeu pelo <b>canhoto assinado</b> (sem canhoto, ${cf.diasAposSaida} dia(s) após a saída) e abre a pesquisa de satisfação daquela entrega. Envio automático do convite: ${cf.automatico?'<span class="pill green">LIGADO · '+esc(cf.horario)+'</span>':'<span class="pill gray">desligado</span>'}${d.emailConfigurado?'':' <span class="pill red">e-mail em modo simulado</span>'}</div>`
+    + `<div style="display:flex;gap:14px;flex-wrap:wrap;margin-bottom:12px">
+        ${kpi('Satisfação geral', r.mediaGeral==null?'—':m(r.mediaGeral)+' / 5', r.respondidas+' resposta(s)')}
+        ${kpi('Atendimento', m(r.medias.notaAtendimento), 'média de 1 a 5')}
+        ${kpi('Qualidade do produto', m(r.medias.notaQualidade), 'média de 1 a 5')}
+        ${kpi('Prazo de entrega', m(r.medias.notaPrazo), 'média de 1 a 5')}
+        ${kpi('Recomendação (NPS)', r.nps==null?'—':String(r.nps), r.promotores+' promotor(es) · '+r.detratores+' detrator(es)')}
+        ${kpi('Taxa de resposta', r.taxaResposta==null?'—':String(r.taxaResposta).replace('.',',')+'%', r.respondidas+' de '+r.enviadas+' convite(s)')}
+        ${kpi('Avaliação baixa', String(r.criticasSemRetorno), 'sem retorno ao cliente')}
+      </div>`
+    + (aEnviar.length?`<div style="margin-bottom:10px"><button class="btn-primary" onclick="APP.pvEnviarPendentes()">✉️ Enviar convite às ${aEnviar.length} entrega(s) a enviar</button></div>`:'')
+    + `<div id="pv_wrap"></div>`
+    + `<h3 style="font-size:14px;margin:18px 0 6px">🚚 Despachadas aguardando confirmação de entrega (${d.emTransito.length})</h3>
+       <div class="muted" style="font-size:12px;margin-bottom:8px">Saíram e ainda não têm canhoto. Entram sozinhas no pós-venda quando o canhoto for anexado na Expedição ou ao completar o prazo — ou confirme aqui se o cliente já avisou que recebeu.</div>
+       <div id="pv_transito"></div>`;
+  pvRender();
+}
+function pvRender(){
+  const d=window.__PV; const wrap=$('pv_wrap'); if(!d||!wrap) return;
+  const f=val('pv_f'), q=bnorm(val('pv_busca'));
+  let list=d.pesquisas;
+  if(f==='critica') list=list.filter(p=>pvCritica(p)&&!p.tratadaEm);
+  else if(f) list=list.filter(p=>p.status===f);
+  if(q){ const t=q.split(/\s+/); list=list.filter(p=>{ const s=bnorm([p.cliente,p.pedido,p.nf,p.expedicao,p.comentario,p.respondeuNome].filter(Boolean).join(' ')); return t.every(x=>s.includes(x)); }); }
+  if(!list.length){ wrap.innerHTML=panelTable(null,null, d.pesquisas.length?'Nenhuma entrega para esse filtro.':'Nenhuma entrega identificada ainda. Assim que uma expedição despachada tiver o canhoto anexado, ela aparece aqui.'); }
+  else wrap.innerHTML=panelTable(
+    ['Entrega','Cliente','Pedido / NF','Situação','Atend.','Qualid.','Prazo','Pedido','Recom.','Comentário','Ações'],
+    list.map(p=>{
+      const st=PV_ST[p.status]||['gray',p.status];
+      const quando = p.status==='respondida' ? 'em '+pvData(p.respondidaEm) : (p.enviadaEm ? 'convite em '+pvData(p.enviadaEm)+(p.envios>1?' ('+p.envios+'×)':'') : (p.status==='agrupada'?'cliente já recebeu convite recente':''));
+      const crit = pvCritica(p) ? `<div style="margin-top:3px"><span class="pill red" title="${esc(p.criticos.join(', '))}">⚠ ${esc(p.criticos.join(', '))}</span></div>` + (p.tratadaEm?`<div style="margin-top:3px"><span class="pill green" title="${esc(p.tratativa||'')}">retorno dado em ${pvData(p.tratadaEm)}</span></div>`:'') : '';
+      const com = p.comentario ? `<span title="${esc(p.comentario)}">${esc(p.comentario.length>90?p.comentario.slice(0,90)+'…':p.comentario)}</span>` : '<span class="muted">—</span>';
+      const b=[];
+      if(p.status==='respondida'){
+        b.push(`<button class="btn-sm" onclick="APP.pvVer(${p.id})">👁 Ver</button>`);
+        if(pvCritica(p)&&!p.tratadaEm) b.push(`<button class="btn-sm" style="color:#c14a34;font-weight:600" onclick="APP.pvTratar(${p.id})">📞 Registrar retorno</button>`);
+      } else {
+        if(p.emailDestino){
+          b.push(`<button class="btn-sm" title="Ver o texto do convite antes de enviar" onclick="APP.pvPrevia(${p.id})">👁 Convite</button>`);
+          b.push(`<button class="btn-sm" onclick="APP.pvEnviar([${p.id}])">✉ ${p.envios?'Reenviar':'Enviar'}</button>`);
+        }
+        b.push(`<button class="btn-sm" title="Copia o link da pesquisa para enviar por WhatsApp" onclick="APP.pvLink(${p.id})">🔗 Link</button>`);
+      }
+      return [
+        `${pvData(p.entregueEm)}<br><span class="muted" style="font-size:11px">${esc(PV_ORIGEM[p.entregaOrigem]||p.entregaOrigem)}</span>`,
+        `<b>${esc(p.cliente)}</b>${p.emailDestino?'<br><span class="muted" style="font-size:11px">'+esc(p.emailDestino)+'</span>':''}${p.respondeuNome?'<br><span style="font-size:11px">por '+esc(p.respondeuNome)+'</span>':''}`,
+        `${p.pedido?'<b>'+esc(p.pedido)+'</b>':'<span class="muted">—</span>'}${p.nf?'<br><span class="muted" style="font-size:11px">NF '+esc(p.nf)+'</span>':''}${p.expedicao?'<br><span class="muted" style="font-size:11px">'+esc(p.expedicao)+(p.pecas?' · '+p.pecas+' pç':'')+'</span>':''}`,
+        `<span class="pill ${st[0]}">${esc(st[1])}</span>${quando?'<br><span class="muted" style="font-size:11px">'+esc(quando)+'</span>':''}${crit}`,
+        pvNota(p.notaAtendimento), pvNota(p.notaQualidade), pvNota(p.notaPrazo), pvNota(p.notaPedido), pvRec(p.recomenda),
+        com, b.join(' ')||'<span class="muted">—</span>',
+      ];
+    }));
+  const tr=$('pv_transito'); if(!tr) return;
+  tr.innerHTML = d.emTransito.length ? panelTable(
+    ['Saída','Cliente','Pedido / NF','Transporte','Conta como entregue em','Ações'],
+    d.emTransito.map(e=>[
+      pvData(e.dataSaida), `<b>${esc(e.cliente)}</b>`,
+      `${e.pedido?'<b>'+esc(e.pedido)+'</b>':'<span class="muted">—</span>'}${e.nf?'<br><span class="muted" style="font-size:11px">NF '+esc(e.nf)+'</span>':''}<br><span class="muted" style="font-size:11px">${esc(e.expedicao)}</span>`,
+      esc(e.transportadora||'—'), pvData(e.contaComoEntregueEm),
+      `<button class="btn-sm" onclick="APP.pvEntregue(${e.expedicaoId},'${esc(e.expedicao)}')">✔ Cliente recebeu</button>`,
+    ])) : panelTable(null,null,'Nenhuma expedição despachada aguardando confirmação.');
+}
+function pvAchar(id){ return ((window.__PV||{}).pesquisas||[]).find(p=>p.id===id); }
+function pvLink(id){
+  const p=pvAchar(id); if(!p) return;
+  const done=()=>toast('Link da pesquisa copiado — cole no WhatsApp do cliente.','ok');
+  if(navigator.clipboard&&navigator.clipboard.writeText) navigator.clipboard.writeText(p.link).then(done).catch(()=>_copiaFallback(p.link,done));
+  else _copiaFallback(p.link,done);
+}
+async function pvPrevia(id){
+  let p; try{ p=await api('/pos-venda/'+id+'/previa'); }catch(e){ toast(e.message,'err'); return; }
+  openModal(`<h3>✉️ Convite da pesquisa</h3>
+    <div class="muted" style="font-size:12px;margin:-4px 0 8px">De: <b>${esc(p.remetente)}</b> · Para: <b>${esc(p.para||'(sem e-mail)')}</b></div>
+    <div style="font-weight:700;margin-bottom:6px">${esc(p.assunto)}</div>
+    <pre style="white-space:pre-wrap;font:inherit;font-size:13px;background:#faf8f0;border:1px solid #efe2b8;border-radius:8px;padding:12px;margin:0">${esc(p.texto)}</pre>
+    <div class="mactions"><button class="btn-sm" onclick="APP.closeModal()">Fechar</button>${p.para?`<button class="btn-primary" onclick="APP.closeModal();APP.pvEnviar([${id}])">✉ Enviar</button>`:''}</div>`);
+}
+async function pvEnviarPendentes(){
+  const ids=((window.__PV||{}).pesquisas||[]).filter(p=>p.status==='pendente').map(p=>p.id);
+  if(ids.length) return pvEnviar(ids);
+}
+async function pvEnviar(ids){
+  const sim=!((window.__PV||{}).emailConfigurado);
+  const um=ids.length===1?pvAchar(ids[0]):null;
+  if(!(await uiConfirm({tipo:'warn', titulo: um?('Enviar o convite para '+um.cliente+'?'):('Enviar o convite a '+ids.length+' cliente(s)?'), ok:'Enviar', cancel:'Voltar',
+    msg:(um?('O e-mail vai para '+(um.emailDestino||'—')+'. '):'Cada cliente recebe um e-mail com o link da pesquisa da sua entrega. ')+(sim?'ATENÇÃO: o e-mail do sistema está em modo simulado — nada sai de verdade.':'')}))) return;
+  uiSpinnerOpen({nota:'Enviando convite'+(ids.length>1?'s':'')});
+  try{
+    const r=await api('/pos-venda/enviar',{method:'POST',body:{ids},silent:true});
+    uiSpinnerClose();
+    const partes=[r.enviadas+' convite(s) enviado(s)'+(r.simulado?' (simulado)':'')];
+    if(r.semEmail) partes.push(r.semEmail+' sem e-mail');
+    if(r.falhas) partes.push(r.falhas+' falha(s): '+(r.detalhes||[]).join(' | '));
+    toast(partes.join(' · '), r.falhas?'err':'ok');
+  }catch(e){ uiSpinnerClose(); await uiAlert({tipo:'err', titulo:'Convite não enviado', msg:(e.message||String(e)), ok:'Entendi'}); }
+  loadRoute();
+}
+function pvVer(id){
+  const p=pvAchar(id); if(!p) return;
+  const linha=(k,v)=>`<tr><td style="padding:5px 10px 5px 0;color:#8a8674">${k}</td><td style="padding:5px 0">${v}</td></tr>`;
+  openModal(`<h3>⭐ Avaliação — ${esc(p.cliente)}</h3>
+    <div class="muted" style="font-size:12px;margin:-4px 0 10px">${p.pedido?'Pedido '+esc(p.pedido)+' · ':''}${p.nf?'NF '+esc(p.nf)+' · ':''}entregue em ${pvData(p.entregueEm)} · respondida em ${pvData(p.respondidaEm)}${p.respondeuNome?' por '+esc(p.respondeuNome):''}</div>
+    <table style="font-size:13px;border-collapse:collapse">
+      ${linha('Atendimento', pvNota(p.notaAtendimento)+' / 5')}${linha('Qualidade do produto', pvNota(p.notaQualidade)+' / 5')}
+      ${linha('Prazo de entrega', pvNota(p.notaPrazo)+' / 5')}${linha('Pedido conforme o combinado', pvNota(p.notaPedido)+(p.notaPedido==null?'':' / 5'))}
+      ${linha('Recomendaria (0 a 10)', pvRec(p.recomenda))}
+    </table>
+    <div style="margin-top:10px;font-weight:700">Comentário</div>
+    <div style="white-space:pre-wrap;font-size:13px;background:#faf8f0;border:1px solid #efe2b8;border-radius:8px;padding:10px;margin-top:4px">${p.comentario?esc(p.comentario):'<span class="muted">O cliente não escreveu comentário.</span>'}</div>
+    ${p.tratadaEm?`<div style="margin-top:10px;font-weight:700">Retorno dado ao cliente</div><div style="white-space:pre-wrap;font-size:13px;margin-top:4px">${esc(p.tratativa||'')}<div class="muted" style="font-size:11px;margin-top:4px">${esc(p.tratadaPor||'')} · ${pvData(p.tratadaEm)}</div></div>`:''}
+    <div class="mactions"><button class="btn-sm" onclick="APP.closeModal()">Fechar</button>${p.tratadaEm?'':`<button class="btn-primary" onclick="APP.closeModal();APP.pvTratar(${id})">📞 Registrar retorno ao cliente</button>`}</div>`);
+}
+function pvTratar(id){
+  const p=pvAchar(id); if(!p) return;
+  openModal(`<h3>📞 Retorno ao cliente — ${esc(p.cliente)}</h3>
+    <div class="muted" style="font-size:12px;margin:-4px 0 8px">${(p.criticos||[]).length?'Pontos críticos: <b>'+esc(p.criticos.join(', '))+'</b>. ':''}${p.clienteTelefone?'Telefone: '+esc(p.clienteTelefone):''}</div>
+    ${p.comentario?`<div style="white-space:pre-wrap;font-size:13px;background:#faf8f0;border:1px solid #efe2b8;border-radius:8px;padding:10px;margin-bottom:8px">${esc(p.comentario)}</div>`:''}
+    <div class="mrow"><label class="fl" for="pv_trat">O que foi tratado com o cliente e o que ficou combinado</label><textarea id="pv_trat" class="inp" rows="4" placeholder="Ex.: Liguei para a Ana em 08/12; 6 jalecos com costura aberta serão trocados até sexta."></textarea></div>
+    <div class="mactions"><button class="btn-sm" onclick="APP.closeModal()">Cancelar</button><button class="btn-primary" onclick="APP.pvTratarSalvar(${id})">Registrar retorno</button></div>`);
+}
+async function pvTratarSalvar(id){
+  const tratativa=val('pv_trat'); if(tratativa.length<5){ toast('Descreva o retorno dado ao cliente.','err'); return; }
+  try{ await api('/pos-venda/'+id+'/tratar',{method:'POST',body:{tratativa}}); closeModal(); toast('Retorno registrado.','ok'); loadRoute(); }
+  catch(e){ toast(e.message,'err'); }
+}
+async function pvEntregue(expedicaoId, numero){
+  if(!(await uiConfirm({tipo:'info', titulo:'Confirmar que o cliente recebeu a '+numero+'?', ok:'Cliente recebeu', cancel:'Voltar',
+    msg:'A entrega entra agora no pós-venda, sem esperar o canhoto ou o prazo. O convite da pesquisa só é enviado quando você mandar (ou pelo envio automático, se estiver ligado).'}))) return;
+  try{ await api('/pos-venda/entregue/'+expedicaoId,{method:'POST'}); toast('Entrega da '+numero+' confirmada.','ok'); loadRoute(); }
+  catch(e){ toast(e.message,'err'); }
+}
+function pvConfig(){
+  const cf=((window.__PV||{}).config)||{};
+  openModal(`<h3>⚙️ Pós-venda — configuração</h3>
+    <label class="fl"><input type="checkbox" id="pv_auto" ${cf.automatico?'checked':''}> Enviar o convite automaticamente quando a entrega for identificada</label>
+    <div class="muted" style="font-size:12px;margin:4px 0 8px">Desligado, as entregas aparecem na tela e o convite só sai quando alguém clicar em Enviar.</div>
+    <div class="grid3">
+      ${field('pv_dias','Sem canhoto: entregue após (dias da saída)','type="number" min="0" max="60" value="'+(cf.diasAposSaida)+'"')}
+      ${field('pv_int','Não repetir convite ao mesmo cliente por (dias)','type="number" min="0" max="365" value="'+(cf.intervaloDias)+'"')}
+      ${field('pv_hora','Horário do envio automático (HH:MM)','value="'+esc(cf.horario||'09:00')+'"')}
+    </div>
+    ${field('pv_cc','Avisar por e-mail quando chegar avaliação baixa (opcional)','value="'+esc(cf.copiaPara||'')+'" placeholder="diretoria@empresa.com.br"')}
+    <div class="mactions"><button class="btn-sm" onclick="APP.closeModal()">Cancelar</button><button class="btn-primary" onclick="APP.pvConfigSalvar()">Salvar</button></div>`);
+}
+async function pvConfigSalvar(){
+  const body={ automatico:$('pv_auto').checked, diasAposSaida:Number(val('pv_dias')), intervaloDias:Number(val('pv_int')), horario:val('pv_hora'), copiaPara:val('pv_cc') };
+  if(!Number.isInteger(body.diasAposSaida)||!Number.isInteger(body.intervaloDias)){ toast('Dias devem ser números inteiros.','err'); return; }
+  if(body.automatico && !(((window.__PV||{}).config||{}).automatico) && !(await uiConfirm({tipo:'warn', titulo:'Ligar o envio automático?', ok:'Ligar', cancel:'Voltar',
+    msg:'A partir de agora, toda entrega identificada gera um e-mail ao cliente sem ninguém clicar. As entregas que já estão "a enviar" na tela também serão enviadas no próximo horário.'}))) return;
+  try{ await api('/pos-venda/config',{method:'POST',body}); closeModal(); toast('Configuração salva'+(body.automatico?' · envio automático LIGADO.':'.'),'ok'); loadRoute(); }
+  catch(e){ toast(e.message,'err'); }
+}
+
 // ---------- Cobrança por e-mail (régua dos títulos em aberto) ----------
 async function viewCobranca(){
   let d; try{ d=await api('/financeiro/cobranca/pendentes'); }catch(e){ toast(e.message,'err'); return; }
@@ -18441,6 +18613,7 @@ window.APP = {
   prodAba, prodMargemLive,
   formReceber, saveReceber, formPagar, savePagar, baixar, baixaTotal, confirmBaixar, copiarPix, copiarPixForn, pagarFiltrar, pagarPreset, pagarEmp, pagarSelCount, pagarToggleAll, pagarExcluirSel, pagarPagarSel, receberFiltrar, receberPreset, receberEmp, receberSelCount, receberToggleAll, receberExcluirSel, receberReceberSel, imprimirCobranca, viewCobranca, cobrancaToggleAll, cobrancaSalvarConfig, cobrancaPreview, cobrancaEnviarSel, cobrancaEnviar, formRecorrentes, saveRecorrente, recorToggle, recorDel,
   formReceberEdit, saveReceberEdit, rcParcGerar, rcParcSync, rcParcDel, parcelarReceber, formPagarEdit, savePagarEdit, delRec, pgParcGerar, pgParcGerarNovo, pgParcSync, pgParcDel, parcelarPagar, verBoleto,
+  viewPosVenda, pvRender, pvLink, pvPrevia, pvEnviar, pvEnviarPendentes, pvVer, pvTratar, pvTratarSalvar, pvEntregue, pvConfig, pvConfigSalvar,
   viewContratos, ctrFiltrar, ctrRender, ctrToggle, formContrato, ctrRenderItens, ctrAddItem, ctrDelItem, ctrCliDD, ctrCliDDHide, ctrCliPick, ctrProdDD, ctrProdDDHide, ctrProdPick, saveContrato,
   viewCrm, crmRender, crmFiltrar, formLead, saveLead, crmMover, crmPerder, crmPerderOk, crmDetalhe, crmAddInter, crmConverter, crmGerarOrcamento, crmExcluir, crmTabelaPrecos, crmTabRender, crmCopiaPreco, crmSerasa,
   formComissao, comTot, comPrev, saveComissao, pagarComissao, excluirComissao, comRender, comFiltrar,

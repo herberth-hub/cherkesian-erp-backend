@@ -52,6 +52,7 @@ import { CobrancaModule } from './cobranca/cobranca.module';
 import { ContratosModule } from './contratos/contratos.module';
 import { CrmModule } from './crm/crm.module';
 import { RhModule } from './rh/rh.module';
+import { PosVendaModule } from './posvenda/posvenda.module';
 import { AppController } from './app.controller';
 import { JwtAuthGuard } from './common/guards/jwt-auth.guard';
 import { RolesGuard } from './common/guards/roles.guard';
@@ -128,6 +129,7 @@ import { AuditInterceptor } from './common/interceptors/audit.interceptor';
     ContratosModule,
     CrmModule,
     RhModule,
+    PosVendaModule,
   ],
   controllers: [AppController],
   providers: [

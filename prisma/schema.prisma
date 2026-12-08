@@ -1874,3 +1874,53 @@ model AnomaliaEvento {
 
   @@index([anomaliaId, id])
 }
+
+// ===== Pós-venda — pesquisa de satisfação por ENTREGA =====
+// O sistema identifica a entrega (canhoto assinado, ou N dias após a saída) e
+// abre uma pesquisa para o cliente responder num link público, sem login.
+model PosVendaConfig {
+  id            Int       @id @default(autoincrement())
+  empresaId     Int       @unique
+  automatico    Boolean   @default(false)   // envia o e-mail sozinho ao identificar a entrega
+  diasAposSaida Int       @default(5)       // sem canhoto: considera entregue N dias após a saída
+  intervaloDias Int       @default(15)      // não pede avaliação ao mesmo cliente mais de uma vez nesse intervalo
+  horario       String    @default("09:00") // horário do envio automático (HH:MM)
+  copiaPara     String?   // e-mail interno que recebe aviso de avaliação baixa
+  desde         DateTime  @default(now())   // só entregas a partir desta data entram (não varre o passado)
+  ultimoRunEm   DateTime? // último envio automático, p/ não repetir no dia
+  atualizadoEm  DateTime  @updatedAt
+}
+
+model PesquisaSatisfacao {
+  id              Int       @id @default(autoincrement())
+  empresaId       Int
+  expedicaoId     Int       @unique          // uma pesquisa por entrega
+  pedidoId        Int?
+  clienteId       Int
+  token           String    @unique          // link público da pesquisa
+  // pendente (aguardando envio) | enviada | respondida | sem_contato (cliente sem
+  // e-mail — enviar o link por WhatsApp) | agrupada (o cliente já recebeu um
+  // pedido de avaliação dentro do intervalo; esta entrega não gera outro)
+  status          String    @default("pendente")
+  entregueEm      DateTime                   // quando o sistema considerou entregue
+  entregaOrigem   String                     // canhoto | prazo | manual
+  emailDestino    String?
+  enviadaEm       DateTime?
+  envios          Int       @default(0)
+  respondidaEm    DateTime?
+  notaAtendimento Int?                       // 1 a 5
+  notaQualidade   Int?                       // 1 a 5
+  notaPrazo       Int?                       // 1 a 5
+  notaPedido      Int?                       // 1 a 5 — pedido veio certo (itens, tamanhos, embalagem)
+  recomenda       Int?                       // 0 a 10
+  comentario      String?   @db.Text
+  respondeuNome   String?
+  respondeuIp     String?
+  tratadaEm       DateTime?                  // retorno dado ao cliente (avaliação baixa)
+  tratadaPor      String?
+  tratativa       String?   @db.Text
+  criadoEm        DateTime  @default(now())
+
+  @@index([empresaId, status])
+  @@index([clienteId, enviadaEm])
+}

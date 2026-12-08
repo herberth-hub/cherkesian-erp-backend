@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>Pesquisa de satisfação</title>
+<style>
+  :root{ --tinta:#1f1d17; --suave:#6f6a5a; --linha:#e6e0cf; --fundo:#f6f3ea; --ouro:#b8912b; --ok:#1f7a45; --erro:#b3261e; }
+  *{ box-sizing:border-box; }
+  body{ margin:0; background:var(--fundo); color:var(--tinta); font:16px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif; }
+  main{ max-width:560px; margin:0 auto; padding:20px 16px 48px; }
+  .cartao{ background:#fff; border:1px solid var(--linha); border-radius:14px; padding:20px; margin-top:14px; }
+  h1{ font-size:21px; margin:0 0 4px; }
+  .empresa{ font-size:12px; letter-spacing:.08em; text-transform:uppercase; color:var(--ouro); font-weight:700; }
+  .suave{ color:var(--suave); font-size:14px; }
+  ul.itens{ margin:8px 0 0; padding-left:18px; color:var(--suave); font-size:14px; }
+  fieldset{ border:0; padding:0; margin:18px 0 0; }
+  legend{ font-weight:650; padding:0; margin-bottom:2px; }
+  .dica{ font-size:13px; color:var(--suave); margin-bottom:8px; }
+  .escala{ display:flex; gap:8px; flex-wrap:wrap; }
+  .escala input{ position:absolute; opacity:0; width:1px; height:1px; }
+  .escala label{ flex:1 1 0; min-width:44px; text-align:center; padding:11px 0; border:1.5px solid var(--linha); border-radius:10px; cursor:pointer; font-weight:650; background:#fff; user-select:none; }
+  .escala.dez label{ flex:0 0 calc((100% - 80px) / 11); min-width:0; padding:10px 0; font-size:14px; }
+  .escala input:checked + label{ background:var(--tinta); border-color:var(--tinta); color:#fff; }
+  .escala input:focus-visible + label{ outline:3px solid var(--ouro); outline-offset:2px; }
+  .pontas{ display:flex; justify-content:space-between; font-size:12px; color:var(--suave); margin-top:4px; }
+  textarea, input[type=text]{ width:100%; border:1.5px solid var(--linha); border-radius:10px; padding:11px 12px; font:inherit; background:#fff; color:var(--tinta); }
+  textarea{ min-height:110px; resize:vertical; }
+  textarea:focus, input[type=text]:focus{ outline:3px solid var(--ouro); outline-offset:1px; border-color:var(--ouro); }
+  button{ width:100%; margin-top:22px; padding:14px; border:0; border-radius:10px; background:var(--tinta); color:#fff; font:inherit; font-weight:700; cursor:pointer; }
+  button[disabled]{ opacity:.55; cursor:default; }
+  .aviso{ margin-top:14px; padding:11px 12px; border-radius:10px; font-size:14px; }
+  .aviso.erro{ background:#fdecea; color:var(--erro); }
+  .obrig{ color:var(--erro); }
+  .centro{ text-align:center; padding:34px 20px; }
+  .centro .selo{ font-size:44px; line-height:1; }
+  [hidden]{ display:none !important; }
+</style>
+</head>
+<body>
+<main>
+  <div id="carregando" class="cartao centro suave">Carregando…</div>
+
+  <div id="erroLink" class="cartao centro" hidden>
+    <div class="selo">🔎</div>
+    <h1>Não encontramos esta pesquisa</h1>
+    <p class="suave" id="erroLinkTxt">Confira se o link foi copiado por inteiro.</p>
+  </div>
+
+  <div id="obrigado" class="cartao centro" hidden>
+    <div class="selo">✅</div>
+    <h1>Obrigado pela sua avaliação</h1>
+    <p class="suave" id="obrigadoTxt">Sua resposta foi registrada e chega direto à nossa diretoria.</p>
+  </div>
+
+  <form id="form" hidden novalidate>
+    <div class="cartao">
+      <div class="empresa" id="empresa"></div>
+      <h1>Como foi a sua experiência?</h1>
+      <div class="suave" id="resumo"></div>
+      <ul class="itens" id="itens"></ul>
+    </div>
+
+    <div class="cartao">
+      <div class="suave">Dê uma nota de <b>1</b> (muito ruim) a <b>5</b> (excelente).</div>
+
+      <fieldset>
+        <legend>Atendimento <span class="obrig" aria-hidden="true">*</span></legend>
+        <div class="dica">Retorno da nossa equipe, clareza das informações, cordialidade.</div>
+        <div class="escala" data-nome="notaAtendimento" data-max="5"></div>
+      </fieldset>
+
+      <fieldset>
+        <legend>Qualidade do produto <span class="obrig" aria-hidden="true">*</span></legend>
+        <div class="dica">Tecido, costura, acabamento, bordado ou estampa.</div>
+        <div class="escala" data-nome="notaQualidade" data-max="5"></div>
+      </fieldset>
+
+      <fieldset>
+        <legend>Prazo de entrega <span class="obrig" aria-hidden="true">*</span></legend>
+        <div class="dica">Chegou na data combinada?</div>
+        <div class="escala" data-nome="notaPrazo" data-max="5"></div>
+      </fieldset>
+
+      <fieldset>
+        <legend>Pedido conforme o combinado</legend>
+        <div class="dica">Itens, tamanhos e quantidades certos; embalagem em bom estado.</div>
+        <div class="escala" data-nome="notaPedido" data-max="5"></div>
+      </fieldset>
+
+      <fieldset>
+        <legend>De 0 a 10, você nos recomendaria?</legend>
+        <div class="escala dez" data-nome="recomenda" data-min="0" data-max="10"></div>
+        <div class="pontas"><span>Não recomendaria</span><span>Com certeza</span></div>
+      </fieldset>
+
+      <fieldset>
+        <legend><label for="comentario">Quer nos contar mais?</label></legend>
+        <div class="dica">Elogio, reclamação ou sugestão — escreva à vontade.</div>
+        <textarea id="comentario" maxlength="2000"></textarea>
+      </fieldset>
+
+      <fieldset>
+        <legend><label for="nome">Seu nome (opcional)</label></legend>
+        <input type="text" id="nome" maxlength="120" autocomplete="name">
+      </fieldset>
+
+      <div id="erroForm" class="aviso erro" role="alert" hidden></div>
+      <button type="submit" id="enviar">Enviar avaliação</button>
+    </div>
+  </form>
+</main>
+
+<script>
+(function(){
+  var API = '/api/v1/pesquisa/';
+  var token = new URLSearchParams(location.search).get('t') || '';
+  var $ = function(id){ return document.getElementById(id); };
+  var mostra = function(id){ ['carregando','erroLink','obrigado','form'].forEach(function(x){ $(x).hidden = (x !== id); }); };
+
+  // Monta as escalas (botões de rádio acessíveis: setas do teclado funcionam).
+  document.querySelectorAll('.escala').forEach(function(box){
+    var nome = box.dataset.nome, min = Number(box.dataset.min || 1), max = Number(box.dataset.max);
+    for (var n = min; n <= max; n++){
+      var id = nome + '_' + n;
+      var inp = document.createElement('input'); inp.type = 'radio'; inp.name = nome; inp.id = id; inp.value = String(n);
+      var lab = document.createElement('label'); lab.htmlFor = id; lab.textContent = String(n);
+      box.appendChild(inp); box.appendChild(lab);
+    }
+  });
+
+  var dataBR = function(iso){ try { return new Date(iso).toLocaleDateString('pt-BR'); } catch(e){ return ''; } };
+
+  if (!token){ mostra('erroLink'); return; }
+
+  fetch(API + encodeURIComponent(token)).then(function(r){
+    return r.json().then(function(j){ return { ok: r.ok, j: j }; });
+  }).then(function(res){
+    if (!res.ok){ $('erroLinkTxt').textContent = (res.j && res.j.message) || 'Confira se o link foi copiado por inteiro.'; mostra('erroLink'); return; }
+    var d = res.j;
+    document.title = 'Pesquisa de satisfação — ' + d.empresa;
+    if (d.respondida){ $('obrigadoTxt').textContent = 'Esta pesquisa já foi respondida. Obrigado!'; mostra('obrigado'); return; }
+    $('empresa').textContent = d.empresa;
+    var partes = [];
+    if (d.pedido) partes.push('Pedido ' + d.pedido);
+    if (d.nf) partes.push('NF ' + d.nf);
+    if (d.entregueEm) partes.push('entregue em ' + dataBR(d.entregueEm));
+    $('resumo').textContent = partes.join(' · ');
+    var ul = $('itens');
+    (d.itens || []).forEach(function(i){ var li = document.createElement('li'); li.textContent = i.quantidade + ' × ' + i.descricao; ul.appendChild(li); });
+    mostra('form');
+  }).catch(function(){ $('erroLinkTxt').textContent = 'Não foi possível carregar a pesquisa. Verifique a conexão e tente de novo.'; mostra('erroLink'); });
+
+  var valor = function(nome){ var m = document.querySelector('input[name="' + nome + '"]:checked'); return m ? Number(m.value) : null; };
+
+  $('form').addEventListener('submit', function(ev){
+    ev.preventDefault();
+    var erro = $('erroForm'); erro.hidden = true;
+    var corpo = {
+      notaAtendimento: valor('notaAtendimento'), notaQualidade: valor('notaQualidade'), notaPrazo: valor('notaPrazo'),
+      notaPedido: valor('notaPedido'), recomenda: valor('recomenda'),
+      comentario: $('comentario').value, respondeuNome: $('nome').value
+    };
+    var faltam = [['notaAtendimento','Atendimento'],['notaQualidade','Qualidade do produto'],['notaPrazo','Prazo de entrega']].filter(function(x){ return corpo[x[0]] === null; });
+    if (faltam.length){
+      erro.textContent = 'Falta dar nota para: ' + faltam.map(function(x){ return x[1]; }).join(', ') + '.'; erro.hidden = false;
+      var alvo = document.getElementById(faltam[0][0] + '_1'); if (alvo) alvo.focus();
+      return;
+    }
+    var btn = $('enviar'); btn.disabled = true; btn.textContent = 'Enviando…';
+    fetch(API + encodeURIComponent(token), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(corpo) })
+      .then(function(r){ return r.json().then(function(j){ return { ok: r.ok, status: r.status, j: j }; }); })
+      .then(function(res){
+        if (res.ok || res.status === 409){ if (res.status === 409) $('obrigadoTxt').textContent = 'Esta pesquisa já foi respondida. Obrigado!'; mostra('obrigado'); window.scrollTo(0, 0); return; }
+        var m = res.j && res.j.message; erro.textContent = (Array.isArray(m) ? m.join(' ') : m) || 'Não foi possível enviar. Tente de novo.'; erro.hidden = false;
+        btn.disabled = false; btn.textContent = 'Enviar avaliação';
+      })
+      .catch(function(){ erro.textContent = 'Sem conexão. Sua avaliação não foi enviada — tente de novo.'; erro.hidden = false; btn.disabled = false; btn.textContent = 'Enviar avaliação'; });
+  });
+})();
+</script>
+</body>
+</html>
