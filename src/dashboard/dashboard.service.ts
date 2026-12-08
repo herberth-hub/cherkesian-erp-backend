@@ -59,7 +59,10 @@ export class DashboardService {
     limite.setDate(limite.getDate() + JANELA);
     limite.setHours(23, 59, 59, 999);
     const opsEntrega = await this.prisma.oP.findMany({
-      where: { pedido: { empresaId }, ...whereOpViva(), entregaPrev: { not: null, lte: limite } },
+      // `soDaCarteira`: os dois radares abaixo saíam com a empresa inteira para o
+      // vendedor (OP, pedido e nome do cliente dos colegas) — os contadores do
+      // topo já eram filtrados, as listas de prazo não.
+      where: { pedido: { empresaId, ...soDaCarteira }, ...whereOpViva(), entregaPrev: { not: null, lte: limite } },
       select: { numero: true, quantidade: true, status: true, progresso: true, entregaPrev: true, pedido: { select: { numero: true, cliente: { select: { nome: true } } } } },
       orderBy: { entregaPrev: 'asc' },
     });
@@ -88,7 +91,7 @@ export class DashboardService {
     // Mostra pedidos ainda não expedidos com prazo em até 15 dias (inclui atrasados).
     const pedidosPrazo = await this.prisma.pedido.findMany({
       // Radar = pedidos ainda NÃO entregues (exclui os concluídos/entregues).
-      where: { empresaId, etapa: { notIn: ['concluido'] }, prazoEntrega: { not: null, lte: limite } },
+      where: { empresaId, ...soDaCarteira, etapa: { notIn: ['concluido'] }, prazoEntrega: { not: null, lte: limite } },
       select: { numero: true, valorTotal: true, etapa: true, prazoEntrega: true, cliente: { select: { nome: true } } },
       orderBy: { prazoEntrega: 'asc' },
     });

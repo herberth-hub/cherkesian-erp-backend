@@ -1,3 +1,4 @@
+import { ForbiddenException } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AuthUser } from '../../auth/auth.types';
 
@@ -66,4 +67,54 @@ export async function escopoCarteira(
 ): Promise<{ limitado: boolean; clienteIds: number[] }> {
   if (!ehVendedor(user)) return { limitado: false, clienteIds: [] };
   return { limitado: true, clienteIds: await clientesDaCarteira(prisma, user) };
+}
+
+// ===========================================================================
+// TRAVAS POR REGISTRO — a lista já era filtrada; a porta do registro, não
+// ===========================================================================
+/**
+ * A LISTA de pedidos do vendedor sempre foi filtrada pela carteira, mas abrir,
+ * editar, aprovar e cancelar iam direto pelo id: quem soubesse o número do
+ * pedido do colega entrava. Filtro de lista não é controle de acesso — a porta
+ * de cada registro precisa da mesma pergunta.
+ *
+ * Decisões do Herberth em 08/12/2026 (o que o vendedor faz no pedido):
+ *   • abre, edita, aprova e cancela — só pedido da PRÓPRIA carteira;
+ *   • NÃO exclui pedido e NÃO gera expedição (nem da carteira dele);
+ *   • comissão é só consulta: não lança, não paga, não edita, não exclui, e não
+ *     mexe no % nem no representante do cliente ou do pedido;
+ *   • não tem Painel de TV (é a fila da fábrica inteira).
+ */
+
+/** O mínimo do pedido para decidir se ele é da carteira. */
+export type PedidoParaCarteira = { clienteId: number; vendedorId?: number | null; criadoPor?: string | null };
+
+/**
+ * O pedido é do vendedor? MESMO critério da lista (`PedidosService.findAll`):
+ * ele lançou, está atribuído a ele, ou o cliente é da carteira. Tem que ser o
+ * mesmo — senão o pedido aparece na lista e dá "não encontrado" ao abrir.
+ * Para quem não é vendedor a resposta é sempre sim.
+ */
+export async function pedidoEhDaCarteira(prisma: PrismaService, user: AuthUser, pedido: PedidoParaCarteira): Promise<boolean> {
+  if (!ehVendedor(user)) return true;
+  if (pedido.vendedorId != null && pedido.vendedorId === user.sub) return true;
+  if (pedido.criadoPor && pedido.criadoPor === user.usuario) return true;
+  return (await clientesDaCarteira(prisma, user)).includes(pedido.clienteId);
+}
+
+/** O cliente é da carteira do vendedor? Para os demais perfis, sempre sim. */
+export async function clienteEhDaCarteira(prisma: PrismaService, user: AuthUser, clienteId: number): Promise<boolean> {
+  if (!ehVendedor(user)) return true;
+  return (await clientesDaCarteira(prisma, user)).includes(clienteId);
+}
+
+/**
+ * Barra o perfil `vendedor` numa ação que não é dele (excluir pedido, expedir,
+ * mexer em comissão). É 403 com o motivo — diferente do registro fora da
+ * carteira, que responde "não encontrado" para não revelar que existe.
+ */
+export function negarAoVendedor(user: AuthUser | undefined | null, oQue: string): void {
+  if (user && ehVendedor(user)) {
+    throw new ForbiddenException(`O perfil de vendedor não pode ${oQue}. Peça ao comercial ou à administração.`);
+  }
 }

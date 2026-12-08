@@ -5,6 +5,7 @@ import { CreateExpedicaoAvulsaDto, MOTIVOS_AVULSA } from './dto/create-expedicao
 import { Areas } from '../common/decorators/acesso.decorator';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { AuthUser } from '../auth/auth.types';
+import { negarAoVendedor } from '../common/rbac/carteira';
 
 @Areas('expedicao')
 @Controller('expedicoes')
@@ -34,11 +35,19 @@ export class ExpedicoesController {
     return this.expedicoesService.create(dto, user.empresaId);
   }
 
-  /** Gera a expedição direto do pedido (sem OP) — revenda/faturamento. */
+  /**
+   * Gera a expedição direto do pedido (sem OP) — revenda/faturamento.
+   *
+   * A área `vendas` continua aqui porque o COMERCIAL expede pelo botão do pedido.
+   * O perfil `vendedor` tem a mesma área e NÃO expede (decisão de 08/12/2026):
+   * gerar expedição reserva estoque e move o pedido de etapa. Como a área não
+   * separa os dois perfis, a trava é explícita.
+   */
   @Areas('vendas', 'expedicao')
   @Post('do-pedido/:pedidoId')
   @HttpCode(HttpStatus.CREATED)
   criarDoPedido(@Param('pedidoId', ParseIntPipe) pedidoId: number, @CurrentUser() user: AuthUser) {
+    negarAoVendedor(user, 'gerar expedição');
     return this.expedicoesService.criarDoPedido(pedidoId, user.empresaId);
   }
 
@@ -50,6 +59,7 @@ export class ExpedicoesController {
     @Body() dto: { itens: Array<{ pedidoItemId: number; quantidade?: number; grade?: Record<string, number> }> },
     @CurrentUser() user: AuthUser,
   ) {
+    negarAoVendedor(user, 'gerar expedição');
     return this.expedicoesService.criarParcial(pedidoId, dto, user.empresaId);
   }
 

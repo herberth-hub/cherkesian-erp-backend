@@ -326,7 +326,9 @@ const ACCESS = {
   // SEM 'receber' desde 17/11/2026 — contas a receber passou a ser do dono, do
   // financeiro e da contabilidade. Precisa casar com ACESSO_AREAS do backend.
   comercial:['dashboard','painelvend','tv','vendas','crm','contratos','posvenda','clientes','representantes','medidas','comissoes','precificacao','notas','agente','sgq','anomalias'],
-  vendedor:['dashboard','painelvend','tv','crm','vendas','clientes','comissoes','medidas','sgq','anomalias'],
+  // Vendedor SEM 'tv' desde 08/12/2026: o painel é a fila da fábrica inteira e
+  // quebrava para ele (o dashboard não manda o bloco de compras ao vendedor).
+  vendedor:['dashboard','painelvend','crm','vendas','clientes','comissoes','medidas','sgq','anomalias'],
   producao:['dashboard','tv','pcp','producao','kits','piloto','compras','estoque','entrada','medidas','produtos','materia','aviamentos','regras','agente','sgq','engenharia'],
   chao:['tv','producao','kits','piloto','estoque','sgq'],
   expedicao:['dashboard','tv','estoque','expedicao','kits','notas','agente','sgq','anomalias'],
@@ -591,6 +593,13 @@ function podeVerFinanceiroUI(){
 }
 /** O que a peça e o material CUSTAM: só o dono, nem a contabilidade. */
 function podeVerCustoUI(){ return ehDonoUI(); }
+/**
+ * Perfil VENDEDOR. Espelha as travas de `src/common/rbac/carteira.ts` (decisão de
+ * 08/12/2026): não expede, não exclui pedido, não gera OP, e comissão é só consulta
+ * (não lança/paga/edita/exclui, nem muda o % no cliente ou no pedido). Quem barra é
+ * a API (403) — aqui a tela só deixa de oferecer o que ela vai negar.
+ */
+function ehVendedorUI(){ return !!(S.user && S.user.acesso==='vendedor'); }
 function canAccess(route){
   const a=ACCESS[S.user.acesso];
   if(ROTAS_DO_DONO.includes(route) && !podeVerFinanceiroUI()) return false;
@@ -2742,7 +2751,8 @@ function etapaCell(p){
   let head;
   if(p.etapa==='parcial'){
     const f=pedFaltaExpedir(p);
-    head=`<span class="pill" style="background:#f6ad3722;color:#9a5a00;border:1px solid #e0a94a;cursor:pointer" title="Abrir o que falta expedir" onclick="APP.formExpParcial(${p.id})">parcial</span>${f>0?`<div style="font-size:10.5px;color:#9a5a00;margin-top:3px;cursor:pointer" onclick="APP.formExpParcial(${p.id})">faltam ${f} pç</div>`:''}`;
+    const abreParc=ehVendedorUI()?'pedResidual':'formExpParcial'; // vendedor consulta o residual; não expede
+    head=`<span class="pill" style="background:#f6ad3722;color:#9a5a00;border:1px solid #e0a94a;cursor:pointer" title="${ehVendedorUI()?'Ver o que falta expedir':'Abrir o que falta expedir'}" onclick="APP.${abreParc}(${p.id})">parcial</span>${f>0?`<div style="font-size:10.5px;color:#9a5a00;margin-top:3px;cursor:pointer" onclick="APP.${abreParc}(${p.id})">faltam ${f} pç</div>`:''}`;
   } else {
     head=`<span class="pill ${etapaColor(p.etapa)}">${esc(p.etapa)}</span>`;
   }
@@ -2782,7 +2792,7 @@ function pedAcoesGrupos(p){
   const parcial=et==='parcial';
   const nome=(p.cliente?(p.cliente.fantasia||p.cliente.nome):'')||'';
   const expAberta=et==='expedicao';
-  return [
+  const grupos=[
     ['EXPEDIÇÃO',[
       {ic:'🚚',lbl:'Expedir tudo',fn:()=>pedidoExpedir(p.id),
        off:orc?'O orçamento precisa ser aprovado antes de expedir':canc?'Pedido cancelado':expAberta?'Já existe expedição aberta deste pedido — use a tela de Expedição':null},
@@ -2839,11 +2849,18 @@ function pedAcoesGrupos(p){
        off:(PED_ET_EDIT.includes(et)||canc)?null:'Só dá para excluir antes da OP, ou depois de cancelar o pedido'},
     ]],
   ];
+  // VENDEDOR: expedir, etiquetar, gerar OP e excluir não são dele — a API nega.
+  // Somem do menu (não ficam cinza): cinza é "agora não dá", e aqui é "não é seu".
+  if(!ehVendedorUI()) return grupos;
+  const NAO_VEND=new Set(['Expedir tudo','Expedição parcial','Etiquetas por peça','Gerar OP','OP complementar','Excluir pedido']);
+  return grupos.map(([g,its])=>[g,its.filter(i=>!NAO_VEND.has(i.lbl))]).filter(([,its])=>its.length);
 }
 /** Botão principal da linha: a ação óbvia da etapa. */
 function pedAcaoPrincipal(p){
   const et=p.etapa;
   if(et==='orcamento') return {lbl:'Aprovar',fn:`APP.aprovarPedido(${p.id})`,tt:'Aprovar o orçamento e mandar para produção'};
+  // Abrir OP e Expedir não são do vendedor (a API nega): a linha dele fica sem botão principal nessas etapas.
+  if(ehVendedorUI() && (PED_ET_PROD.includes(et)||['producao','estoque','parcial'].includes(et))) return null;
   if(PED_ET_PROD.includes(et)) return {lbl:'⚙️ Abrir OP',fn:`APP.gerarOp(${p.id})`,tt:'Gerar a ordem de produção e baixar o material'};
   if(['producao','estoque','parcial'].includes(et)) return {lbl:'🚚 Expedir',fn:`APP.pedidoExpedir(${p.id})`,tt:'Expedir o que falta deste pedido'};
   // Em 'expedicao' a expedição já está aberta (expedir de novo duplicaria); daí em
@@ -3703,8 +3720,8 @@ async function formCliente(id){
     ${field('f_seg','Segmento','value="'+esc(cl.segmento||'')+'"')}
     <div class="grid2">${field('f_contato','Contato','value="'+esc(cl.contato||'')+'"')}${field('f_tel','Telefone','value="'+esc(cl.telefone||'')+'"')}</div>
     ${field('f_email','E-mail','value="'+esc(cl.email||'')+'" type="email"')}
-    <div class="grid3">${field('f_rep','Representante da conta (interno)','value="'+esc(cl.representante||'')+'"')}${field('f_comis','Comissão do representante % (interno)','type="number" step="0.01" min="0" max="100" value="'+(cl.comissaoPercent!=null?cl.comissaoPercent:'')+'" placeholder="ex.: 5"')}
-      <div class="mrow"><label class="fl">Base da comissão</label><select id="f_combase" class="inp"><option value="liquido" ${cl.comissaoComImposto?'':'selected'}>Sem imposto (líquido)</option><option value="bruto" ${cl.comissaoComImposto?'selected':''}>Com imposto (bruto)</option></select></div></div>
+    <div class="grid3">${field('f_rep','Representante da conta (interno)','value="'+esc(cl.representante||'')+'"'+(ehVendedorUI()?' disabled title="Definido pela administração"':''))}${field('f_comis','Comissão do representante % (interno)','type="number" step="0.01" min="0" max="100" value="'+(cl.comissaoPercent!=null?cl.comissaoPercent:'')+'" placeholder="ex.: 5"'+(ehVendedorUI()?' disabled title="Definido pela administração"':''))}
+      <div class="mrow"><label class="fl">Base da comissão</label><select id="f_combase" class="inp"${ehVendedorUI()?' disabled title="Definido pela administração"':''}><option value="liquido" ${cl.comissaoComImposto?'':'selected'}>Sem imposto (líquido)</option><option value="bruto" ${cl.comissaoComImposto?'selected':''}>Com imposto (bruto)</option></select></div></div>
     <div class="mrow"><label class="fl"><input type="checkbox" id="f_novo" ${cl.clienteNovo!==false?'checked':''}> Cliente novo (primeira compra)</label>
       <div class="muted" style="font-size:10.5px;margin:-4px 0 8px">Marca a conta como recém-aberta nos relatórios. Quem exige peça-piloto é o PRODUTO novo, não o cliente.</div></div>
     <div style="border-top:1px solid var(--line);margin:6px 0 12px;padding-top:10px"><b style="font-size:12px;color:var(--muted)">DADOS FISCAIS (destinatário da NF-e)</b></div>
@@ -3786,9 +3803,12 @@ async function saveCliente(id){
     logradouro:val('f_log'), numeroEndereco:val('f_numend'), bairro:val('f_bairro'),
     municipio:val('f_mun'), codMunicipio:val('f_codmun'), uf:(val('f_uf')||'').toUpperCase() };
   const ind=val('f_indie'); if(ind) body.indicadorIE=Number(ind);
-  const rep=val('f_rep'); if(rep) body.representante=rep;
-  const com=val('f_comis'); body.comissaoPercent = com!=='' ? Number(com) : null;
-  body.comissaoComImposto = (val('f_combase')==='bruto');
+  // Representante, % e base da comissão: o vendedor não envia (a API também ignora).
+  if(!ehVendedorUI()){
+    const rep=val('f_rep'); if(rep) body.representante=rep;
+    const com=val('f_comis'); body.comissaoPercent = com!=='' ? Number(com) : null;
+    body.comissaoComImposto = (val('f_combase')==='bruto');
+  }
   if(!body.nome){ toast('Informe o nome.','err'); return; }
   // Unidades/filiais: lê do DOM, limpa vazios e valida nome obrigatório.
   cliUniReadDom();
@@ -5864,9 +5884,9 @@ async function formPedido(id, copiar){
     <div style="border:1px dashed #d8b98a;border-radius:8px;padding:10px;background:#fbf7f0;margin-bottom:10px">
       <div style="font-size:12px;font-weight:700;color:#8a5a00;margin-bottom:6px">💼 Comissão de venda · <span style="font-weight:800">INTERNO</span> <span class="muted" style="font-weight:400">— não aparece na proposta/pedido do cliente</span></div>
       <div class="grid3">
-        ${field('f_comrep','Representante','value="'+esc(ped&&ped.comissaoRepresentante||'')+'"')}
-        ${field('f_compct','% de comissão','type="number" step="0.01" min="0" value="'+(ped&&ped.comissaoPercent!=null?ped.comissaoPercent:'')+'" placeholder="ex.: 5" oninput="APP.pedComis()"')}
-        <div class="mrow"><label class="fl">Base da comissão</label><select id="f_combase_p" class="inp" onchange="APP.pedComis()"><option value="liquido" ${ped&&ped.comissaoComImposto?'':'selected'}>Sem imposto (líquido)</option><option value="bruto" ${ped&&ped.comissaoComImposto?'selected':''}>Com imposto (bruto)</option></select></div>
+        ${field('f_comrep','Representante','value="'+esc(ped&&ped.comissaoRepresentante||'')+'"'+(ehVendedorUI()?' disabled title="Vem do cadastro do cliente"':''))}
+        ${field('f_compct','% de comissão','type="number" step="0.01" min="0" value="'+(ped&&ped.comissaoPercent!=null?ped.comissaoPercent:'')+'" placeholder="ex.: 5" oninput="APP.pedComis()"'+(ehVendedorUI()?' disabled title="Vem do cadastro do cliente"':''))}
+        <div class="mrow"><label class="fl">Base da comissão</label><select id="f_combase_p" class="inp" onchange="APP.pedComis()"${ehVendedorUI()?' disabled title="Vem do cadastro do cliente"':''}><option value="liquido" ${ped&&ped.comissaoComImposto?'':'selected'}>Sem imposto (líquido)</option><option value="bruto" ${ped&&ped.comissaoComImposto?'selected':''}>Com imposto (bruto)</option></select></div>
       </div>
       <div style="text-align:right;margin-top:4px;font-size:12px;color:#6a675e">Valor estimado da comissão: <b id="f_comval" style="color:#1e7a44;font-size:14px">R$ 0,00</b> <span class="muted" id="f_combase_hint"></span></div>
     </div>
@@ -6467,9 +6487,12 @@ async function savePedido(id){
   const oc=val('f_oc'); if(oc) body.ordemCompraCliente=oc;
   const obs=(($('f_obs')&&$('f_obs').value)||'').trim(); body.obs=obs||undefined;
   const obsCom=(($('f_obscom')&&$('f_obscom').value)||'').trim(); body.obsComercial=obsCom||undefined;
-  const comRep=(val('f_comrep')||'').trim(); if(comRep) body.comissaoRepresentante=comRep;
-  const comPct=(val('f_compct')||'').replace(',','.'); if(comPct!=='') body.comissaoPercent=Number(comPct);
-  body.comissaoComImposto = (val('f_combase_p')==='bruto');
+  // Comissão do pedido: para o vendedor vem do cadastro do cliente — ele não envia (a API também ignora).
+  if(!ehVendedorUI()){
+    const comRep=(val('f_comrep')||'').trim(); if(comRep) body.comissaoRepresentante=comRep;
+    const comPct=(val('f_compct')||'').replace(',','.'); if(comPct!=='') body.comissaoPercent=Number(comPct);
+    body.comissaoComImposto = (val('f_combase_p')==='bruto');
+  }
   if(window.__PEDOC && window.__PEDOC.data){ body.ocArquivo=window.__PEDOC.data; body.ocArquivoNome=window.__PEDOC.nome||'ordem-compra'; }
   else if(id){ body.ocArquivo=null; body.ocArquivoNome=null; } // removeu o anexo num pedido existente
   // Vendedor não registra venda sem comprovante do pedido do cliente. O backend
@@ -7803,7 +7826,8 @@ async function viewComissoes(c){
       <option value="A pagar" ${stf==='A pagar'?'selected':''}>A pagar</option>
       <option value="Pago" ${stf==='Pago'?'selected':''}>Pago</option></select>
     ${relBtn('comissoes')}`;
-  c.innerHTML = toolbar('Comissões', 'Nova comissão', 'APP.formComissao()', extra) + `<div id="com_body"></div>`;
+  // Vendedor só CONSULTA as comissões dele: sem "+ Nova comissão" e sem coluna de ações.
+  c.innerHTML = toolbar('Comissões', ehVendedorUI()?null:'Nova comissão', 'APP.formComissao()', extra) + `<div id="com_body"></div>`;
   comRender();
 }
 function comRender(){
@@ -7815,16 +7839,16 @@ function comRender(){
   const body = $('com_body'); if(!body) return;
   body.innerHTML = `<div class="muted" style="font-size:12.5px;margin:-2px 0 8px">${vf?('<b>'+esc(vf)+'</b> · '):''}<b>${arr.length}</b> lançamento(s) · a pagar <b style="color:#8a5a00">${money(aPagar)}</b> · pago <b style="color:#1e7a44">${money(pago)}</b></div>`
     + panelTable(
-    ['Representante','Venda / NF','Valor venda','%','Comissão','Base','Status','Ações'],
+    ['Representante','Venda / NF','Valor venda','%','Comissão','Base','Status',...(ehVendedorUI()?[]:['Ações'])],
     arr.map(k=>[
       esc(k.vendedor), comOrigem(k), money(k.valorVenda), pct(k.percentual), `<b>${money(k.comissao)}</b>`,
       k.baseImposto==='bruto'?'<span class="pill gray">com imposto</span>':(k.baseImposto==='liquido'?'<span class="pill gray">sem imposto</span>':'—'),
       k.statusPgto==='Pago'?'<span class="pill green">pago</span>':'<span class="pill gold">a pagar</span>',
-      `<div style="display:flex;gap:6px;justify-content:flex-end;flex-wrap:wrap">
+      ...(ehVendedorUI()?[]:[`<div style="display:flex;gap:6px;justify-content:flex-end;flex-wrap:wrap">
         ${k.statusPgto!=='Pago'?`<button class="btn-sm" onclick="APP.pagarComissao(${k.id})">Marcar pago</button>`:''}
         <button class="btn-sm" onclick="APP.formComissao(${k.id})">Editar</button>
         <button class="btn-sm" style="color:#c14a34" onclick="APP.excluirComissao(${k.id})">Excluir</button>
-      </div>`
+      </div>`])
     ]), arr.length?null:'Nenhuma comissão para este filtro.');
 }
 /**
@@ -19043,6 +19067,7 @@ function anomPdfLista(){
 
 /** Formulário de abertura. `pedidoId` vem preenchido quando aberto de dentro do pedido. */
 async function anomAbrir(pedidoId, pedidoNum, clienteNome){
+  window.__ANOM_PED=null; window.__ANOM_PEDS=null; // nada sobra do formulário anterior
   const tipoOpts=Object.entries(ANOM_TIPOS).map(([k,v])=>`<option value="${k}">${esc(v)}</option>`).join('');
   const setorOpts=`<option value="">— sugerir pelo tipo —</option>`+Object.entries(ANOM_SETORES).map(([k,v])=>`<option value="${k}">${esc(v)}</option>`).join('');
   const origemOpts=Object.entries(ANOM_ORIGENS).map(([k,v])=>`<option value="${k}"${k==='cliente'?' selected':''}>${esc(v)}</option>`).join('');
@@ -19072,15 +19097,35 @@ async function anomAbrir(pedidoId, pedidoNum, clienteNome){
       <button class="btn-primary" onclick="APP.anomSalvar()">Registrar e avisar</button></div>`, {wide:true});
 }
 /** Resolve o nº do pedido digitado em id, para vincular a anomalia. */
+/**
+ * O número tem que BATER com um pedido — exatamente ("PV141") ou só pelos dígitos
+ * ("141") quando isso aponta para UM pedido só.
+ *
+ * Antes, quando não batia, a função pegava o PRIMEIRO da lista (`||lista[0]`). E a
+ * lista vinha inteira, porque a API ignora o `?busca=`: qualquer número errado ou
+ * ainda pela metade vinculava a anomalia ao pedido mais recente da casa — de outro
+ * cliente — com um "✓" verde do lado. Agora: sem correspondência, sem vínculo.
+ */
+function anomCasaPedido(lista, digitado){
+  const limpa=x=>String(x==null?'':x).toUpperCase().replace(/\s+/g,'');
+  const alvo=limpa(digitado); if(!alvo) return null;
+  const arr=Array.isArray(lista)?lista:[];
+  let achados=arr.filter(x=>limpa(x.numero)===alvo);
+  if(!achados.length && /^\d+$/.test(alvo)) achados=arr.filter(x=>{ const d=limpa(x.numero).replace(/\D/g,''); return d!=='' && Number(d)===Number(alvo); });
+  return achados.length===1?achados[0]:null;
+}
 async function anomBuscaPedido(num){
   const box=$('an_pedinfo'); if(!box) return; const q=(num||'').trim();
   window.__ANOM_PED=null;
   if(q.length<2){ box.textContent=''; return; }
-  try{ const r=await api('/pedidos?busca='+encodeURIComponent(q));
-    const lista=(r&&r.pedidos)||r||[];
-    const p=(Array.isArray(lista)?lista:[]).find(x=>String(x.numero).toUpperCase()===q.toUpperCase())||lista[0];
-    if(p){ window.__ANOM_PED=p.id; box.innerHTML=`✓ <b class="mono">${esc(p.numero)}</b>${p.cliente?' · '+esc(p.cliente.nome||p.cliente):''}`; }
-    else box.textContent='Pedido não encontrado — você pode registrar sem vincular.';
+  const vez=(window.__ANOM_BUSCA=(window.__ANOM_BUSCA||0)+1); // resposta de tecla antiga não sobrescreve a atual
+  try{
+    // A lista é a que o usuário pode ver (o vendedor recebe só a carteira dele). Uma leitura por formulário.
+    if(!window.__ANOM_PEDS){ const r=await api('/pedidos'); window.__ANOM_PEDS=(r&&r.pedidos)||r||[]; }
+    if(vez!==window.__ANOM_BUSCA) return;
+    const p=anomCasaPedido(window.__ANOM_PEDS, q);
+    if(p){ window.__ANOM_PED=p.id; box.innerHTML=`✓ <b class="mono">${esc(p.numero)}</b>${p.cliente?' · '+esc(p.cliente.fantasia||p.cliente.nome||p.cliente):''}`; }
+    else box.innerHTML='<span style="color:#c14a34">Nenhum pedido com esse número.</span> Confira — ou apague o campo para registrar sem pedido.';
   }catch(e){ box.textContent=''; }
 }
 async function anomSalvar(){
@@ -19088,6 +19133,9 @@ async function anomSalvar(){
   if(titulo.length<4){ toast('Escreva um resumo da anomalia.','err'); return; }
   if(desc.length<4){ toast('Descreva o que aconteceu.','err'); return; }
   const pedidoId=Number(val('an_ped'))||window.__ANOM_PED||undefined;
+  // Digitou um número que não bateu com pedido nenhum: não registra "sem pedido" calado.
+  const digitado=($('an_pednum')&&$('an_pednum').value||'').trim();
+  if(digitado && !pedidoId){ toast('O pedido "'+digitado+'" não foi encontrado. Corrija o número ou apague o campo para registrar sem pedido.','err'); return; }
   const body={ pedidoId, tipo:val('an_tipo'), gravidade:val('an_grav'), origem:val('an_origem'),
     titulo, descricao:desc, itemDescricao:val('an_item')||undefined, cor:val('an_cor')||undefined,
     tamanho:val('an_tam')||undefined, quantidade:Number(val('an_qtd'))||undefined,

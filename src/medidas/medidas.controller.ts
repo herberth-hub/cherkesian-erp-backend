@@ -26,12 +26,12 @@ export class MedidasController {
   findAll(@CurrentUser() user: AuthUser, @Query('clienteId') clienteId?: string) {
     // parse manual: o ValidationPipe global (implicit conversion) conflita com ParseIntPipe optional
     const id = clienteId ? Number(clienteId) : undefined;
-    return this.medidasService.findAll(user.empresaId, Number.isInteger(id) ? id : undefined);
+    return this.medidasService.findAll(user.empresaId, Number.isInteger(id) ? id : undefined, user);
   }
 
   @Post()
   create(@Body() dto: CreateMedidaDto, @CurrentUser() user: AuthUser) {
-    return this.medidasService.create(dto, user.empresaId);
+    return this.medidasService.create(dto, user.empresaId, user);
   }
 
   @Patch(':id')
@@ -40,11 +40,11 @@ export class MedidasController {
     @Body() dto: UpdateMedidaDto,
     @CurrentUser() user: AuthUser,
   ) {
-    return this.medidasService.update(id, dto, user.empresaId);
+    return this.medidasService.update(id, dto, user.empresaId, user);
   }
 
   @Delete(':id')
   remove(@Param('id', ParseIntPipe) id: number, @CurrentUser() user: AuthUser) {
-    return this.medidasService.remove(id, user.empresaId);
+    return this.medidasService.remove(id, user.empresaId, user);
   }
 }

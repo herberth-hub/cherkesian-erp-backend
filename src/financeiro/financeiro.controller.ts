@@ -28,6 +28,7 @@ import { UpdateContaPagarDto } from './dto/update-conta-pagar.dto';
 import { BaixarDto } from './dto/baixar.dto';
 import { ParcelarDto } from './dto/parcelar.dto';
 import { Areas } from '../common/decorators/acesso.decorator';
+import { negarAoVendedor } from '../common/rbac/carteira';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { AuthUser } from '../auth/auth.types';
 
@@ -252,6 +253,10 @@ export class FinanceiroController {
   }
 
   // ===== Comissões (financeiro + comercial) =====
+  // O perfil `vendedor` tem a área `comissoes` para CONSULTAR as dele — e só.
+  // Lançar, pagar, editar e excluir é de quem paga a comissão, não de quem
+  // recebe: antes ele marcava a própria comissão como paga e mudava o percentual
+  // (e, pelo id, as dos colegas). Decisão do Herberth em 08/12/2026.
   @Areas('comissoes')
   @Get('comissoes')
   listarComissoes(@CurrentUser() user: AuthUser) {
@@ -261,6 +266,7 @@ export class FinanceiroController {
   @Areas('comissoes')
   @Post('comissoes')
   criarComissao(@Body() dto: CreateComissaoDto, @CurrentUser() user: AuthUser) {
+    negarAoVendedor(user, 'lançar comissão');
     return this.financeiro.criarComissao(dto, user.empresaId);
   }
 
@@ -268,6 +274,7 @@ export class FinanceiroController {
   @Post('comissoes/:id/pagar')
   @HttpCode(HttpStatus.OK)
   pagarComissao(@Param('id', ParseIntPipe) id: number, @CurrentUser() user: AuthUser) {
+    negarAoVendedor(user, 'marcar comissão como paga');
     return this.financeiro.pagarComissao(id, user.empresaId);
   }
 
@@ -278,12 +285,14 @@ export class FinanceiroController {
     @Body() dto: UpdateComissaoDto,
     @CurrentUser() user: AuthUser,
   ) {
+    negarAoVendedor(user, 'editar comissão');
     return this.financeiro.editarComissao(id, dto, user.empresaId);
   }
 
   @Areas('comissoes')
   @Delete('comissoes/:id')
   excluirComissao(@Param('id', ParseIntPipe) id: number, @CurrentUser() user: AuthUser) {
+    negarAoVendedor(user, 'excluir comissão');
     return this.financeiro.excluirComissao(id, user.empresaId);
   }
 

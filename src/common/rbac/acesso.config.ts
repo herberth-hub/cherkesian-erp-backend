@@ -69,6 +69,10 @@ export const ACESSO_AREAS: Record<Acesso, readonly Area[] | typeof ALL_AREAS> = 
   ],
   // Vendedor: carteira própria (CRM/funil, orçamentos, comissões e vendas dele).
   // O escopo "só o que é dele" é aplicado nos serviços (pedidos/comissões/leads).
+  // SEM `tv` desde 08/12/2026: o Painel de TV é a fila de produção da fábrica
+  // inteira (`/pcp/painel` não tem carteira) e a tela ainda quebrava para ele —
+  // o dashboard não manda o bloco de compras ao vendedor. O acompanhamento dele
+  // é o Dashboard e o Painel do Vendedor.
   vendedor: [
     'crm',
     'vendas',
@@ -76,7 +80,6 @@ export const ACESSO_AREAS: Record<Acesso, readonly Area[] | typeof ALL_AREAS> = 
     'comissoes',
     'medidas',
     'dashboard',
-    'tv',
     'anomalias',
   ],
   // Produção e chão de fábrica NÃO entram no canal de anomalias: ele é o quadro de

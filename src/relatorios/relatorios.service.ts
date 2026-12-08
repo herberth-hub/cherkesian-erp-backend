@@ -7,6 +7,7 @@ import { Workbook } from 'exceljs';
 import JSZip from 'jszip';
 import { NfeService } from '../nfe/nfe.service';
 import { calcularStatusTitulo } from '../financeiro/titulo-status.util';
+import { clientesDaCarteira, ehVendedor } from '../common/rbac/carteira';
 
 type Coluna = { titulo: string; largura: number; alinhamento?: 'left' | 'right' };
 export interface Filtros {
@@ -26,6 +27,21 @@ export interface Filtros {
    * lê — quem pede escolhe o recorte.
    */
   colunas?: string;
+  /**
+   * CARTEIRA do vendedor — preenchido só pelo serviço (`dados`), nunca pela URL:
+   * o controller monta os filtros campo a campo e este não está entre eles.
+   * Presente => os relatórios de pedidos, bonificações, clientes e comissões
+   * saem só com o que é dele. Sem isto o vendedor exportava a empresa inteira
+   * em PDF/Excel, inclusive a comissão dos colegas, pelo botão da própria tela.
+   */
+  carteira?: { clienteIds: number[]; vendedorId: number; usuario: string; nome: string };
+}
+
+/** Recorte de PEDIDOS pela carteira (mesmo critério da lista de pedidos). */
+function pedidosDaCarteira(f: Filtros) {
+  if (!f.carteira) return {};
+  const c = f.carteira;
+  return { OR: [{ clienteId: { in: c.clienteIds } }, { vendedorId: c.vendedorId }, { criadoPor: c.usuario }] };
 }
 
 /** Texto comparável: sem acento, sem caixa, sem espaço sobrando. */
@@ -190,6 +206,9 @@ export class RelatoriosService {
       throw new ForbiddenException('Seu perfil não pode gerar este relatório.');
     }
     const f = await this.normalizar(filtros, user.empresaId);
+    if (ehVendedor(user)) {
+      f.carteira = { clienteIds: await clientesDaCarteira(this.prisma, user), vendedorId: user.sub, usuario: user.usuario, nome: user.nome };
+    }
     const bruto = await rel.build(user.empresaId, f);
     const total = bruto.total;
     const { colunas, linhas } = recortarColunas(bruto.colunas, bruto.linhas, f.colunas);
@@ -325,7 +344,7 @@ export class RelatoriosService {
         area: 'vendas',
         titulo: 'Relatório de Pedidos',
         build: async (empresaId, f) => {
-          const regs = await this.prisma.pedido.findMany({ where: { empresaId, ...filialEq(f), ...periodo('data', f), ...statusEq('etapa', f) }, include: { cliente: { select: { nome: true } } }, orderBy: { id: 'desc' }, take: 500 });
+          const regs = await this.prisma.pedido.findMany({ where: { empresaId, ...pedidosDaCarteira(f), ...filialEq(f), ...periodo('data', f), ...statusEq('etapa', f) }, include: { cliente: { select: { nome: true } } }, orderBy: { id: 'desc' }, take: 500 });
           const total = regs.reduce((s, p) => s + n(p.valorTotal), 0);
           return {
             colunas: [
@@ -346,7 +365,7 @@ export class RelatoriosService {
         titulo: 'Relatório de Bonificações',
         build: async (empresaId, f) => {
           const regs = await this.prisma.pedido.findMany({
-            where: { empresaId, bonificacao: true, ...filialEq(f), ...periodo('data', f) },
+            where: { empresaId, bonificacao: true, ...pedidosDaCarteira(f), ...filialEq(f), ...periodo('data', f) },
             include: { cliente: { select: { nome: true } }, itens: { select: { quantidade: true } } },
             orderBy: { data: 'desc' }, take: 1000,
           });
@@ -432,7 +451,7 @@ export class RelatoriosService {
         area: 'clientes',
         titulo: 'Relatório de Clientes',
         build: async (empresaId, f) => {
-          const regs = await this.prisma.cliente.findMany({ where: { empresaId, ...periodo('criadoEm', f) }, orderBy: { nome: 'asc' }, take: 500 });
+          const regs = await this.prisma.cliente.findMany({ where: { empresaId, ...(f.carteira ? { id: { in: f.carteira.clienteIds } } : {}), ...periodo('criadoEm', f) }, orderBy: { nome: 'asc' }, take: 500 });
           return {
             colunas: [
               { titulo: 'Nome', largura: 150 },
@@ -686,7 +705,7 @@ export class RelatoriosService {
         area: 'comissoes',
         titulo: 'Relatório de Comissões',
         build: async (empresaId, f) => {
-          const regs = await this.prisma.comissao.findMany({ where: { empresaId, ...statusEq('statusPgto', f) }, orderBy: { id: 'desc' }, take: 500 });
+          const regs = await this.prisma.comissao.findMany({ where: { empresaId, ...(f.carteira ? { vendedor: { equals: f.carteira.nome, mode: 'insensitive' as const } } : {}), ...statusEq('statusPgto', f) }, orderBy: { id: 'desc' }, take: 500 });
           const total = regs.filter((c) => c.statusPgto !== 'Pago').reduce((s, c) => s + n(c.comissao), 0);
           return {
             colunas: [

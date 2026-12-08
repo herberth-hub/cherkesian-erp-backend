@@ -12,7 +12,7 @@ import {
   type Pdf,
 } from '../documentos/pdf.renderer';
 import { PrismaService } from '../prisma/prisma.service';
-import { escopoCarteira } from '../common/rbac/carteira';
+import { clienteEhDaCarteira, escopoCarteira, pedidoEhDaCarteira } from '../common/rbac/carteira';
 import { NotificacoesService } from '../notificacoes/notificacoes.service';
 import { ArquivosService } from '../arquivos/arquivos.service';
 import { AuthUser } from '../auth/auth.types';
@@ -138,10 +138,19 @@ export class AnomaliasService {
     if (dto.pedidoId) {
       const ped = await this.prisma.pedido.findFirst({
         where: { id: dto.pedidoId, empresaId },
-        select: { id: true, clienteId: true },
+        select: { id: true, clienteId: true, vendedorId: true, criadoPor: true },
       });
       if (!ped) throw new BadRequestException('Pedido não encontrado nesta empresa.');
+      // Vendedor só abre anomalia em pedido da carteira dele — mesma resposta de
+      // pedido inexistente. Sem isto a API aceitava qualquer `pedidoId`, e a tela
+      // chegou a mandar o id do pedido errado (ver `anomBuscaPedido`).
+      if (!(await pedidoEhDaCarteira(this.prisma, user, ped))) {
+        throw new BadRequestException('Pedido não encontrado nesta empresa.');
+      }
       clienteId = clienteId ?? ped.clienteId;
+    }
+    if (clienteId != null && !dto.pedidoId && !(await clienteEhDaCarteira(this.prisma, user, clienteId))) {
+      throw new BadRequestException('Cliente não encontrado nesta empresa.');
     }
 
     const existentes = await this.prisma.anomalia.findMany({

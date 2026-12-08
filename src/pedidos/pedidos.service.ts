@@ -14,7 +14,7 @@ import { NotificacoesService } from '../notificacoes/notificacoes.service';
 import { ArquivosService } from '../arquivos/arquivos.service';
 import { EstoqueService } from '../estoque/estoque.service';
 import { AuthUser } from '../auth/auth.types';
-import { ehVendedor, escopoCarteira } from '../common/rbac/carteira';
+import { ehVendedor, escopoCarteira, negarAoVendedor, pedidoEhDaCarteira, PedidoParaCarteira } from '../common/rbac/carteira';
 import { avisoCancelamento, opCancelavel } from '../ops/op-status';
 import {
   ItemDoPedido,
@@ -114,7 +114,20 @@ export class PedidosService {
     });
   }
 
-  async findOne(id: number, empresaId: number) {
+  /**
+   * TRAVA DE CARTEIRA por pedido. `user` presente e perfil `vendedor` => o
+   * pedido tem que ser dele (mesmo critério da lista). Fora da carteira o erro
+   * é o MESMO "não encontrado" de um id que não existe: não confirma ao
+   * vendedor que o pedido do colega está lá.
+   */
+  private async exigirCarteira(id: number, pedido: PedidoParaCarteira, user?: AuthUser): Promise<void> {
+    if (!user || !ehVendedor(user)) return;
+    if (!(await pedidoEhDaCarteira(this.prisma, user, pedido))) {
+      throw new NotFoundException(`Pedido ${id} não encontrado.`);
+    }
+  }
+
+  async findOne(id: number, empresaId: number, user?: AuthUser) {
     const pedido = await this.prisma.pedido.findUnique({
       where: { id },
       include: {
@@ -127,6 +140,7 @@ export class PedidosService {
     if (!pedido || pedido.empresaId !== empresaId) {
       throw new NotFoundException(`Pedido ${id} não encontrado.`);
     }
+    await this.exigirCarteira(id, pedido, user);
     // `ocArquivo` sai cru (data URI ou `arq:…`), porque o formulário devolve
     // esse mesmo valor no save; o link de exibição vai à parte.
     return { ...pedido, ocArquivoUrl: this.arquivos.url(pedido.ocArquivo) };
@@ -136,8 +150,8 @@ export class PedidosService {
    * Desmembramento: pedidos-filhos parciais deste pedido + o RESIDUAL (o que ainda
    * falta expedir do pedido original, por conta dos envios parciais).
    */
-  async parciais(id: number, empresaId: number) {
-    const pai = await this.findOne(id, empresaId); // inclui itens (com quantidadeExpedida/gradeExpedida)
+  async parciais(id: number, empresaId: number, user?: AuthUser) {
+    const pai = await this.findOne(id, empresaId, user); // já com a trava de carteira · inclui itens (com quantidadeExpedida/gradeExpedida)
     const filhosRaw = await this.prisma.pedido.findMany({
       where: { pedidoPaiId: id, empresaId },
       select: { id: true, numero: true, status: true, etapa: true, valorTotal: true, criadoEm: true, itens: { select: { descricao: true, cor: true, quantidade: true, grade: true } } },
@@ -192,6 +206,12 @@ export class PedidosService {
       if (!esc.clienteIds.includes(dto.clienteId)) {
         throw new NotFoundException(`Cliente ${dto.clienteId} não encontrado.`);
       }
+      // Comissão NÃO é escolha de quem vende: representante, % e base vêm do
+      // cadastro do cliente (que só a administração altera). O que o formulário
+      // mandar é descartado — era por aqui que o vendedor definia a própria comissão.
+      dto.comissaoRepresentante = (cliente.representante ?? '').trim() || user.nome;
+      dto.comissaoPercent = cliente.comissaoPercent != null ? Number(cliente.comissaoPercent) : undefined;
+      dto.comissaoComImposto = cliente.comissaoComImposto ?? undefined;
     }
 
     // Crédito: consulta na criação do pedido. Restrição bloqueia; À VISTA pode avançar
@@ -283,9 +303,17 @@ export class PedidosService {
    * que já foi expedido (não reduz abaixo do enviado nem remove item já expedido).
    * Nunca edita com NF ativa — cancele a NF antes.
    */
-  async update(id: number, dto: CreatePedidoDto, empresaId: number) {
+  async update(id: number, dto: CreatePedidoDto, empresaId: number, user?: AuthUser) {
     const pedido = await this.prisma.pedido.findUnique({ where: { id }, include: { ops: true, itens: true } });
     if (!pedido || pedido.empresaId !== empresaId) throw new NotFoundException(`Pedido ${id} não encontrado.`);
+    const vendedor = !!user && ehVendedor(user);
+    await this.exigirCarteira(id, pedido, user);
+    // Trocar o cliente do pedido também passa pela carteira: senão o vendedor
+    // "empurra" um pedido dele para um cliente do colega.
+    if (vendedor && dto.clienteId !== pedido.clienteId) {
+      const esc = await escopoCarteira(this.prisma, user as AuthUser);
+      if (!esc.clienteIds.includes(dto.clienteId)) throw new NotFoundException(`Cliente ${dto.clienteId} não encontrado.`);
+    }
     const nfAtiva = await this.prisma.notaFiscal.findFirst({ where: { pedidoId: id, status: { in: ['autorizada', 'pendente'] } } });
     if (nfAtiva) throw new ConflictException(`Não é possível retificar: existe a nota fiscal ${nfAtiva.numero} ATIVA. Cancele a NF antes de editar.`);
 
@@ -325,8 +353,9 @@ export class PedidosService {
       ordemCompraCliente: dto.ordemCompraCliente,
       obs: dto.obs,
       obsComercial: dto.obsComercial,
-      comissaoRepresentante: dto.comissaoRepresentante,
-      comissaoPercent: dto.comissaoPercent ?? undefined,
+      // Vendedor não altera comissão: representante e % ficam como estão no pedido.
+      comissaoRepresentante: vendedor ? undefined : dto.comissaoRepresentante,
+      comissaoPercent: vendedor ? undefined : (dto.comissaoPercent ?? undefined),
       instrucoesEntrega: this.entregaData(dto),
     };
 
@@ -395,7 +424,11 @@ export class PedidosService {
   }
 
   /** Exclui um pedido que ainda não gerou OP nem NF. */
-  async remove(id: number, empresaId: number) {
+  async remove(id: number, empresaId: number, user?: AuthUser) {
+    // Vendedor não exclui pedido — nem o da carteira dele (decisão de 08/12/2026).
+    // Excluir apaga itens, pilotos e títulos a receber; ele cancela, e quem apaga
+    // é o comercial ou a administração.
+    negarAoVendedor(user, 'excluir pedido (use "Cancelar pedido")');
     const pedido = await this.prisma.pedido.findUnique({ where: { id }, include: { ops: true } });
     if (!pedido || pedido.empresaId !== empresaId) throw new NotFoundException(`Pedido ${id} não encontrado.`);
     // O que trava a exclusão é PRODUÇÃO FEITA, não a existência de uma OP. OP em
@@ -530,9 +563,10 @@ export class PedidosService {
    *  · Ordens de compra em aberto — comprar ou não é decisão de compras, não efeito
    *    colateral de um cancelamento.
    */
-  async cancelar(id: number, empresaId: number, usuario?: string) {
+  async cancelar(id: number, empresaId: number, usuario?: string, user?: AuthUser) {
     const pedido = await this.prisma.pedido.findUnique({ where: { id } });
     if (!pedido || pedido.empresaId !== empresaId) throw new NotFoundException(`Pedido ${id} não encontrado.`);
+    await this.exigirCarteira(id, pedido, user); // vendedor cancela só o que é da carteira dele
     if (pedido.etapa === 'cancelado') return { ...pedido, jaCancelado: true };
     const nf = await this.prisma.notaFiscal.findFirst({ where: { pedidoId: id, status: { in: ['autorizada', 'pendente'] } } });
     if (nf) throw new ConflictException(`Pedido vinculado à nota fiscal ativa ${nf.numero} — cancele a NF antes de cancelar o pedido.`);
@@ -581,9 +615,10 @@ export class PedidosService {
    * receber; a NF sai como remessa de bonificação (CFOP 5910/6910).
    * Trava: se já existe NF ATIVA, precisa cancelar a NF antes (o CFOP muda).
    */
-  async definirBonificacao(id: number, empresaId: number, valor: boolean) {
+  async definirBonificacao(id: number, empresaId: number, valor: boolean, user?: AuthUser) {
     const pedido = await this.prisma.pedido.findUnique({ where: { id } });
     if (!pedido || pedido.empresaId !== empresaId) throw new NotFoundException(`Pedido ${id} não encontrado.`);
+    await this.exigirCarteira(id, pedido, user);
     const nf = await this.prisma.notaFiscal.findFirst({ where: { pedidoId: id, status: { in: ['autorizada', 'pendente'] } } });
     if (nf) throw new ConflictException(`Pedido vinculado à nota fiscal ativa ${nf.numero} — cancele a NF antes de mudar para bonificação (o CFOP da NF muda).`);
     return this.prisma.pedido.update({ where: { id }, data: { bonificacao: valor }, include: { itens: true } });
@@ -593,7 +628,7 @@ export class PedidosService {
    * Pedidos AGUARDANDO MATERIAL de revenda: agrupa as OCs de revenda ainda abertas
    * por pedido (o que compramos de fornecedores e estamos esperando chegar p/ faturar).
    */
-  async aguardandoMaterial(empresaId: number) {
+  async aguardandoMaterial(empresaId: number, user?: AuthUser) {
     const ocs = await this.prisma.ordemCompra.findMany({
       where: { status: 'aguardando', produtoId: { not: null }, fornecedor: { empresaId } },
       select: { numero: true, descricao: true, quantidade: true, unidade: true, motivo: true, previsao: true, fornecedor: { select: { nome: true } } },
@@ -607,9 +642,17 @@ export class PedidosService {
       map.get(key)!.push({ oc: o.numero, descricao: o.descricao, quantidade: Number(o.quantidade), unidade: o.unidade, fornecedor: o.fornecedor?.nome ?? 'A definir', previsao: o.previsao });
     }
     const numeros = [...map.keys()].filter((k) => k !== '(avulsa)');
-    const peds = numeros.length ? await this.prisma.pedido.findMany({ where: { empresaId, numero: { in: numeros } }, select: { id: true, numero: true, status: true, cliente: { select: { nome: true } } } }) : [];
+    const peds = numeros.length ? await this.prisma.pedido.findMany({ where: { empresaId, numero: { in: numeros } }, select: { id: true, numero: true, status: true, clienteId: true, cliente: { select: { nome: true } } } }) : [];
     const pedMap = new Map(peds.map((p) => [p.numero, p]));
-    return [...map.entries()].map(([pedido, itens]) => ({
+    // Vendedor: só as compras que esperam pedido da carteira dele (as avulsas e
+    // as dos outros pedidos são da fábrica/compras, com fornecedor e tudo).
+    let visiveis = [...map.entries()];
+    if (user && ehVendedor(user)) {
+      const esc = await escopoCarteira(this.prisma, user);
+      const daCarteira = new Set(peds.filter((p) => esc.clienteIds.includes(p.clienteId)).map((p) => p.numero));
+      visiveis = visiveis.filter(([numero]) => daCarteira.has(numero));
+    }
+    return visiveis.map(([pedido, itens]) => ({
       pedido,
       pedidoId: pedMap.get(pedido)?.id ?? null,
       cliente: pedMap.get(pedido)?.cliente?.nome ?? null,
@@ -628,9 +671,11 @@ export class PedidosService {
     id: number,
     dto: { obs?: string | null; obsComercial?: string | null },
     empresaId: number,
+    user?: AuthUser,
   ) {
-    const p = await this.prisma.pedido.findFirst({ where: { id, empresaId }, select: { id: true } });
+    const p = await this.prisma.pedido.findFirst({ where: { id, empresaId }, select: { id: true, clienteId: true, vendedorId: true, criadoPor: true } });
     if (!p) throw new NotFoundException(`Pedido ${id} não encontrado.`);
+    await this.exigirCarteira(id, p, user);
     const limpa = (v: string | null | undefined) => (v ?? '').trim() || null;
     const data: { obs?: string | null; obsComercial?: string | null } = {};
     if (dto.obs !== undefined) data.obs = limpa(dto.obs);
@@ -671,8 +716,9 @@ export class PedidosService {
   }
 
   /** Aprova o orçamento: vira pedido e avança a etapa (piloto se há produto novo). */
-  async aprovar(id: number, empresaId: number) {
-    const pedido = await this.findOne(id, empresaId);
+  async aprovar(id: number, empresaId: number, user?: AuthUser) {
+    // Vendedor aprova — mas só orçamento da carteira dele (findOne barra o resto).
+    const pedido = await this.findOne(id, empresaId, user);
     if (pedido.etapa !== 'orcamento') {
       throw new ConflictException(
         `Pedido ${pedido.numero} já foi aprovado (etapa atual: ${pedido.etapa}).`,

@@ -414,7 +414,8 @@ export class ClientesService {
    * (senão daria para cadastrar cliente na carteira do colega).
    */
   create(dto: CreateClienteDto, empresaId: number, user?: AuthUser): Promise<Cliente> {
-    const representante = user && ehVendedor(user) ? user.nome : dto.representante;
+    const vendedor = !!user && ehVendedor(user);
+    const representante = vendedor ? (user as AuthUser).nome : dto.representante;
     return this.prisma.cliente.create({
       data: {
         empresaId,
@@ -428,8 +429,10 @@ export class ClientesService {
         cidadeUf: dto.cidadeUf,
         segmento: dto.segmento,
         representante,
-        comissaoPercent: dto.comissaoPercent ?? undefined,
-        comissaoComImposto: dto.comissaoComImposto ?? undefined,
+        // % e base da comissão são definidos pela administração — o vendedor não
+        // escolhe a própria comissão ao cadastrar o cliente.
+        comissaoPercent: vendedor ? undefined : (dto.comissaoPercent ?? undefined),
+        comissaoComImposto: vendedor ? undefined : (dto.comissaoComImposto ?? undefined),
         clienteNovo: dto.clienteNovo ?? true,
         obs: dto.obs,
         ...this.dadosFiscais(dto),
@@ -459,8 +462,9 @@ export class ClientesService {
         cidadeUf: dto.cidadeUf,
         segmento: dto.segmento,
         representante: vendedor ? undefined : dto.representante,
-        comissaoPercent: dto.comissaoPercent ?? undefined,
-        comissaoComImposto: dto.comissaoComImposto ?? undefined,
+        // Idem o % e a base da comissão: o vendedor não altera o que ele mesmo recebe.
+        comissaoPercent: vendedor ? undefined : (dto.comissaoPercent ?? undefined),
+        comissaoComImposto: vendedor ? undefined : (dto.comissaoComImposto ?? undefined),
         clienteNovo: dto.clienteNovo,
         obs: dto.obs,
         padraoEntrega:
