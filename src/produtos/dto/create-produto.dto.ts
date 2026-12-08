@@ -1,5 +1,6 @@
 import { Type } from 'class-transformer';
 import {
+  ArrayMaxSize,
   IsArray,
   IsIn,
   IsInt,
@@ -57,6 +58,21 @@ export class ProdutoFiscalDto {
   icmsAliquota?: number;
 }
 
+/**
+ * Tecido ADICIONAL do produto (secundário, terceiro, quarto…): forro, gola em
+ * outra malha, recorte de outra cor. Vira uma linha a mais da receita, com o
+ * próprio consumo por tamanho. O tecido principal continua nos campos `tecido*`.
+ */
+export class TecidoAdicionalDto {
+  /** id da linha da receita quando o tecido já estava gravado (edição). */
+  @IsOptional() @IsInt() @IsPositive() id?: number;
+  @IsInt() @IsPositive() materialId!: number;
+  /** Consumo padrão por peça; pode faltar se vier o consumo por tamanho. */
+  @IsOptional() @IsNumber() @Min(0) quantidade?: number;
+  @IsOptional() @IsString() @MaxLength(8) unidade?: string;
+  @IsOptional() @IsObject() porTamanho?: Record<string, number>;
+}
+
 /** Uma linha da tabela de medidas (grade) da ficha técnica. */
 export class FichaMedidaDto {
   @IsString()
@@ -102,6 +118,18 @@ export class ProdutoFichaDto extends ProdutoFiscalDto {
   @ValidateNested({ each: true })
   @Type(() => ComposicaoItemDto)
   composicaoMateriais?: ComposicaoItemDto[];
+  /**
+   * Tecidos ADICIONAIS mostrados na ficha (secundário, terceiro…). Só cria ou
+   * altera as linhas enviadas — lista vazia não apaga nada.
+   */
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(12)
+  @ValidateNested({ each: true })
+  @Type(() => TecidoAdicionalDto)
+  tecidosAdicionais?: TecidoAdicionalDto[];
+  /** Linhas da receita que o usuário tirou da ficha (ids). Única forma de remover. */
+  @IsOptional() @IsArray() @ArrayMaxSize(50) @IsInt({ each: true }) tecidosRemovidos?: number[];
   /** Peso e embalagem (p/ peso líquido/bruto e volumes no pedido/NF). */
   @IsOptional() @IsNumber() pesoUnitario?: number;
   @IsOptional() @IsObject() pesoPorTamanho?: Record<string, number>;

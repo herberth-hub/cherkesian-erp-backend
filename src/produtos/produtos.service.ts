@@ -8,6 +8,7 @@ import {
 import { Prisma, Produto } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateProdutoDto } from './dto/create-produto.dto';
+import { planejarTecidosAdicionais } from './tecidos-adicionais';
 import { UpdateProdutoDto } from './dto/update-produto.dto';
 import { proximoCodigo } from '../common/utils/codigo.util';
 import { ArquivosService } from '../arquivos/arquivos.service';
@@ -411,6 +412,69 @@ export class ProdutosService {
       if (linhas.length) await tx.consumo.createMany({ data: linhas });
       return;
     }
+    await this.upsertTecidoPrincipal(tx, produtoId, dto);
+    await this.sincronizarTecidosAdicionais(tx, produtoId, dto);
+  }
+
+  /**
+   * Tecidos ADICIONAIS (secundário, terceiro…): cria, altera e remove só as
+   * linhas que a ficha mandou. A decisão está em `planejarTecidosAdicionais`;
+   * aqui é só a gravação, agrupada para a transação ficar curta (Neon).
+   */
+  private async sincronizarTecidosAdicionais(
+    tx: Prisma.TransactionClient,
+    produtoId: number,
+    dto: CreateProdutoDto | UpdateProdutoDto,
+  ) {
+    const tecidos = dto.tecidosAdicionais ?? [];
+    const removidos = dto.tecidosRemovidos ?? [];
+    if (!tecidos.length && !removidos.length) return;
+    const existentes = await tx.consumo.findMany({ where: { produtoId }, select: { id: true, materialId: true } });
+    const plano = planejarTecidosAdicionais({
+      existentes,
+      principalMaterialId: dto.tecidoMaterialId && Number(dto.tecidoConsumo) > 0 ? dto.tecidoMaterialId : null,
+      tecidos,
+      removidos,
+    });
+    if (plano.erros.length) throw new BadRequestException(plano.erros.join(' '));
+    const idsMateriais = [...new Set([...plano.criar, ...plano.atualizar].map((l) => l.materialId))];
+    if (idsMateriais.length) {
+      const produto = await tx.produto.findUnique({ where: { id: produtoId }, select: { empresaId: true } });
+      const achados = await tx.material.count({ where: { id: { in: idsMateriais }, empresaId: produto?.empresaId } });
+      if (achados !== idsMateriais.length) throw new BadRequestException('Um dos tecidos adicionais não existe mais em Materiais. Reabra a ficha e escolha de novo.');
+    }
+    if (plano.remover.length) await tx.consumo.deleteMany({ where: { id: { in: plano.remover }, produtoId } });
+    for (const l of plano.atualizar) {
+      await tx.consumo.update({
+        where: { id: l.id },
+        data: {
+          materialId: l.materialId,
+          familia: null,
+          quantidade: new Prisma.Decimal(l.quantidade.toFixed(4)),
+          unidade: l.unidade,
+          porTamanho: Object.keys(l.porTamanho).length ? (l.porTamanho as Prisma.InputJsonValue) : Prisma.DbNull,
+        },
+      });
+    }
+    if (plano.criar.length) {
+      await tx.consumo.createMany({
+        data: plano.criar.map((l) => ({
+          produtoId,
+          materialId: l.materialId,
+          quantidade: new Prisma.Decimal(l.quantidade.toFixed(4)),
+          unidade: l.unidade,
+          ...(Object.keys(l.porTamanho).length ? { porTamanho: l.porTamanho as Prisma.InputJsonValue } : {}),
+        })),
+      });
+    }
+  }
+
+  /** Tecido PRINCIPAL: 1 linha por material; regrava se já existir. */
+  private async upsertTecidoPrincipal(
+    tx: Prisma.TransactionClient,
+    produtoId: number,
+    dto: CreateProdutoDto | UpdateProdutoDto,
+  ) {
     if (!dto.tecidoMaterialId || !(Number(dto.tecidoConsumo) > 0)) return;
     const materialId = dto.tecidoMaterialId;
     const quantidade = new Prisma.Decimal(Number(dto.tecidoConsumo).toFixed(4));

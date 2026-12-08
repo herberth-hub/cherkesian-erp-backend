@@ -4009,7 +4009,7 @@ async function formProduto(id, prefill){
   try{ window.__EMBLIST=await api('/embalagens'); }catch(e){ window.__EMBLIST=window.__EMBLIST||[]; }
   window.__pesoPorTam=(p.pesoPorTamanho&&typeof p.pesoPorTamanho==='object')?Object.assign({},p.pesoPorTamanho):{};
   window.__codPorTam=(p.codigosPorTamanho&&typeof p.codigosPorTamanho==='object')?Object.assign({},p.codigosPorTamanho):{};
-  let __tecMat=null, __tecCons='', __tecUn='m'; window.__tecPorTam={};
+  let __tecMat=null, __tecCons='', __tecUn='m'; window.__tecPorTam={}; window.__TECAD=[]; window.__TECAD_DEL=[];
   if(id){ try{ const cs=await api('/consumo?produtoId='+id); if(cs&&cs.length){
     const matDe=cid=>(window.__MATLIST||[]).find(m=>m.id===cid)||null;
     // Tecido PRINCIPAL = material (tecido/malha/matéria-prima) com maior consumo, EXCLUINDO
@@ -4017,7 +4017,12 @@ async function formProduto(id, prefill){
     // quantidade maior nunca vira o "tecido principal" no topo da ficha.
     const ehAviamento=m=> !m || /^AVI-/i.test(m.codigo||'') || /^(cursor|fecho|fita|gorgur|reflet|regulador|velcro|vivo|z[íi]per|aviament|linha|bot|el[áa]stic|etiqueta|cord|vi[ée]s)/i.test(m.categoria||'');
     const tecidos=cs.filter(x=>!ehAviamento(matDe(x.materialId))).sort((a,b)=>Number(b.quantidade)-Number(a.quantidade));
-    const c=tecidos[0]||null; // se a receita só tem aviamentos, não puxa nada (mantém o tecido já digitado)
+    // Com mais de um tecido na receita, o PRINCIPAL é o que está gravado no campo "tecido" do
+    // produto; só na falta dele vale o de maior consumo. Sem isso, um forro que gasta mais
+    // que o tecido de fora trocava de lugar com o principal a cada reabertura da ficha.
+    const c=tecidos.find(x=>{ const m=matDe(x.materialId); return m && p.tecido && bnorm(m.descricao)===bnorm(p.tecido); })||tecidos[0]||null; // se a receita só tem aviamentos, não puxa nada (mantém o tecido já digitado)
+    // Os demais tecidos da receita = secundário, terceiro, quarto… (cada um com o seu consumo por tamanho).
+    window.__TECAD=tecidos.filter(x=>x!==c).map(x=>{ const m=matDe(x.materialId); return { id:x.id, materialId:x.materialId, texto:tecMatLabel(m), quantidade:Number(x.quantidade)||'', unidade:x.unidade||m.unidade||'m', porTamanho:(x.porTamanho&&typeof x.porTamanho==='object')?Object.assign({},x.porTamanho):{}, parte:x.parte||'', aberto:false }; });
     if(c){ __tecMat=matDe(c.materialId); __tecCons=Number(c.quantidade)||''; __tecUn=c.unidade||'m'; window.__tecPorTam=(c.porTamanho&&typeof c.porTamanho==='object')?Object.assign({},c.porTamanho):{}; }
   } }catch(_){} }
   const tecInit = __tecMat ? (__tecMat.descricao+(__tecMat.cor?' · 🎨 '+__tecMat.cor:'')+' · '+__tecMat.codigo) : (p.tecido||'');
@@ -4082,6 +4087,9 @@ async function formProduto(id, prefill){
         <div style="display:flex;gap:6px"><input id="f_teccons" class="inp" type="number" step="0.001" min="0" value="${__tecCons}" placeholder="ex.: 1.80" oninput="APP.tecPick()" style="flex:1"><input id="f_tecun" class="inp" value="${esc(__tecUn)}" style="width:64px" placeholder="m/kg"></div></div>
     </div>
     <div class="mrow" style="margin-top:2px"><button type="button" class="btn-sm" onclick="APP.tecTamToggle()" title="Consumo diferente por tamanho (uma calça G4 gasta mais que uma PP)">📏 Consumo por tamanho (PP…G8)</button><div id="f_tectam" style="display:none;margin-top:8px"></div></div>
+    ${secDivisor('OUTROS TECIDOS DA PEÇA (forro, gola, punho, recorte de outra cor…)')}
+    <div class="muted" style="font-size:11.5px;margin:-2px 0 8px">Cada tecido a mais entra na receita com o próprio consumo — a OP reserva, a compra enxerga e o custo do material passa a contar com ele.</div>
+    <div id="f_tecad"></div>
     </div><div class="faba" data-aba="embalagem">
     ${secDivisor('PESO E EMBALAGEM (peso líquido/bruto e volumes no pedido/NF)')}
     <div class="grid3">
@@ -4146,6 +4154,7 @@ async function formProduto(id, prefill){
   pcorSincronizaCampo();
   if((window.__PCOR||{}).ativa) pcorMockups(window.__PCOR.ativa).then(pcorRender);
   tecPick();
+  tecAdRender();
   prodTipoToggle();
 }
 /**
@@ -4189,7 +4198,120 @@ function tecTamToggle(){
     +'<div style="display:flex;flex-wrap:wrap;gap:8px">'+tecTamSizes().map(t=>`<div style="display:flex;flex-direction:column;align-items:center"><label class="fl" style="font-size:10px;letter-spacing:.5px">${esc(t)}</label><input class="inp tectam" data-tam="${esc(t)}" type="number" step="0.001" min="0" value="${pt[t]!=null?pt[t]:''}" style="width:62px;text-align:center;padding:4px 3px;font-size:12px"></div>`).join('')+'</div>';
   box.style.display='';
 }
-function tecLerPorTam(){ const pt={}; document.querySelectorAll('#f_tectam .tectam').forEach(inp=>{ const v=Number(inp.value); if(v>0) pt[(inp.dataset.tam||'').toUpperCase()]=v; }); return pt; }
+function tecLerPorTam(){ const pt={};
+  // Grade nunca aberta nesta edição = nada foi mexido: devolve o que já estava salvo.
+  // (Antes voltava {} e o Salvar APAGAVA o consumo por tamanho do tecido principal.)
+  if(!document.querySelectorAll('#f_tectam .tectam').length) return Object.assign({}, window.__tecPorTam||{});
+  document.querySelectorAll('#f_tectam .tectam').forEach(inp=>{ const v=Number(inp.value); if(v>0) pt[(inp.dataset.tam||'').toUpperCase()]=v; }); return pt; }
+// ----- Tecidos ADICIONAIS: secundário, terceiro, quarto… (linhas a mais da receita) -----
+// O estado mora em window.__TECAD (e não nos inputs) porque a lista é redesenhada
+// ao adicionar/remover; digitar só atualiza o estado, sem redesenhar, p/ não perder o foco.
+const TECAD_ORD=['secundário','terceiro','quarto','quinto','sexto','sétimo','oitavo','nono','décimo'];
+function tecAdRotulo(i){ return i<TECAD_ORD.length ? 'Tecido '+TECAD_ORD[i] : (i+2)+'º tecido'; }
+function tecAdMat(id){ return (window.__MATLIST||[]).find(m=>m.id===id)||null; }
+function tecAdHint(r){
+  const m=tecAdMat(r.materialId);
+  if(!m) return (r.texto||'').trim() ? '<span style="color:#9a5a00">Escolha um tecido da lista (cadastrado em Materiais).</span>' : '';
+  const saldo=Number(m.saldo)||0;
+  let h='📦 Estoque: <b>'+saldo.toLocaleString('pt-BR')+' '+esc(m.unidade||'')+'</b>';
+  // Rendimento só quando o consumo está na MESMA unidade do estoque (malha comprada
+  // em kg e consumida em metro não se divide direto).
+  const pt=Object.values(r.porTamanho||{}).map(Number).filter(n=>isFinite(n)&&n>0);
+  const cons = pt.length ? pt.reduce((a,b)=>a+b,0)/pt.length : (Number(r.quantidade)||0);
+  const mesmaUn = bnorm(r.unidade||'')===bnorm(m.unidade||'');
+  if(cons>0 && mesmaUn) h+=' · rende <b style="color:#1e7a44">~'+Math.floor(saldo/cons).toLocaleString('pt-BR')+' peças</b>'+(pt.length?' (média '+cons.toLocaleString('pt-BR',{maximumFractionDigits:2})+' '+esc(m.unidade||'')+'/peça)':'');
+  else if(cons>0 && !mesmaUn) h+=' · consumo em <b>'+esc(r.unidade||'?')+'</b>, estoque em <b>'+esc(m.unidade||'?')+'</b>';
+  return h;
+}
+function tecAdTamGrid(r,i){
+  const pt=r.porTamanho||{};
+  const sizes=[...tecTamSizes()]; Object.keys(pt).forEach(t=>{ if(!sizes.includes(t)) sizes.push(t); }); // cópia: tecTamSizes pode devolver a própria ESCADA_TAM
+  return '<div style="margin-top:8px"><div class="muted" style="font-size:11px;margin-bottom:5px">Consumo deste tecido por tamanho (deixe vazio p/ usar o consumo padrão acima).</div>'
+    +'<div style="display:flex;flex-wrap:wrap;gap:8px">'+sizes.map(t=>`<div style="display:flex;flex-direction:column;align-items:center"><label class="fl" style="font-size:10px;letter-spacing:.5px">${esc(t)}</label><input class="inp" type="number" step="0.001" min="0" value="${pt[t]!=null?pt[t]:''}" data-tam="${esc(t)}" oninput="APP.tecAdTam(${i},this.dataset.tam,this.value)" style="width:62px;text-align:center;padding:4px 3px;font-size:12px"></div>`).join('')+'</div></div>';
+}
+function tecAdRender(){
+  const box=$('f_tecad'); if(!box) return;
+  const L=window.__TECAD||(window.__TECAD=[]);
+  box.innerHTML = L.map((r,i)=>{
+    const nPT=Object.keys(r.porTamanho||{}).length;
+    return `<div class="panel" style="padding:10px 12px;margin-bottom:8px;overflow:visible">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px"><b style="font-size:12.5px">${tecAdRotulo(i)}${r.parte?` <span class="pill gray">${esc(r.parte)}</span>`:''}</b>
+      <button type="button" class="btn-sm" style="color:#c14a34" onclick="APP.tecAdDel(${i})" title="Tirar este tecido da receita do produto (vale ao salvar)">× remover</button></div>
+    <div class="grid2" style="align-items:start">
+      <div class="mrow" style="position:relative"><label class="fl">Tecido <span class="muted">(homologado do estoque)</span></label>
+        <input id="f_tecad_in_${i}" class="inp" value="${esc(r.texto||'')}" placeholder="digite p/ escolher o tecido (mostra a cor)" oninput="APP.tecAdDD(${i},true)" onfocus="APP.tecAdDD(${i})" onblur="APP.tecAdDDHide(${i})" autocomplete="off">
+        <div id="f_tecad_dd_${i}" style="display:none;position:absolute;left:0;right:0;top:100%;z-index:70;background:#fff;border:1px solid #d9c98f;border-radius:8px;box-shadow:0 12px 32px rgba(0,0,0,.20);max-height:280px;overflow-y:auto;margin-top:3px"></div>
+        <div id="f_tecad_hint_${i}" class="muted" style="font-size:10.5px;margin-top:3px">${tecAdHint(r)}</div></div>
+      <div class="mrow"><label class="fl">Consumo por peça <span class="muted">(p/ baixa automática)</span></label>
+        <div style="display:flex;gap:6px"><input id="f_tecad_q_${i}" class="inp" type="number" step="0.001" min="0" value="${r.quantidade!=null?r.quantidade:''}" placeholder="ex.: 0.35" oninput="APP.tecAdSet(${i},'quantidade',this.value)" style="flex:1"><input id="f_tecad_un_${i}" class="inp" value="${esc(r.unidade||'')}" style="width:64px" placeholder="m/kg" oninput="APP.tecAdSet(${i},'unidade',this.value)"></div></div>
+    </div>
+    <div class="mrow" style="margin-top:2px"><button type="button" class="btn-sm" onclick="APP.tecAdTamToggle(${i})" title="Consumo diferente por tamanho para este tecido">📏 Consumo por tamanho${nPT?' · '+nPT+' tamanho(s) preenchido(s)':''}</button>${r.aberto?tecAdTamGrid(r,i):''}</div>
+  </div>`; }).join('')
+    + `<button type="button" class="btn-sm" onclick="APP.tecAdAdd()">＋ Adicionar ${tecAdRotulo(L.length).toLowerCase()}</button>`;
+}
+function tecAdAdd(){
+  const L=window.__TECAD||(window.__TECAD=[]);
+  if(L.length>=12){ toast('Limite de 12 tecidos adicionais por produto.','err'); return; }
+  L.push({ id:null, materialId:null, texto:'', quantidade:'', unidade:'m', porTamanho:{}, parte:'', aberto:false }); // 'm' como no tecido principal
+  tecAdRender(); const el=$('f_tecad_in_'+(L.length-1)); if(el){ try{ el.focus(); }catch(_){} }
+}
+function tecAdDel(i){
+  const L=window.__TECAD||[]; const r=L[i]; if(!r) return;
+  if(r.id){ (window.__TECAD_DEL||(window.__TECAD_DEL=[])).push(r.id); toast(tecAdRotulo(i)+' sai da receita quando você salvar o produto.','ok'); }
+  L.splice(i,1); tecAdRender();
+}
+function tecAdHintRefresh(i){ const r=(window.__TECAD||[])[i], h=$('f_tecad_hint_'+i); if(r&&h) h.innerHTML=tecAdHint(r); }
+function tecAdSet(i,campo,v){ const r=(window.__TECAD||[])[i]; if(!r) return; r[campo]=v; tecAdHintRefresh(i); }
+function tecAdTam(i,tam,v){
+  const r=(window.__TECAD||[])[i]; if(!r) return; const n=Number(v); const k=String(tam).toUpperCase();
+  r.porTamanho=r.porTamanho||{}; if(n>0) r.porTamanho[k]=n; else delete r.porTamanho[k];
+  tecAdHintRefresh(i);
+}
+function tecAdTamToggle(i){ const r=(window.__TECAD||[])[i]; if(!r) return; r.aberto=!r.aberto; tecAdRender(); }
+function tecAdDD(i,digitando){
+  const r=(window.__TECAD||[])[i], inp=$('f_tecad_in_'+i), dd=$('f_tecad_dd_'+i); if(!r||!inp||!dd) return;
+  const mats=window.__MATLIST||[];
+  if(digitando){ // texto mexido: só continua vinculado se bater exatamente com um material
+    r.texto=inp.value; const txt=(inp.value||'').trim();
+    const m=mats.find(x=>tecMatLabel(x)===txt)||mats.find(x=>x.codigo===txt)||null;
+    r.materialId=m?m.id:null; tecAdHintRefresh(i);
+  }
+  const q=bnorm(inp.value||'');
+  let list=mats;
+  if(q && !(r.materialId && tecMatLabel(tecAdMat(r.materialId)||{})===inp.value)){ const terms=q.split(/\s+/); list=list.filter(m=>{ const s2=bnorm(m.codigo+' '+m.descricao+' '+(m.cor||'')); return terms.every(t=>s2.includes(t)); }); }
+  list=list.slice(0,80);
+  dd.innerHTML = list.length
+    ? list.map(m=>`<div onmousedown="APP.tecAdPick(${i},${m.id})" onmouseover="this.style.background='#fbf7ec'" onmouseout="this.style.background=''" style="padding:7px 10px;border-bottom:1px solid #f0e7d0;cursor:pointer;font-size:12.5px;line-height:1.35"><span class="mono gold">${esc(m.codigo)}</span> ${esc(m.descricao)}${m.cor?` · <b style="color:#7a5b12">🎨 ${esc(m.cor)}</b>`:''}</div>`).join('')
+    : '<div class="muted" style="padding:8px 10px">Não cadastrado em Materiais — cadastre p/ vincular.</div>';
+  dd.style.display='';
+}
+function tecAdDDHide(i){ setTimeout(()=>{ const dd=$('f_tecad_dd_'+i); if(dd) dd.style.display='none'; }, 180); }
+function tecAdPick(i,id){
+  const r=(window.__TECAD||[])[i], m=tecAdMat(id); if(!r||!m) return;
+  r.materialId=m.id; r.texto=tecMatLabel(m); if(!(r.unidade||'').trim()) r.unidade=m.unidade||'m';
+  tecAdRender(); const q=$('f_tecad_q_'+i); if(q && !(Number(r.quantidade)>0)){ try{ q.focus(); }catch(_){} }
+}
+/** Monta o que vai no Salvar. Devolve {erro, indice} se alguma linha estiver incompleta. */
+function tecAdColher(principalMatId){
+  const out=[]; const L=window.__TECAD||[]; const vistos=new Set();
+  for(let i=0;i<L.length;i++){ const r=L[i];
+    const temPT=Object.values(r.porTamanho||{}).some(v=>Number(v)>0);
+    const vazio=!r.materialId && !(r.texto||'').trim() && !(Number(r.quantidade)>0) && !temPT;
+    if(vazio && !r.id) continue; // bloco aberto e deixado em branco
+    let erro='';
+    if(!r.materialId) erro='escolha um tecido da lista (cadastrado em Materiais) ou remova a linha';
+    else if(principalMatId && r.materialId===principalMatId) erro='é o mesmo tecido do principal — some o consumo no principal ou escolha outro';
+    else if(vistos.has(r.materialId)) erro='este tecido já foi informado em outra linha';
+    else if(!(Number(r.quantidade)>0) && !temPT) erro='informe o consumo por peça (ou por tamanho)';
+    if(erro) return { erro: tecAdRotulo(i)+': '+erro+'.', indice:i };
+    vistos.add(r.materialId);
+    const item={ materialId:r.materialId, unidade:(r.unidade||'').trim()||'m', porTamanho:Object.assign({}, r.porTamanho||{}) };
+    if(r.id) item.id=r.id;
+    if(Number(r.quantidade)>0) item.quantidade=Number(r.quantidade);
+    out.push(item);
+  }
+  return { lista: out };
+}
 // ----- Peso e embalagem -----
 function embOpt(tipo, sel){
   const list=(window.__EMBLIST||[]).filter(e=>e.tipo===tipo);
@@ -4321,6 +4443,12 @@ async function saveProduto(id){
     if(!(tecCons>0) && Object.keys(tecPT).length) tecCons=Math.max(...Object.values(tecPT));
     if(tecCons>0){ body.tecidoMaterialId=tecMat; body.tecidoConsumo=tecCons; body.tecidoUnidade=val('f_tecun')||'m'; body.tecidoConsumoPorTamanho=tecPT; }
   }
+  // Tecidos adicionais (secundário, terceiro…): linhas a mais da receita. Só sai da
+  // receita o que foi removido na tela — lista vazia não apaga nada no servidor.
+  const tecAd=tecAdColher(tecMat&&tecCons>0?tecMat:0);
+  if(tecAd.erro){ prodAba('custo'); toast(tecAd.erro,'err'); const el=$('f_tecad_in_'+tecAd.indice); if(el){ try{ el.scrollIntoView({behavior:'smooth',block:'center'}); el.focus(); }catch(_){} } return; }
+  if(tecAd.lista.length) body.tecidosAdicionais=tecAd.lista;
+  if((window.__TECAD_DEL||[]).length) body.tecidosRemovidos=window.__TECAD_DEL.slice();
   const tipo = val('p_tipo'); if(tipo) body.tipo = tipo;
   const orig = val('f_orig'); if(orig!=='') body.origem = Number(orig);
   const ialq = val('f_ialq'); if(ialq) body.icmsAliquota = Number(ialq);
@@ -18613,6 +18741,7 @@ window.APP = {
   prodAba, prodMargemLive,
   formReceber, saveReceber, formPagar, savePagar, baixar, baixaTotal, confirmBaixar, copiarPix, copiarPixForn, pagarFiltrar, pagarPreset, pagarEmp, pagarSelCount, pagarToggleAll, pagarExcluirSel, pagarPagarSel, receberFiltrar, receberPreset, receberEmp, receberSelCount, receberToggleAll, receberExcluirSel, receberReceberSel, imprimirCobranca, viewCobranca, cobrancaToggleAll, cobrancaSalvarConfig, cobrancaPreview, cobrancaEnviarSel, cobrancaEnviar, formRecorrentes, saveRecorrente, recorToggle, recorDel,
   formReceberEdit, saveReceberEdit, rcParcGerar, rcParcSync, rcParcDel, parcelarReceber, formPagarEdit, savePagarEdit, delRec, pgParcGerar, pgParcGerarNovo, pgParcSync, pgParcDel, parcelarPagar, verBoleto,
+  tecAdRender, tecAdAdd, tecAdDel, tecAdSet, tecAdTam, tecAdTamToggle, tecAdDD, tecAdDDHide, tecAdPick,
   viewPosVenda, pvRender, pvLink, pvPrevia, pvEnviar, pvEnviarPendentes, pvVer, pvTratar, pvTratarSalvar, pvEntregue, pvConfig, pvConfigSalvar,
   viewContratos, ctrFiltrar, ctrRender, ctrToggle, formContrato, ctrRenderItens, ctrAddItem, ctrDelItem, ctrCliDD, ctrCliDDHide, ctrCliPick, ctrProdDD, ctrProdDDHide, ctrProdPick, saveContrato,
   viewCrm, crmRender, crmFiltrar, formLead, saveLead, crmMover, crmPerder, crmPerderOk, crmDetalhe, crmAddInter, crmConverter, crmGerarOrcamento, crmExcluir, crmTabelaPrecos, crmTabRender, crmCopiaPreco, crmSerasa,
