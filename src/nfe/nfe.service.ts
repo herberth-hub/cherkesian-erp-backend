@@ -12,6 +12,7 @@ import { EmailService } from '../email/email.service';
 import { renderPreviaNfe, PreviaNfeData } from './nfe-previa.renderer';
 import { conferirQuantidades } from './quantidade-item';
 import { decidirCancelamentoDeEnvio, RespostaProvedor } from './cancelar-envio';
+import { camposDestinatario, prepararReenvio } from './reenviar';
 
 /** Só dígitos (CNPJ/CPF/CEP/telefone). */
 const digitos = (v?: string | null) => (v ?? '').replace(/\D/g, '');
@@ -988,6 +989,143 @@ export class NfeService {
     const res = await fetch(`https://${host}${caminho}`, { headers: { Authorization: auth } });
     if (!res.ok) throw new BadRequestException('Falha ao baixar a carta de correção.');
     return { content: Buffer.from(await res.arrayBuffer()), filename: `CCe-${String(nota.numero).replace('/', '-')}.pdf`, contentType: 'application/pdf' };
+  }
+
+  /**
+   * REENVIAR — manda de novo à SEFAZ uma nota REJEITADA, com o MESMO número,
+   * depois que o cadastro foi corrigido. Evita excluir a nota e refazer a emissão
+   * pela expedição (que recria título, pedido-filho e vínculo).
+   *
+   * O que acontece:
+   *  1. confirma na SEFAZ que a nota não vale (rejeitada / nunca recebida) — nota
+   *     autorizada, denegada ou ainda na fila NÃO é reenviada;
+   *  2. reaplica o cadastro ATUAL do destinatário sobre o envio original
+   *     (prepararReenvio) e devolve a lista do que mudou;
+   *  3. envia com uma referência nova e atualiza o MESMO registro — título a
+   *     receber, expedição e pedido continuam ligados a ele.
+   */
+  async reenviar(id: number, empresaId: number, usuario: string) {
+    const nota = await this.prisma.notaFiscal.findUnique({ where: { id } });
+    if (!nota || nota.empresaId !== empresaId) throw new NotFoundException(`Nota ${id} não encontrada.`);
+    if (nota.status === 'autorizada') throw new ConflictException(`A nota ${nota.numero} já está AUTORIZADA — não há o que reenviar.`);
+    if (nota.status === 'cancelada') throw new ConflictException(`A nota ${nota.numero} está cancelada — não pode ser reenviada.`);
+    if (nota.provedor !== 'focusnfe') throw new BadRequestException('Nota simulada — não há envio ao provedor para repetir.');
+
+    const filial = nota.filialId ? await this.prisma.filial.findUnique({ where: { id: nota.filialId } }) : null;
+    const token = this.tokenDaFilial(filial);
+    if (!filial || !token) throw new BadRequestException('Provedor Focus não configurado (sem token) — não dá para reenviar.');
+
+    // 1) Situação REAL na SEFAZ. Reenviar uma nota que na verdade foi autorizada
+    //    abriria uma segunda tentativa com o mesmo número.
+    const respostas: RespostaProvedor[] = [];
+    for (const amb of this.ambientesParaLeitura(filial.nfeAmbiente)) {
+      const r = await this.consultarFocusUm(token, this.refDaNota(nota), amb);
+      respostas.push({ http: r.http, status: r.status, codigo: r.codigo, motivo: r.motivo });
+      if (r.status) break;
+    }
+    const d = decidirCancelamentoDeEnvio(respostas);
+    if (!d.podeDesfazer) {
+      if (d.situacao === 'autorizada' || d.situacao === 'cancelada' || d.situacao === 'denegada') {
+        await this.consultar(id, empresaId).catch(() => undefined);
+      }
+      const msg: Record<string, string> = {
+        autorizada: `A SEFAZ JÁ AUTORIZOU a nota ${nota.numero} — ela foi atualizada para "autorizada" e não precisa ser reenviada.`,
+        processando: `A SEFAZ ainda está processando a nota ${nota.numero}. Aguarde alguns instantes — se ela for rejeitada, o Reenviar fica disponível.`,
+        denegada: `A nota ${nota.numero} foi DENEGADA pela SEFAZ (${d.motivo}). O número fica consumido — regularize a situação e emita outra nota.`,
+        cancelada: `A nota ${nota.numero} consta CANCELADA na SEFAZ — o registro foi atualizado.`,
+        indefinida: `Não consegui confirmar na SEFAZ a situação da nota ${nota.numero} (${d.motivo}). Nada foi reenviado — tente de novo em instantes.`,
+      };
+      throw new ConflictException(msg[d.situacao] ?? msg.indefinida);
+    }
+
+    // 2) Cadastro atual do destinatário sobre o envio original.
+    const destinatario = await this.destinatarioAtualDaNota(nota);
+    const prep = prepararReenvio(nota.payloadJson, destinatario, new Date());
+    if (prep.bloqueio) throw new BadRequestException(prep.bloqueio);
+
+    // 3) Referência nova: a Focus guarda a rejeição da referência antiga.
+    const filialSeq = await this.prisma.filial.update({ where: { id: filial.id }, data: { reemissaoSeq: { increment: 1 } } });
+    const numeroSeq = Number(String(nota.numero).split('/').pop());
+    const emissao = await this.emitirFocusNfe(token, `NFE-${filial.id}-${nota.serie}-${numeroSeq}`, prep.payload, filial.nfeAmbiente, filialSeq);
+
+    if (emissao.status === 'rejeitada') {
+      // Recusada já na entrada (schema/validação da Focus): a nota continua rejeitada,
+      // agora com o motivo NOVO, para o usuário ver o que ainda falta corrigir.
+      await this.prisma.notaFiscal.update({ where: { id }, data: { status: 'rejeitada', motivo: emissao.motivo } });
+      this.logger.warn(`Reenvio da NF ${nota.numero} por ${usuario}: recusado na entrada (${emissao.motivo}).`);
+      return { id, numero: nota.numero, status: 'rejeitada' as const, motivo: emissao.motivo, alteracoes: prep.alteracoes, destinatarioAtualizado: !!destinatario };
+    }
+
+    await this.prisma.notaFiscal.update({
+      where: { id },
+      data: {
+        ...this.resumoFiscalPayload(prep.payload),
+        status: emissao.status,
+        chave: emissao.chave,
+        protocolo: emissao.protocolo,
+        focusRef: emissao.ref ?? nota.focusRef,
+        motivo: emissao.motivo,
+        emitidaEm: new Date(),
+      },
+    });
+
+    // A autorização costuma sair em segundos: espera um pouco para o clique já
+    // devolver o resultado final (autorizada ou o novo motivo de rejeição).
+    let atual: { status: NFeStatus; motivo: string | null; chave: string | null } = { status: emissao.status, motivo: emissao.motivo, chave: emissao.chave };
+    for (let i = 0; i < 4 && atual.status === 'pendente'; i++) {
+      await new Promise((r) => setTimeout(r, 3000));
+      const c = await this.consultar(id, empresaId).catch(() => null);
+      if (c) atual = { status: c.status, motivo: c.motivo, chave: c.chave };
+    }
+    this.logger.log(`NF ${nota.numero} reenviada por ${usuario}: ${atual.status}${prep.alteracoes.length ? ' · ' + prep.alteracoes.join('; ') : ''}.`);
+    return { id, numero: nota.numero, status: atual.status, motivo: atual.motivo, chave: atual.chave, alteracoes: prep.alteracoes, destinatarioAtualizado: !!destinatario };
+  }
+
+  /**
+   * Cadastro ATUAL do destinatário de uma nota já emitida — mesma escolha da
+   * emissão: a UNIDADE do cliente quando o pedido aponta uma com CNPJ próprio,
+   * senão o cliente. Nota para fornecedor/facção (remessa, devolução de compra)
+   * devolve null: o destinatário não é cliente e o envio é repetido como estava.
+   */
+  private async destinatarioAtualDaNota(nota: NotaFiscal): Promise<Cliente | null> {
+    if (nota.fornecedorId || nota.notaEntradaId) return null;
+    const pedido = nota.pedidoId ? await this.prisma.pedido.findUnique({ where: { id: nota.pedidoId }, select: { clienteId: true, clienteUnidadeId: true } }) : null;
+    const exp = !pedido && nota.expedicaoId ? await this.prisma.expedicao.findUnique({ where: { id: nota.expedicaoId }, select: { clienteId: true } }) : null;
+    const clienteId = pedido?.clienteId ?? exp?.clienteId ?? null;
+    if (clienteId) {
+      const cliente = await this.prisma.cliente.findUnique({ where: { id: clienteId } });
+      if (!cliente || cliente.empresaId !== nota.empresaId) return null;
+      if (pedido?.clienteUnidadeId) {
+        const uni = await this.prisma.clienteUnidade.findUnique({ where: { id: pedido.clienteUnidadeId } });
+        if (uni && uni.clienteId === cliente.id && uni.cnpjCpf) {
+          return {
+            ...cliente,
+            nome: uni.nome || cliente.nome,
+            cnpjCpf: uni.cnpjCpf,
+            inscricaoEstadual: uni.inscricaoEstadual ?? cliente.inscricaoEstadual,
+            indicadorIE: uni.indicadorIE ?? cliente.indicadorIE,
+            logradouro: uni.logradouro ?? cliente.logradouro,
+            numeroEndereco: uni.numeroEndereco ?? cliente.numeroEndereco,
+            bairro: uni.bairro ?? cliente.bairro,
+            municipio: uni.municipio ?? cliente.municipio,
+            codMunicipio: uni.codMunicipio ?? cliente.codMunicipio,
+            uf: uni.uf ?? cliente.uf,
+            cep: uni.cep ?? cliente.cep,
+            email: uni.email ?? cliente.email,
+          };
+        }
+      }
+      return cliente;
+    }
+    // Nota avulsa: acha o cliente pelo documento que foi na nota (só se for único).
+    const p = (nota.payloadJson ?? {}) as Record<string, unknown>;
+    const doc = digitos(String(p['cnpj_destinatario'] ?? p['cpf_destinatario'] ?? ''));
+    if (!doc) return null;
+    const mascara = doc.length === 14
+      ? doc.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, '$1.$2.$3/$4-$5')
+      : doc.replace(/^(\d{3})(\d{3})(\d{3})(\d{2})$/, '$1.$2.$3-$4');
+    const achados = await this.prisma.cliente.findMany({ where: { empresaId: nota.empresaId, cnpjCpf: { in: [doc, mascara] } }, take: 2 });
+    return achados.length === 1 ? achados[0] : null;
   }
 
   /**
@@ -2735,18 +2873,6 @@ export class NfeService {
         }
       : {};
 
-    // Inscrição Estadual do destinatário: a SEFAZ só aceita a tag IE com 2-14 dígitos.
-    // Se não houver IE válida, omite a tag e ajusta o indicador (contribuinte sem IE é inválido → 9).
-    const ieDigitos = digitos(cliente.inscricaoEstadual || '');
-    const ieValida = ieDigitos.length >= 2 && ieDigitos.length <= 14;
-    let indicadorIeDest = cliente.indicadorIE ?? 9;
-    if (!ieValida && indicadorIeDest === 1) indicadorIeDest = 9; // sem IE não pode ser "Contribuinte"
-    // A tag IE SÓ vai quando o destinatário é contribuinte (indicador 1). Isento (2) e
-    // não contribuinte (9) com IE preenchida é rejeição na SEFAZ. Isso acontece de
-    // verdade: condomínio que tira Inscrição Estadual só para energia no mercado livre
-    // (ACL) continua sem atividade mercantil — a IE fica no cadastro, mas não na nota.
-    const enviaIe = ieValida && indicadorIeDest === 1;
-
     return {
       natureza_operacao: extra?.bonificacao ? 'Remessa em bonificacao, doacao ou brinde' : 'Venda de mercadoria',
       data_emissao: new Date().toISOString(),
@@ -2760,18 +2886,11 @@ export class NfeService {
       numero,
       // Emitente (dados também configurados no painel do provedor)
       cnpj_emitente: digitos(emitente.cnpj),
-      // Destinatário
-      // SEFAZ limita xNome (destinatário) a 60 caracteres — trunca p/ não rejeitar.
-      nome_destinatario: (cliente.nome || '').trim().slice(0, 60),
-      [docDest.length === 11 ? 'cpf_destinatario' : 'cnpj_destinatario']: docDest,
-      inscricao_estadual_destinatario: enviaIe ? ieDigitos : null,
-      indicador_inscricao_estadual_destinatario: indicadorIeDest,
-      logradouro_destinatario: cliente.logradouro,
-      numero_destinatario: cliente.numeroEndereco,
-      bairro_destinatario: cliente.bairro,
-      municipio_destinatario: cliente.municipio,
-      uf_destinatario: cliente.uf,
-      cep_destinatario: digitos(cliente.cep),
+      // Destinatário — nome (60 car.), documento, IE/indicador e endereço. A regra
+      // (inclusive a da IE: a tag só vai para CONTRIBUINTE; condomínio com IE só
+      // para energia no mercado livre continua "não contribuinte") mora em
+      // reenviar.ts porque o REENVIO de nota rejeitada precisa aplicar a mesma.
+      ...camposDestinatario(cliente),
       valor_total: Number(valorTotal.toFixed(2)),
       // Volume e peso no DANFE (Focus espera um ARRAY "volumes"; sem isso a caixa/peso não sai).
       volumes: [

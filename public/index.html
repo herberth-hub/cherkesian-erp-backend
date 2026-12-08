@@ -15507,6 +15507,9 @@ function nfAcoes(n){
   // Prévia da DANFE (sem valor fiscal) — conferir a NF ANTES de autorizar.
   if(n.status==='pendente' || n.status==='simulada' || n.status==='rejeitada') b.push(`<button class="btn-sm" style="color:#2b4a8b" title="Prévia da DANFE (sem valor fiscal) — veja como a NF ficou antes de autorizar" onclick="APP.previaNfe(${n.id})">👁 Prévia</button>`);
   if(n.provedor==='focusnfe' && n.status==='pendente') b.push(`<button class="btn-sm" onclick="APP.consultarNfe(${n.id})">Emitir NF-e</button>`);
+  // Rejeitada: corrigiu o cadastro (IE, endereço…)? Reenvia a MESMA nota, mesmo
+  // número, sem excluir e refazer a emissão pela expedição.
+  if(n.provedor==='focusnfe' && n.status==='rejeitada' && n.payloadJson) b.push(`<button class="btn-sm" style="color:#0b6b3a;font-weight:600" title="Reenvia esta mesma nota à SEFAZ (mesmo número) com os dados ATUAIS do cadastro do cliente — use depois de corrigir o que a SEFAZ apontou" onclick="APP.reenviarNfe(${n.id},'${esc(n.numero)}')">🔁 Reenviar</button>`);
   if(n.provedor==='focusnfe' && (n.status==='autorizada'||n.status==='cancelada')){
     b.push(`<button class="btn-sm" onclick="APP.baixarNfeArquivo(${n.id},'danfe')">🖨 Imprimir</button>`);
     b.push(`<button class="btn-sm" onclick="APP.baixarNfeArquivo(${n.id},'xml')">XML</button>`);
@@ -15623,6 +15626,32 @@ async function cancelarEnvioNfe(id,numero){
     uiSpinnerClose();
     await uiAlert({tipo:'err', titulo:'O envio não foi cancelado', msg:(e.message||String(e)), ok:'Entendi'});
     loadRoute(); // a nota pode ter mudado de situação (ex.: virou autorizada)
+  }
+}
+async function reenviarNfe(id,numero){
+  const n=(window.__NFS||[]).find(x=>x.id===id)||{};
+  if(!(await uiConfirm({tipo:'warn', titulo:'Reenviar a NF '+numero+' à SEFAZ?', ok:'Reenviar', cancel:'Voltar',
+    msg:(n.motivo?'A SEFAZ recusou esta nota: '+n.motivo+' ':'')+'O sistema envia a MESMA nota de novo (mesmo número, mesmos itens e valores), agora com os dados ATUAIS do cadastro do cliente — inscrição estadual, indicador de IE e endereço. Se você ainda não corrigiu o cadastro, corrija antes de reenviar.'}))) return;
+  uiSpinnerOpen({nota:'Reenviando a nota à SEFAZ'});
+  try{
+    const r=await api('/nfe/'+id+'/reenviar',{method:'POST',silent:true});
+    uiSpinnerClose();
+    const mud = (r.alteracoes&&r.alteracoes.length) ? 'O que mudou em relação ao envio recusado: '+r.alteracoes.join('; ')+'.'
+      : (r.destinatarioAtualizado ? 'Nenhum dado do cadastro do cliente mudou desde o envio recusado.' : '');
+    if(r.status==='autorizada'){
+      await uiAlert({tipo:'ok', titulo:'NF '+numero+' autorizada', ok:'Entendi', msg:['A SEFAZ autorizou a nota no reenvio.', mud].filter(Boolean).join(' ')});
+    } else if(r.status==='rejeitada'){
+      await uiAlert({tipo:'err', titulo:'A SEFAZ recusou a NF '+numero+' de novo', ok:'Entendi',
+        msg:[(r.motivo||'Rejeitada.'), mud, 'Corrija o que a SEFAZ apontou e use Reenviar outra vez.'].filter(Boolean).join(' ')});
+    } else {
+      await uiAlert({tipo:'warn', titulo:'NF '+numero+' reenviada — aguardando a SEFAZ', ok:'Entendi',
+        msg:['A nota foi reenviada e a SEFAZ ainda não respondeu. A tela confere sozinha em instantes.', mud].filter(Boolean).join(' ')});
+    }
+    loadRoute();
+  }catch(e){
+    uiSpinnerClose();
+    await uiAlert({tipo:'err', titulo:'A nota não foi reenviada', msg:(e.message||String(e)), ok:'Entendi'});
+    loadRoute(); // a consulta à SEFAZ pode ter mudado a situação da nota (ex.: já estava autorizada)
   }
 }
 async function excluirNfe(id,numero){
@@ -18433,7 +18462,7 @@ window.APP = {
   emitirNfe, emitirNfePrompt, emitirNfeConfirmar, formFaturamento, fatCalc, emitirFaturamentoConfirmar, emitirRemessaFuturaPrompt, emitirRemessaFuturaConfirmar, etiquetaExpedicao, etiquetaExpedicaoPrompt, etiquetasUnitariasExp, pedidoEtiquetasPeca, estornarExp, canhotoExp, verCanhoto, abrirScanner, fecharScanner, formConferencia, conferirBip, devolverBip, confToggleDevolver, confSetCaixa, confSetTipo, confNovaCaixa, faturarConferido, despacharConferidoSemNf, formEditarExpItens, saveEditarExpItens, zerarConferencia, zerarCaixaConf, despacharExp, despacharDireto, expToggleDone, renderExpedicoes, expBuscar, renderExpTable, formEmailDoc, formEmailOc, sendEmailDoc,
   formCaixas, cxSetCombo, cxSetQtd, cxSetPeso, cxSetTipo, cxAddLinha, cxDelLinha, cxAddBox, cxDelBox, saveCaixas, imprimirEtiquetasCaixas,
   formNfeAvulsa, nfAdd, nfDel, nfProd, nfCalc, nfPedSel, nfRemessaToggle, nfBonifToggle, nfAvulsoToggle, nfFornHint, saveNfeAvulsa, consultarNfe,
-  cancelarNfe, cancelarEnvioNfe, nfCopiar, nfChaveCopiar, cobrancaDaNotaPrompt, cobrancaDaNota, expCobrancaForm, expCobrancaSalvar, expRastreioForm, expRastreioSalvar, expRastreioCel, devVendaForm, devVendaRascunho, devVendaEmitir, cartaCorrecaoNfe, baixarCartaCorrecao, cartaPdfNaJanela, enviarNfeEmail, enviarNfeEmailConfirmar, excluirNfe, baixarNfeArquivo, previaNfe, nfFiltrar, nfMesFiltrar, nfFaturamentoMeses, nfEhFaturamento, nfPedidosVendaFutura, nfChaveMes, nfMesLabel, sincronizarCfop,
+  cancelarNfe, cancelarEnvioNfe, reenviarNfe, nfCopiar, nfChaveCopiar, cobrancaDaNotaPrompt, cobrancaDaNota, expCobrancaForm, expCobrancaSalvar, expRastreioForm, expRastreioSalvar, expRastreioCel, devVendaForm, devVendaRascunho, devVendaEmitir, cartaCorrecaoNfe, baixarCartaCorrecao, cartaPdfNaJanela, enviarNfeEmail, enviarNfeEmailConfirmar, excluirNfe, baixarNfeArquivo, previaNfe, nfFiltrar, nfMesFiltrar, nfFaturamentoMeses, nfEhFaturamento, nfPedidosVendaFutura, nfChaveMes, nfMesLabel, sincronizarCfop,
   saveEmpresa, testarEmailConfig, empLogoSel, empLogoDel, formProdutoFiscal, saveProdutoFiscal,
   formFilial, saveFilial, flLogoSel, flLogoDel, gerenciarContas, renderContasModal, saveConta, formContaEdit, saveContaEdit, delConta, gerenciarTransportadoras, renderTranspList, formTransp, saveTransp, delTransp, viewMercadoLivre, mlSalvarConfig, mlConectar, mlDesconectar, mlCarregarPedidos, mlImportar, mlImportarConfirmar, mlCadProd,
   viewTray, trayNova, traySalvar, trayConectar, trayDesconectar, trayRemover, trayPedidos, trayImportar, trayCategorias, trayProdutos,

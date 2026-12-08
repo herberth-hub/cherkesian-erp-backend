@@ -231,6 +231,16 @@ export class NfeController {
     return this.nfeService.cancelarEnvio(id, user.empresaId, user.usuario);
   }
 
+  /**
+   * REENVIA à SEFAZ uma nota REJEITADA, com o mesmo número, reaplicando o
+   * cadastro atual do destinatário (corrigiu a IE/endereço → é só reenviar).
+   */
+  @Post(':id/reenviar')
+  @HttpCode(HttpStatus.OK)
+  reenviar(@Param('id', ParseIntPipe) id: number, @CurrentUser() user: AuthUser) {
+    return this.nfeService.reenviar(id, user.empresaId, user.usuario);
+  }
+
   /** Carta de Correção Eletrônica (CC-e) para uma nota autorizada. */
   @Post(':id/carta-correcao')
   @HttpCode(HttpStatus.OK)
