@@ -1,8 +1,10 @@
-import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
-import { Fornecedor } from '@prisma/client';
+import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { Fornecedor, Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateFornecedorDto } from './dto/create-fornecedor.dto';
 import { UpdateFornecedorDto } from './dto/update-fornecedor.dto';
+import { SalvarFaccaoServicoDto } from './dto/faccao-servico.dto';
+import { SERVICOS_FACCAO, ehFaccao, normalizarServico, servicoDef, validarPreco } from './faccao-servicos';
 
 @Injectable()
 export class FornecedoresService {
@@ -19,8 +21,9 @@ export class FornecedoresService {
   }
 
   /** Ficha do fornecedor: compras (OCs), notas de entrada e contas a pagar. */
-  async resumo(id: number, empresaId: number) {
+  async resumo(id: number, empresaId: number, verPrecos = true) {
     const f = await this.findOne(id, empresaId);
+    const servicos = await this.servicos(id, empresaId, verPrecos);
     const [ocs, notas, pagar, materiais, produtos] = await Promise.all([
       this.prisma.ordemCompra.findMany({ where: { fornecedorId: id }, select: { numero: true, valor: true, status: true, motivo: true }, orderBy: { id: 'desc' } }),
       this.prisma.notaEntrada.findMany({ where: { fornecedorId: id }, select: { id: true, numero: true, valor: true, emitidaEm: true }, orderBy: { id: 'desc' } }),
@@ -40,6 +43,11 @@ export class FornecedoresService {
     return {
       fornecedor: { id: f.id, nome: f.nome, fantasia: f.nomeFantasia, cnpjCpf: f.cnpjCpf, temCatalogo: !!f.catalogo, catalogoNome: f.catalogoNome, limiteCredito: limite, condicaoPagamento: f.condicaoPagamento },
       credito: { limite, emAberto: abertoPagar, disponivel: limite != null ? Number((limite - abertoPagar).toFixed(2)) : null, condicaoPagamento: f.condicaoPagamento },
+      // FACÇÃO vende serviço, não produto: a ficha troca "Produtos" por "Serviços".
+      ehFaccao: ehFaccao(f),
+      servicosCatalogo: SERVICOS_FACCAO.map((s) => ({ chave: s.chave, rotulo: s.rotulo })),
+      servicos,
+      precosVisiveis: verPrecos,
       compras: { qtd: ocs.length, valor: soma(ocs) },
       materiaisQtd: materiais.length,
       materiais: materiais.map((m) => ({ id: m.id, codigo: m.codigo, descricao: m.descricao, artigo: m.artigo, composicao: m.composicao, largura: m.largura != null ? Number(m.largura) : null, gramatura: m.gramatura != null ? Number(m.gramatura) : null, saldo: Number(m.saldo), unidade: m.unidade })),
@@ -61,6 +69,60 @@ export class FornecedoresService {
       listaNotas: notas.map((n) => ({ numero: n.numero, valor: Number(n.valor), emitidaEm: n.emitidaEm })),
       listaPagar: pagar.map((t) => ({ id: t.id, categoria: t.categoria, referencia: t.referencia, valor: Number(t.valor), saldo: Number(t.valor) - Number(t.pago), vencimento: t.vencimento, status: t.status })),
     };
+  }
+
+  // ---------- Serviços de facção (preço por produto × serviço) ----------
+
+  /** Serviços que esta facção presta, com o produto de cada um. Sem `verPrecos`, o valor não sai da API. */
+  async servicos(fornecedorId: number, empresaId: number, verPrecos = true) {
+    const linhas = await this.prisma.faccaoServico.findMany({
+      where: { empresaId, fornecedorId },
+      include: { produto: { select: { id: true, codigo: true, descricao: true, cor: true, categoria: true, clienteGrupo: true, marca: true, custoFaccao: true } } },
+      orderBy: [{ servico: 'asc' }, { produto: { codigo: 'asc' } }],
+    });
+    return linhas.map((l) => ({
+      id: l.id,
+      servico: l.servico,
+      rotulo: servicoDef(l.servico)?.rotulo ?? l.servico,
+      produtoId: l.produtoId,
+      codigo: l.produto.codigo,
+      descricao: l.produto.descricao,
+      cor: l.produto.cor,
+      categoria: l.produto.categoria,
+      // De QUEM é a peça: é o que liga a facção ao cliente.
+      cliente: l.produto.clienteGrupo || l.produto.marca || null,
+      preco: verPrecos ? Number(l.preco) : null,
+      custoFaccaoProduto: verPrecos && l.produto.custoFaccao != null ? Number(l.produto.custoFaccao) : null,
+      obs: l.obs,
+      atualizadoEm: l.atualizadoEm,
+      atualizadoPor: l.atualizadoPor,
+    }));
+  }
+
+  /** Cria ou atualiza o preço de UM serviço para UM produto nesta facção. */
+  async salvarServico(fornecedorId: number, dto: SalvarFaccaoServicoDto, empresaId: number, usuario?: string | null) {
+    await this.findOne(fornecedorId, empresaId);
+    const servico = normalizarServico(dto.servico);
+    if (!servico) throw new BadRequestException(`Serviço inválido. Use um destes: ${SERVICOS_FACCAO.map((s) => s.rotulo).join(', ')}.`);
+    const v = validarPreco(dto.preco);
+    if (v.erro || v.preco == null) throw new BadRequestException(v.erro);
+    const produto = await this.prisma.produto.findUnique({ where: { id: dto.produtoId }, select: { id: true, empresaId: true, codigo: true } });
+    if (!produto || produto.empresaId !== empresaId) throw new NotFoundException('Produto não encontrado. Selecione um produto já cadastrado.');
+    const preco = new Prisma.Decimal(v.preco.toFixed(2));
+    const obs = (dto.obs ?? '').trim() || null;
+    const quem = usuario ?? null;
+    const salvo = await this.prisma.faccaoServico.upsert({
+      where: { fornecedorId_produtoId_servico: { fornecedorId, produtoId: produto.id, servico } },
+      create: { empresaId, fornecedorId, produtoId: produto.id, servico, preco, obs, criadoPor: quem, atualizadoPor: quem },
+      update: { preco, obs, atualizadoEm: new Date(), atualizadoPor: quem },
+    });
+    return { id: salvo.id, servico, produtoId: produto.id, codigo: produto.codigo, preco: Number(salvo.preco) };
+  }
+
+  async removerServico(fornecedorId: number, servicoId: number, empresaId: number) {
+    const r = await this.prisma.faccaoServico.deleteMany({ where: { id: servicoId, fornecedorId, empresaId } });
+    if (!r.count) throw new NotFoundException('Serviço não encontrado nesta facção.');
+    return { removido: true, id: servicoId };
   }
 
   /** Baixa/visualiza o catálogo (PDF/imagem) do fornecedor. */

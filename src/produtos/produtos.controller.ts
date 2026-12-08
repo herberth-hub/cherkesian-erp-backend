@@ -142,6 +142,13 @@ export class ProdutosController {
     return this.produtosService.custo(id, user.empresaId, user);
   }
 
+  /** Quem presta cada serviço de facção nesta peça (costura, corte, bordado…) e por quanto. Só para quem vê custo. */
+  @Get(':id/servicos-faccao')
+  servicosFaccao(@Param('id', ParseIntPipe) id: number, @CurrentUser() user: AuthUser) {
+    if (!podeVerCusto(user)) return { servicos: [], faccao: null, aplicacao: null };
+    return this.produtosService.servicosFaccaoDoProduto(id, user.empresaId);
+  }
+
   @Post()
   create(@Body() dto: CreateProdutoDto, @CurrentUser() user: AuthUser) {
     return this.produtosService.create(dto, user.empresaId);

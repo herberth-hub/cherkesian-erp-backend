@@ -2305,6 +2305,93 @@ function fornRender(){
     list.length?null:(q?'Nenhum fornecedor encontrado para "'+esc(val('forn_q'))+'".':'Nenhum fornecedor ainda.'));
 }
 function fornFiltrar(){ fornRender(); }
+// ----- Serviços da FACÇÃO: preço por produto × serviço (costura, corte, acabamento, bordado, silk) -----
+// Desenhado DENTRO da ficha (e não num modal por cima): openModal troca o conteúdo
+// do modal atual, e quem abrisse o formulário perderia a ficha de vista.
+function fornServRender(){
+  const r=window.__FORNFICHA, S=window.__FS, box=$('fs_box'); if(!r||!S||!box) return;
+  const cat=r.servicosCatalogo||[], todos=r.servicos||[], pode=!!r.precosVisiveis;
+  const kpi=$('fs_kpi'); if(kpi) kpi.textContent=todos.length;
+  const bt=(c)=>{ const n=todos.filter(x=>x.servico===c.chave).length, on=c.chave===S.aba;
+    return `<button type="button" onclick="APP.fornServAba('${c.chave}')" style="padding:5px 11px;border-radius:999px;border:1px solid ${on?'#1d1c1a':'#e2ddce'};background:${on?'#1d1c1a':'#fff'};color:${on?'#fff':'#1d1c1a'};font-size:12px;font-weight:${on?600:400};cursor:pointer;white-space:nowrap">${esc(c.rotulo)}${n?' · '+n:''}</button>`; };
+  const atual=cat.find(c=>c.chave===S.aba)||{rotulo:S.aba};
+  const lista=todos.filter(x=>x.servico===S.aba);
+  const linhas=lista.map(x=>{
+    // Só a costura se compara com o "custo de facção" do produto — é o que aquele campo guarda.
+    const dif = pode && x.servico==='costura' && x.custoFaccaoProduto!=null && Math.abs(Number(x.custoFaccaoProduto)-Number(x.preco))>0.005;
+    return `<tr>
+    <td style="padding:5px 8px"><b class="mono gold" style="cursor:pointer" onclick="APP.fornAbrirProduto(${x.produtoId})" title="Abrir o produto no cadastro">${esc(x.codigo)}</b></td>
+    <td style="padding:5px 8px">${esc(x.descricao)}${(x.cor||x.cliente)?'<div class="muted" style="font-size:10px">'+[x.cor?'🎨 '+esc(x.cor):'', x.cliente?'👤 '+esc(x.cliente):''].filter(Boolean).join(' · ')+'</div>':''}</td>
+    <td style="padding:5px 8px;text-align:right;white-space:nowrap">${x.preco!=null?'<b>'+money(x.preco)+'</b><div class="muted" style="font-size:10px">por peça</div>':'<span class="muted" title="Preço visível só para a diretoria">—</span>'}${dif?'<div style="font-size:10px;color:#9a5a00" title="O custo de facção lançado no produto é diferente deste preço">no produto: '+money(x.custoFaccaoProduto)+'</div>':''}</td>
+    <td style="padding:5px 8px;font-size:11px">${x.obs?esc(x.obs):'<span class="muted">—</span>'}</td>
+    <td style="padding:5px 8px;text-align:right;white-space:nowrap">${pode?`<button class="btn-sm" onclick="APP.fornServForm(${x.id})">Editar</button> <button class="btn-sm" style="color:#c14a34" onclick="APP.fornServDel(${x.id})">×</button>`:''}</td></tr>`; }).join('');
+  const f=S.form;
+  const form = !f ? '' : `<div class="panel" style="padding:10px 12px;margin-top:8px;overflow:visible">
+      <b style="font-size:12px">${f.id?'Editar':'Vincular produto'} — ${esc(atual.rotulo)}</b>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-start;margin-top:6px">
+        <div style="flex:2;min-width:240px;position:relative"><label class="fl">Produto já cadastrado</label>
+          <input id="fs_prod" class="inp" value="${esc(f.texto||'')}" ${f.id?'disabled':''} placeholder="digite o código ou a descrição (ex.: JAL-0018)" oninput="APP.fornServDD(true)" onfocus="APP.fornServDD()" onblur="APP.fornServDDHide()" autocomplete="off">
+          <div id="fs_dd" style="display:none;position:absolute;left:0;right:0;top:100%;z-index:70;background:#fff;border:1px solid #d9c98f;border-radius:8px;box-shadow:0 12px 32px rgba(0,0,0,.20);max-height:260px;overflow-y:auto;margin-top:3px"></div></div>
+        <div style="width:130px"><label class="fl">Preço por peça (R$)</label><input id="fs_preco" class="inp" type="number" step="0.01" min="0" value="${f.preco!=null?f.preco:''}" placeholder="ex.: 9.00" onwheel="this.blur()"></div>
+        <div style="flex:1;min-width:160px"><label class="fl">Observação <span class="muted">(opcional)</span></label><input id="fs_obs" class="inp" maxlength="200" value="${esc(f.obs||'')}" placeholder="ex.: com travete e caseado"></div>
+      </div>
+      <div class="mactions" style="margin-top:8px"><button class="btn-sm" onclick="APP.fornServCancelar()">Cancelar</button><button class="btn-primary" onclick="APP.fornServSalvar()">Salvar</button></div>
+    </div>`;
+  box.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;gap:8px;flex-wrap:wrap">
+      <div style="font-weight:700">🧵 Serviços desta facção (${todos.length})</div>
+      ${pode&&!f?`<button class="btn-sm" onclick="APP.fornServForm()">＋ Vincular produto em ${esc(atual.rotulo)}</button>`:''}</div>
+    <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px">${cat.map(bt).join('')}</div>
+    ${lista.length?`<div class="panel" style="overflow:auto;max-height:260px"><table style="width:100%;border-collapse:collapse;font-size:12px"><thead><tr style="background:#faf6ea;color:#8a6d1e"><th style="padding:5px 8px;text-align:left">Produto</th><th style="padding:5px 8px;text-align:left">Descrição</th><th style="padding:5px 8px;text-align:right">${esc(atual.rotulo)}</th><th style="padding:5px 8px;text-align:left">Obs.</th><th style="padding:5px 8px"></th></tr></thead><tbody>${linhas}</tbody></table></div>`
+      :`<div class="muted" style="font-size:12px">Nenhum produto em <b>${esc(atual.rotulo)}</b> para esta facção ainda.${pode?' Use o botão acima e escolha um produto já cadastrado (ex.: PRD-JAL-0018 → Costura R$ 9,00).':''}</div>`}
+    ${pode?'':'<div class="muted" style="font-size:11px;margin-top:4px">O preço de cada serviço é custo da peça — visível e editável só pela diretoria.</div>'}
+    ${form}`;
+}
+function fornServAba(chave){ const S=window.__FS; if(!S) return; S.aba=chave; S.form=null; fornServRender(); }
+async function fornServForm(servicoId){
+  const r=window.__FORNFICHA, S=window.__FS; if(!r||!S) return;
+  if(servicoId){ const x=(r.servicos||[]).find(v=>v.id===servicoId); if(!x) return; S.aba=x.servico; S.form={ id:x.id, produtoId:x.produtoId, texto:x.codigo+' · '+x.descricao, preco:x.preco, obs:x.obs||'' }; }
+  else S.form={ id:null, produtoId:null, texto:'', preco:'', obs:'' };
+  fornServRender();
+  if(!window.__FSPROD){ try{ window.__FSPROD=(await api('/produtos')).filter(p=>p.tipo!=='revenda').map(p=>({id:p.id,codigo:p.codigo,descricao:p.descricao,cor:p.cor,cliente:p.clienteGrupo||p.marca||''})); }catch(e){ window.__FSPROD=[]; toast(e.message,'err'); } }
+  const el=$(servicoId?'fs_preco':'fs_prod'); if(el){ try{ el.focus(); if(servicoId) el.select(); }catch(_){} }
+}
+function fornServCancelar(){ const S=window.__FS; if(S){ S.form=null; fornServRender(); } }
+function fornServDD(digitando){
+  const S=window.__FS, inp=$('fs_prod'), dd=$('fs_dd'); if(!S||!S.form||!inp||!dd||S.form.id) return;
+  if(digitando){ S.form.texto=inp.value; S.form.produtoId=null; }
+  const r=window.__FORNFICHA; const ja=new Set((r.servicos||[]).filter(x=>x.servico===S.aba).map(x=>x.produtoId));
+  const q=bnorm(inp.value||''); let list=(window.__FSPROD||[]);
+  if(q){ const terms=q.split(/\s+/); list=list.filter(p=>{ const t=bnorm(p.codigo+' '+p.descricao+' '+(p.cor||'')+' '+(p.cliente||'')); return terms.every(k=>t.includes(k)); }); }
+  list=list.slice(0,60);
+  dd.innerHTML = list.length
+    ? list.map(p=>`<div onmousedown="APP.fornServPick(${p.id})" onmouseover="this.style.background='#fbf7ec'" onmouseout="this.style.background=''" style="padding:7px 10px;border-bottom:1px solid #f0e7d0;cursor:pointer;font-size:12.5px;line-height:1.35"><span class="mono gold">${esc(p.codigo)}</span> ${esc(p.descricao)}${p.cliente?` <span class="muted">· ${esc(p.cliente)}</span>`:''}${ja.has(p.id)?' <span class="pill gray" style="font-size:9px">já vinculado — salvar atualiza o preço</span>':''}</div>`).join('')
+    : `<div class="muted" style="padding:8px 10px">${window.__FSPROD?'Nenhum produto cadastrado com esse texto.':'Carregando produtos…'}</div>`;
+  dd.style.display='';
+}
+function fornServDDHide(){ setTimeout(()=>{ const dd=$('fs_dd'); if(dd) dd.style.display='none'; }, 180); }
+function fornServPick(pid){
+  const S=window.__FS, p=(window.__FSPROD||[]).find(x=>x.id===pid); if(!S||!S.form||!p) return;
+  S.form.produtoId=p.id; S.form.texto=p.codigo+' · '+p.descricao;
+  const inp=$('fs_prod'); if(inp) inp.value=S.form.texto; const dd=$('fs_dd'); if(dd) dd.style.display='none';
+  const pr=$('fs_preco'); if(pr){ try{ pr.focus(); }catch(_){} }
+}
+async function fornServSalvar(){
+  const S=window.__FS, r=window.__FORNFICHA; if(!S||!S.form||!r) return;
+  const preco=Number(String(val('fs_preco')).replace(',','.'));
+  if(!S.form.produtoId){ toast('Escolha um produto da lista (já cadastrado no sistema).','err'); const e=$('fs_prod'); if(e){ try{ e.focus(); }catch(_){} } return; }
+  if(!(preco>0)){ toast('Informe o preço do serviço por peça.','err'); const e=$('fs_preco'); if(e){ try{ e.focus(); }catch(_){} } return; }
+  try{
+    await api('/fornecedores/'+S.id+'/servicos',{method:'POST',body:{ produtoId:S.form.produtoId, servico:S.aba, preco:Number(preco.toFixed(2)), obs:(val('fs_obs')||'').trim()||undefined }});
+    r.servicos=await api('/fornecedores/'+S.id+'/servicos'); S.form=null; toast('Serviço salvo.','ok'); fornServRender();
+  }catch(e){ toast(e.message,'err'); }
+}
+async function fornServDel(servicoId){
+  const S=window.__FS, r=window.__FORNFICHA; if(!S||!r) return;
+  const x=(r.servicos||[]).find(v=>v.id===servicoId); if(!x) return;
+  if(!await uiConfirm({titulo:'Remover serviço', msg:'Tirar '+x.rotulo+' do produto '+x.codigo+' desta facção?', ok:'Remover'})) return;
+  try{ await api('/fornecedores/'+S.id+'/servicos/'+servicoId,{method:'DELETE'}); r.servicos=(r.servicos||[]).filter(v=>v.id!==servicoId); toast('Removido.','ok'); fornServRender(); }
+  catch(e){ toast(e.message,'err'); }
+}
 // Ficha do fornecedor: compras, notas de entrada, contas a pagar e catálogo.
 async function fornecedorResumo(id){
   let r; try{ uiSpinnerOpen&&uiSpinnerOpen('Carregando ficha…'); r=await api('/fornecedores/'+id+'/resumo'); uiSpinnerClose&&uiSpinnerClose(); }
@@ -2331,6 +2418,11 @@ async function fornecedorResumo(id){
   const prodBox=`<div style="margin-bottom:12px"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px"><div style="font-weight:700">🛍️ Produtos deste fornecedor (${(r.produtos||[]).length})</div>
       <button class="btn-sm" onclick="APP.fornNovoProduto(${id})">＋ Vincular produto de revenda</button></div>
       ${(r.produtos||[]).length?`<div class="panel" style="overflow:auto;max-height:240px"><table style="width:100%;border-collapse:collapse;font-size:12px"><thead><tr style="background:#faf6ea;color:#8a6d1e"><th style="padding:5px 8px;text-align:left">Código</th><th style="padding:5px 8px;text-align:left">Descrição</th><th style="padding:5px 8px;text-align:left">Cód. no fornecedor</th><th style="padding:5px 8px;text-align:right">Custo</th><th style="padding:5px 8px"></th></tr></thead><tbody>${prodRows}</tbody></table></div>`:'<div class="muted" style="font-size:12px">Nenhum produto vinculado a este fornecedor ainda. Use o botão acima, ou no cadastro do produto informe este fornecedor.</div>'}</div>`;
+  // FACÇÃO vende serviço, não produto: a ficha troca o quadro de produtos pelo de serviços
+  // (os produtos de revenda só continuam aparecendo se houver algum vinculado).
+  window.__FS={ id, aba:((r.servicosCatalogo||[])[0]||{}).chave||'costura', form:null };
+  const servBox = r.ehFaccao ? '<div id="fs_box" style="margin-bottom:12px"></div>' : '';
+  const prodOuServ = r.ehFaccao ? servBox+((r.produtos||[]).length?prodBox:'') : prodBox;
   const catBox = r.fornecedor.temCatalogo
     ? `<button class="btn-sm" onclick="APP.verCatalogoForn(${id})">📎 Ver catálogo${r.fornecedor.catalogoNome?' ('+esc(r.fornecedor.catalogoNome)+')':''}</button> <button class="btn-sm" onclick="APP.uploadCatalogoForn(${id})">Trocar</button>`
     : `<button class="btn-primary" onclick="APP.uploadCatalogoForn(${id})">⬆ Enviar catálogo (PDF/imagem)</button>`;
@@ -2340,13 +2432,15 @@ async function fornecedorResumo(id){
       ${card('Notas de entrada', r.notasEntrada.qtd+' nota(s)', r.notasEntrada.valor, '#3a6ea5')}
       ${card('Contas a pagar (aberto)', r.contasPagar.qtd+' título(s) · total '+money(r.contasPagar.total), r.contasPagar.aberto, '#c14a34')}
       <div class="card kpi" style="border-left:4px solid #6b3fa0"><div class="k">Tecidos / materiais</div><div class="v" style="color:#6b3fa0">${r.materiaisQtd||0}</div><div class="s">deste fabricante</div></div>
-      <div class="card kpi" style="border-left:4px solid #3a6a2a"><div class="k">Produtos</div><div class="v" style="color:#3a6a2a">${r.produtosQtd||0}</div><div class="s">revenda / fornecidos</div></div>
+      ${r.ehFaccao
+        ? `<div class="card kpi" style="border-left:4px solid #3a6a2a"><div class="k">Serviços</div><div class="v" style="color:#3a6a2a" id="fs_kpi">${(r.servicos||[]).length}</div><div class="s">produto × serviço com preço</div></div>`
+        : `<div class="card kpi" style="border-left:4px solid #3a6a2a"><div class="k">Produtos</div><div class="v" style="color:#3a6a2a">${r.produtosQtd||0}</div><div class="s">revenda / fornecidos</div></div>`}
     </div>
     <div style="margin-bottom:12px"><b style="font-size:12px">📎 Catálogo do fornecedor</b><div style="margin-top:6px">${catBox}<input type="file" id="forn_cat_file" accept="application/pdf,image/*" style="display:none" onchange="APP.uploadCatalogoFornGo(${id})"></div></div>
     <div style="margin-bottom:12px"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px"><div style="font-weight:700">🧵 Tecidos / materiais deste fabricante (${(r.materiais||[]).length})</div>
       <button class="btn-sm" onclick="APP.fornNovoMaterial(${id})">＋ Vincular material deste fabricante</button></div>
       ${(r.materiais||[]).length?`<div class="panel" style="overflow:auto;max-height:240px"><table style="width:100%;border-collapse:collapse;font-size:12px"><thead><tr style="background:#faf6ea;color:#8a6d1e"><th style="padding:5px 8px;text-align:left">Código</th><th style="padding:5px 8px;text-align:left">Descrição</th><th style="padding:5px 8px;text-align:left">Ficha</th><th style="padding:5px 8px;text-align:right">Saldo</th><th style="padding:5px 8px"></th></tr></thead><tbody>${matRows}</tbody></table></div>`:'<div class="muted" style="font-size:12px">Nenhum material vinculado a este fabricante ainda. Use o botão acima (ou cadastre em Matéria-prima informando este fabricante).</div>'}</div>
-    ${prodBox}
+    ${prodOuServ}
     <div style="display:flex;gap:14px;flex-wrap:wrap">
       <div style="flex:1;min-width:280px"><div style="font-weight:700;margin-bottom:6px">🛒 Compras (${(r.listaCompras||[]).length})</div>
         <div class="panel" style="overflow:auto;max-height:280px"><table style="width:100%;border-collapse:collapse;font-size:12px"><thead><tr style="background:#faf6ea;color:#8a6d1e"><th style="padding:5px 8px;text-align:left">OC</th><th style="padding:5px 8px;text-align:left">Status</th><th style="padding:5px 8px;text-align:left">Ref.</th><th style="padding:5px 8px;text-align:right">Valor</th></tr></thead><tbody>${ocRows||'<tr><td colspan=4 class="muted" style="padding:10px">Nenhuma OC.</td></tr>'}</tbody></table></div></div>
@@ -2356,6 +2450,7 @@ async function fornecedorResumo(id){
         <div class="panel" style="overflow:auto;max-height:280px"><table style="width:100%;border-collapse:collapse;font-size:12px"><thead><tr style="background:#faf6ea;color:#8a6d1e"><th style="padding:5px 8px;text-align:left">Categoria</th><th style="padding:5px 8px;text-align:left">Vencto</th><th style="padding:5px 8px;text-align:left">Status</th><th style="padding:5px 8px;text-align:right">Saldo</th></tr></thead><tbody>${pgRows||'<tr><td colspan=4 class="muted" style="padding:10px">Nenhum título.</td></tr>'}</tbody></table></div></div>
     </div>
     <div class="mactions"><button class="btn-sm" onclick="APP.fornecedorSituacaoReceita(${id})">🔎 Situação na Receita</button><button class="btn-sm" onclick="APP.closeModal()">Fechar</button></div>`, {wide:true});
+  fornServRender();
 }
 /**
  * Novo produto JÁ AMARRADO ao cliente, a partir da ficha dele.
@@ -4536,7 +4631,7 @@ async function saveProdutoRevenda(){
  */
 function recVeValores(){ return podeVerCustoUI(); }
 async function formReceita(id){
-  let prod, consumos, materiais, produtos, industrial=null, aliquotas=[];
+  let prod, consumos, materiais, produtos, industrial=null, aliquotas=[], servFac=null;
   try{
     [prod, consumos, materiais, produtos] = await Promise.all([
       api('/produtos/'+id), api('/consumo?produtoId='+id), api('/materiais'), api('/produtos')
@@ -4545,10 +4640,12 @@ async function formReceita(id){
       // Falha aqui não derruba a receita: sem o rateio a tela ainda serve para
       // montar a ficha, só não fecha o custo.
       try{ [industrial, aliquotas] = await Promise.all([api('/produtos/custo-industrial'), api('/produtos/aliquotas-venda')]); }catch(_){}
+      // Tabela de serviços das facções para esta peça (Fornecedores → Ficha da facção → Serviços).
+      try{ servFac = await api('/produtos/'+id+'/servicos-faccao',{silent:true}); }catch(_){}
     }
   }catch(e){ toast(e.message,'err'); return; }
   window.__REC = {
-    id, prod, industrial, aliquotas,
+    id, prod, industrial, aliquotas, servFac,
     filialSel: (aliquotas&&aliquotas[0]&&aliquotas[0].id)||null,
     margemAlvo: 40,
     grade: (prod.grade||'').split(/[,;/ ]+/).map(s=>s.trim().toUpperCase()).filter(Boolean).slice(0,16),
@@ -4847,6 +4944,7 @@ function recFechamentoCusto(custoMat, custoAplic, nPend, aplicSemPreco){
       <span style="font-size:12px">Facção / costura<span class="muted" style="font-size:10.5px"> · o que a facção cobra desta peça</span></span>
       <input class="inp" id="rec_faccao" type="number" step="0.01" min="0" onwheel="this.blur()" value="${esc(String(faccao.toFixed(2)))}" onchange="APP.recSalvarFaccao()" style="width:96px;text-align:right;padding:4px 6px;font-size:12px">
     </div>
+    ${recServicosFaccaoHtml(faccao)}
     <div style="display:flex;justify-content:space-between;gap:10px;align-items:center;padding:3px 0">
       <span style="font-size:12px">Custo industrial
         <label style="font-size:10.5px;margin-left:4px;cursor:pointer" title="Usar uma % sua em vez do rateio calculado">
@@ -4926,6 +5024,25 @@ async function recIndPctSalvar(pct){
 function recFilialSel(v){ const R=window.__REC; R.filialSel=Number(v)||null; R.aliqManual=null; renderReceita(); }
 function recAliq(v){ window.__REC.aliqManual=Number(String(v).replace(',','.'))||0; renderReceita(); }
 function recMargemAlvo(v){ window.__REC.margemAlvo=Number(String(v).replace(',','.'))||0; renderReceita(); }
+/**
+ * Quem presta cada serviço nesta peça e por quanto — vem da tabela das facções.
+ * É informativo: o custo continua sendo o número lançado acima; os botões só
+ * copiam a soma da tabela para ele, quando o dono quiser.
+ */
+function recServicosFaccaoHtml(faccaoLancada){
+  const sf=(window.__REC||{}).servFac; if(!sf||!(sf.servicos||[]).length) return '';
+  const linha=s=>`<div style="display:flex;justify-content:space-between;gap:10px;padding:1px 0"><span>${esc(s.rotulo)}${s.grupo==='aplicacao'?' <span class="muted">(aplicação)</span>':''} <span class="muted">· ${s.ofertas.map(o=>esc(o.fornecedorNome)+' '+money(o.preco)).join(' · ')}</span></span><b style="white-space:nowrap">${s.menor===s.maior?money(s.menor):money(s.menor)+' – '+money(s.maior)}</b></div>`;
+  const t=sf.faccao; let usar='';
+  if(t){ const vals=t.menor===t.maior?[t.menor]:[t.menor,t.maior];
+    usar=vals.filter(v=>Math.abs(v-Number(faccaoLancada||0))>0.005).map(v=>`<button class="btn-sm" style="font-size:10.5px;padding:2px 7px" onclick="APP.recUsarServicos(${v})" title="Grava este valor como o custo de facção do produto">usar ${money(v)}</button>`).join(' '); }
+  return `<div style="margin:2px 0 6px;padding:7px 9px;background:#fff;border:1px dashed #d9c98f;border-radius:8px;font-size:11px">
+    <div style="font-weight:700;color:#8a6d1e;margin-bottom:3px">Serviços cadastrados nas facções para esta peça</div>
+    ${sf.servicos.map(linha).join('')}
+    ${t?`<div style="display:flex;justify-content:space-between;gap:10px;align-items:center;border-top:1px solid #efe7cf;margin-top:4px;padding-top:4px"><span>Costura + corte + acabamento ${usar}</span><b>${t.menor===t.maior?money(t.menor):money(t.menor)+' – '+money(t.maior)}</b></div>`:''}
+    ${sf.aplicacao?`<div class="muted" style="margin-top:2px">Bordado/silk somam ${sf.aplicacao.menor===sf.aplicacao.maior?money(sf.aplicacao.menor):money(sf.aplicacao.menor)+' – '+money(sf.aplicacao.maior)} — confira com as Aplicações da receita.</div>`:''}
+  </div>`;
+}
+async function recUsarServicos(v){ const el=$('rec_faccao'); if(!el) return; el.value=Number(v).toFixed(2); await recSalvarFaccao(); }
 async function recSalvarFaccao(){
   const R=window.__REC; const v=Number(val('rec_faccao'));
   if(!(v>=0)||isNaN(v)){ toast('Custo de facção inválido.','err'); renderReceita(); return; }
@@ -18735,7 +18852,7 @@ window.APP = {
   viewSGQ, sgqVideo, sgqConcluir, sgqDesmarcar, sgqDelDoc, sgqFormDoc, sgqSaveDoc, sgqFormManual, sgqSaveManual, sgqImprimir,
   closeModal, _winMin, _winClose, _winRestore, _winMax, viewRepresentantes, repMover, formCliente, saveCliente, cliFiltrar, cliUniAdd, cliUniDel, buscarCnpjCliente, nfeCompletarCliente, buscarCnpjUnidade, buscarCepUnidade, buscarCnpjFilial, buscarCepFilial, buscarCepCliente, buscarCnpjForn, buscarCepForn, buscarCepDestAvulso, maskDoc, clienteResumo, formAcessoPortal, apSugereLogin, apVoltar, renderCliPortal, saveAcessoPortal, formCreditoConfig, renderCreditoConfig, creditoCfgToggle, saveCreditoConfig, creditoTestar, consultarCredito, liberarCredito, cadProdDeLivre, formProduto, saveProduto, prodTipoToggle, formProdutoRevenda, saveProdutoRevenda, tecPick, tecDD, tecDDHide, tecDDPick, tecTamToggle, pesoTamToggle, codTamToggle, formEmbalagens, embSalvar, embDel,
   formReceita, recToggle, recAddMaterial, recSalvarLinha, recSalvarCusto, recPrevia, recSalvarFaccao, recFilialSel, recAliq, recMargemAlvo, recIndustrialDetalhe, recIndPctLigar, recIndPct, recSalvarPorTamanho, recLimparPorTamanho, recRemover, recCompAdd, recCompQtd, recCompDel, recSalvarComponentes, recAplicAdd, recAplicSet, recAplicDel, recAplicSalvar,
-  formMaterial, saveMaterial, renderMatCores, addCorArtigo, formFornecedor, saveFornecedor, fornRender, fornFiltrar, fornecedorResumo, fornAbrirMaterial, fornNovoMaterial, fornAbrirProduto, fornNovoProduto, cliNovoProduto, verCatalogoForn, uploadCatalogoForn, uploadCatalogoFornGo, fornecedorCredito, saveFornCredito, fornecedorSituacaoReceita,
+  formMaterial, saveMaterial, renderMatCores, addCorArtigo, formFornecedor, saveFornecedor, fornRender, fornFiltrar, fornecedorResumo, fornServRender, fornServAba, fornServForm, fornServCancelar, fornServDD, fornServDDHide, fornServPick, fornServSalvar, fornServDel, recUsarServicos, fornAbrirMaterial, fornNovoMaterial, fornAbrirProduto, fornNovoProduto, cliNovoProduto, verCatalogoForn, uploadCatalogoForn, uploadCatalogoFornGo, fornecedorCredito, saveFornCredito, fornecedorSituacaoReceita,
   renderPedidos, pedLimparFiltros, pedToggleView, pedToggleFeitos, pedEncerrado, formPedido, pedidoCopiar, pedPrefillCliente, pedCliPick, pedCliDD, pedCliDDHide, pedCliDDPick, calcVenc, pedComis, pedOcSel, pedOcDel, pedOcAbrir, pedEntregaToggle, pedEntregaCep, pedEntregaPadraoIdent, pedEntregaLimpar, pedEntregaSalvarPadrao, addItem, rmItem, itemGradeInp, itemSync, itemCor, itemCorPick, itemProd, itemDD, itemDDHide, itemDDPick, itemQty, savePedido, aprovarPedido, pedAcoesMenu, pedAcoesRun, pedAcoesFechar, pedObs, pedObsSalvar, pedidoExpedir, retificarPedido, pedBonificar, pedParciais, pedResidual, imprimirResidual, formExpParcial, saveExpParcial, expUsarEstoque, expUsarResidual, expZerar, expListaSeparacao, excluirPedido, cancelarPedido, pedToggleAll, pedSelInfo, pedCancelarSel, pedExcluirSel, pedBaixarSel, pedEmailSel, gerarOp, avisoSemReceita, avisoProntaEntrega, prodFiltrar, prodView, prodGrupo, prodGaleria, prodTabela, prodMargem, prodMargemSelo, prodFotoBox, prodFotosObservar, prodPainel, prodPainelFechar, prodMais, prodDuplicar, menuFlutuante, corHex,
   pcorAbrir, pcorAdicionar, pcorRemover, pcorMockupSel, pcorMockupDel, itemOutraCor, pedTotais, pedPendencias,
   prodAba, prodMargemLive,

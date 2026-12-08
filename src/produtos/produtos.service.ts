@@ -9,6 +9,7 @@ import { Prisma, Produto } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateProdutoDto } from './dto/create-produto.dto';
 import { planejarTecidosAdicionais } from './tecidos-adicionais';
+import { divergenciaCustoFaccao, resumirServicosDoProduto } from '../fornecedores/faccao-servicos';
 import { UpdateProdutoDto } from './dto/update-produto.dto';
 import { proximoCodigo } from '../common/utils/codigo.util';
 import { ArquivosService } from '../arquivos/arquivos.service';
@@ -961,7 +962,11 @@ export class ProdutosService {
     }
 
     const custoFaccao = Number(produto.custoFaccao ?? 0) || 0;
-    if (!custoFaccao) {
+    // Tabela de serviços das facções para ESTA peça: quem costura, corta, borda — e por quanto.
+    const servicosFaccao = await this.servicosFaccaoDoProduto(produto.id, empresaId);
+    const avisoTabela = divergenciaCustoFaccao(custoFaccao, servicosFaccao);
+    if (avisoTabela) pendencias.push(avisoTabela);
+    else if (!custoFaccao) {
       pendencias.push('Facção não lançada. Sem ela o custo da peça é só o material — e a costura é o segundo maior gasto da fábrica.');
     }
 
@@ -973,6 +978,8 @@ export class ProdutosService {
       aplicacoes,
       custoAplicacoes: custoAplicacoes.toFixed(2),
       custoFaccao: custoFaccao.toFixed(2),
+      /** Quem presta cada serviço nesta peça e por quanto (tabela das facções). Informativo: o custo usa o lançado no produto. */
+      servicosFaccao,
       /**
        * Material + aplicações + facção: tudo que é APONTÁVEL nesta peça.
        * O custo industrial não entra aqui — ele é rateio, vem da empresa
@@ -982,6 +989,17 @@ export class ProdutosService {
       /** Vazio = o total conta tudo. Com itens, o total está INCOMPLETO. */
       pendencias,
     };
+  }
+
+  /** Serviços de facção cadastrados para um produto (Fornecedores → Ficha da facção → Serviços). */
+  async servicosFaccaoDoProduto(produtoId: number, empresaId: number) {
+    const linhas = await this.prisma.faccaoServico.findMany({
+      where: { empresaId, produtoId },
+      select: { servico: true, preco: true, fornecedorId: true, fornecedor: { select: { nome: true, nomeFantasia: true } } },
+    });
+    return resumirServicosDoProduto(
+      linhas.map((l) => ({ servico: l.servico, preco: Number(l.preco), fornecedorId: l.fornecedorId, fornecedorNome: l.fornecedor.nomeFantasia || l.fornecedor.nome })),
+    );
   }
 
   /** Gera o próximo código PRD-CAT-0000 para a categoria informada. */
