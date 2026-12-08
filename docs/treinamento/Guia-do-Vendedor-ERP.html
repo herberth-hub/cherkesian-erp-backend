@@ -1,0 +1,272 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Guia do Vendedor — ERP Grupo Cherkesian</title>
+<style>
+  @page { size: A4; margin: 16mm 15mm 17mm 15mm; }
+  * { box-sizing: border-box; }
+  body { font-family: "Segoe UI", Arial, Helvetica, sans-serif; font-size: 10.6pt; line-height: 1.46; color: #1d1c1a; margin: 0; }
+  .capa { border-bottom: 3px solid #c9a227; padding-bottom: 12px; margin-bottom: 14px; }
+  .capa .k { font-size: 8.5pt; letter-spacing: 2.5px; color: #8a6d12; font-weight: 700; }
+  .capa h1 { font-size: 23pt; margin: 2px 0 4px; letter-spacing: -.3px; }
+  .capa p { margin: 0; color: #5d5a53; font-size: 10pt; }
+  h2 { font-size: 13.5pt; margin: 20px 0 7px; padding: 5px 10px; background: #1d1c1a; color: #fff; border-radius: 5px; break-after: avoid; }
+  h2 span { color: #e3c65a; margin-right: 6px; }
+  h3 { font-size: 11pt; margin: 14px 0 5px; color: #7a5f0e; break-after: avoid; }
+  p { margin: 5px 0; }
+  ol, ul { margin: 5px 0 7px; padding-left: 21px; }
+  li { margin: 2.5px 0; }
+  li ul { margin: 2px 0 3px; }
+  b { font-weight: 650; }
+  .box { border: 1px solid #e6d9a8; background: #fbf7e8; border-radius: 6px; padding: 7px 11px; margin: 8px 0; break-inside: avoid; }
+  .box.al { border-color: #e7b7a8; background: #fdf1ed; }
+  .box .t { font-weight: 700; font-size: 9.5pt; letter-spacing: .3px; color: #7a5f0e; display: block; margin-bottom: 2px; }
+  .box.al .t { color: #a2391f; }
+  table { width: 100%; border-collapse: collapse; margin: 7px 0 9px; font-size: 9.6pt; }
+  th { text-align: left; background: #f1ede2; border: 1px solid #d9d3c2; padding: 5px 7px; font-size: 8.8pt; letter-spacing: .3px; }
+  td { border: 1px solid #e2ddcf; padding: 5px 7px; vertical-align: top; }
+  tr { break-inside: avoid; }
+  .sum { columns: 2; column-gap: 24px; font-size: 10pt; margin: 6px 0 2px; padding-left: 0; list-style: none; }
+  .sum li { margin: 2px 0; }
+  .sum b { color: #8a6d12; display: inline-block; width: 20px; }
+  .msg { font-style: italic; }
+  .rod { margin-top: 16px; padding-top: 7px; border-top: 1px solid #ddd6c2; font-size: 8.6pt; color: #77746d; }
+</style>
+</head>
+<body>
+
+<div class="capa">
+  <div class="k">GRUPO CHERKESIAN · HC QUALITY</div>
+  <h1>Guia do Vendedor — ERP</h1>
+  <p>Como acessar o sistema, cadastrar clientes, acompanhar leads, fazer orçamentos e pedidos, e o que fazer quando aparecer um aviso.</p>
+</div>
+
+<ul class="sum">
+  <li><b>1</b> Como acessar</li>
+  <li><b>2</b> O menu do vendedor</li>
+  <li><b>3</b> Painel do Vendedor</li>
+  <li><b>4</b> Cadastrar cliente</li>
+  <li><b>5</b> CRM · Funil (leads)</li>
+  <li><b>6</b> Orçamento e pedido</li>
+  <li><b>7</b> Ficha de Medidas</li>
+  <li><b>8</b> Comissões</li>
+  <li><b>9</b> Anomalias</li>
+  <li><b>10</b> Avisos mais comuns</li>
+  <li><b>11</b> Boas práticas</li>
+</ul>
+
+<h2><span>1</span>Como acessar</h2>
+<ol>
+  <li>Abra o navegador (computador ou celular) e entre em <b>https://cherkesian-erp-backend.onrender.com</b>. Salve nos favoritos.</li>
+  <li>Na tela <b>Acessar o ERP</b>, preencha <b>Usuário</b> e <b>Senha</b> e clique em <b>Entrar</b>.</li>
+  <li>Aparece "Bem-vindo, (seu nome)!" e o sistema abre no <b>Dashboard</b>.</li>
+</ol>
+<div class="box al"><span class="t">FIQUE ATENTO</span>
+  <ul>
+    <li><b>Três senhas erradas seguidas bloqueiam a conta.</b> Só o administrador desbloqueia.</li>
+    <li><b>Não existe "esqueci minha senha"</b> nem troca de senha pela tela. Esqueceu ou quer trocar? Peça ao administrador.</li>
+    <li><b>Horário de acesso.</b> Cada usuário tem um horário permitido. Fora dele aparece a tela <b>Fora do horário comercial</b>: um administrador precisa autorizar a entrada ali mesmo.</li>
+    <li><b>Seu usuário é pessoal.</b> Tudo o que você faz fica registrado no seu nome. Não empreste a senha.</li>
+  </ul>
+</div>
+<p>Para sair, clique em <b>Sair</b> (canto superior direito). O botão <b>🔄 Atualizar</b> recarrega a página.</p>
+<p><b>No celular:</b> o sistema se ajusta à tela. O menu fica escondido — toque em <b>☰</b> para abrir. As janelas de cadastro e de pedido abrem em tela cheia e as listas viram cartões. Documentos aparecem com os botões <b>📄 Abrir PDF</b> e <b>⬇ Baixar PDF</b>.</p>
+
+<h2><span>2</span>O menu do vendedor</h2>
+<p>O menu fica à esquerda, dividido em famílias. O campo <b>Ir para…</b>, no topo do menu, acha a tela pelo nome.</p>
+<table>
+  <tr><th style="width:17%">Família</th><th style="width:24%">Tela</th><th>Para que serve</th></tr>
+  <tr><td>Visão geral</td><td><b>Dashboard</b></td><td>Resumo: pedidos por etapa, prazos de entrega e clientes.</td></tr>
+  <tr><td>Visão geral</td><td><b>Painel do Vendedor</b></td><td>Seus números: vendas, conversão, orçamentos parados, comissão e inadimplência.</td></tr>
+  <tr><td>Comercial</td><td><b>Vendas / Pedidos</b></td><td>Criar orçamentos, enviar propostas e acompanhar pedidos.</td></tr>
+  <tr><td>Comercial</td><td><b>CRM · Funil</b></td><td>Cadastrar e acompanhar leads (possíveis clientes).</td></tr>
+  <tr><td>Comercial</td><td><b>Clientes</b></td><td>Cadastro dos clientes da sua carteira.</td></tr>
+  <tr><td>Comercial</td><td><b>Ficha de Medidas</b></td><td>Tamanho e medidas de cada colaborador do cliente.</td></tr>
+  <tr><td>Comercial</td><td><b>Comissões</b></td><td>Suas comissões: a pagar e pagas.</td></tr>
+  <tr><td>Comercial</td><td><b>Anomalias</b></td><td>Registrar problema ou troca pedida pelo cliente.</td></tr>
+  <tr><td>Qualidade / SGQ</td><td><b>SGQ · Universidade</b></td><td>Manual da Qualidade, instruções de trabalho com vídeo, pontos e ranking.</td></tr>
+</table>
+<div class="box"><span class="t">SUA CARTEIRA</span>Você só enxerga a <b>sua carteira</b>: os clientes em que você é o representante, e os pedidos, anomalias e comissões ligados a eles.</div>
+
+<h2><span>3</span>Painel do Vendedor</h2>
+<p>Menu <b>Visão geral → Painel do Vendedor</b>. É a tela para abrir todo dia. Mostra:</p>
+<ul>
+  <li><b>Índice da carteira (0 a 100)</b>, calculado com conversão, crescimento e cobrança, e quantos clientes você tem.</li>
+  <li><b>Vendido no mês</b> (comparado ao mês anterior) e <b>Pedidos no mês</b> (com ticket médio).</li>
+  <li><b>Conversão</b>: orçamentos que viraram pedido. <b>Pipeline em aberto</b>: orçamentos esperando resposta.</li>
+  <li><b>Comissão a receber</b> e <b>Inadimplência da carteira</b> (valor vencido e quantos clientes).</li>
+  <li><b>⏳ Orçamentos esperando resposta</b> — os mais parados primeiro; <b>abrir →</b> leva direto ao orçamento.</li>
+  <li><b>💸 Inadimplentes da sua carteira</b> — <b>abrir →</b> leva ao cliente.</li>
+</ul>
+<p>Se aparecer <b>Carteira vazia</b>, nenhum cliente está ligado ao seu nome: peça ao administrador para preencher o campo <b>Representante</b> na ficha dos seus clientes.</p>
+
+<h2><span>4</span>Cadastrar cliente</h2>
+<ol>
+  <li>Menu <b>Comercial → Clientes</b>. Clique em <b>+ Novo cliente</b>.</li>
+  <li>Em <b>DADOS FISCAIS</b>, digite o CNPJ no campo <b>CNPJ/CPF</b> e clique em <b>🔍 Buscar</b>. O sistema consulta a Receita e preenche razão social, nome fantasia, endereço, telefone e e-mail.</li>
+  <li>Confira a <b>Razão social *</b> — é o único campo obrigatório, mas não pare nele.</li>
+  <li>Complete <b>Contato</b>, <b>Telefone</b> e <b>E-mail</b>. O e-mail cadastrado já vem sugerido na hora de enviar a proposta.</li>
+  <li>Confira <b>Inscrição Estadual</b>, <b>Indicador IE</b>, <b>CEP</b> e <b>Cód. IBGE</b> — são os dados que vão na nota fiscal.</li>
+  <li>Cliente com várias unidades: use <b>Grupo de clientes</b> (rede com vários CNPJs) e, em <b>FILIAIS / UNIDADES</b>, clique em <b>+ Adicionar unidade</b>. Unidade com CNPJ próprio recebe a nota no CNPJ dela.</li>
+  <li>Clique em <b>Salvar</b>. Aparece "Cliente salvo."</li>
+</ol>
+<div class="box"><span class="t">CARTEIRA</span>O cliente que você cadastra <b>entra automaticamente na sua carteira</b>. A troca de representante é feita só pelo administrador. Os campos <b>Comissão do representante % (interno)</b> e <b>Base da comissão</b> são preenchidos pela diretoria — não altere.</div>
+<h3>Na lista de clientes</h3>
+<ul>
+  <li>Busca por nome, fantasia ou CNPJ (não precisa de acento nem de maiúscula).</li>
+  <li><b>📊 Ficha</b>: orçamentos, pedidos, notas, estoque pronta-entrega e contas a receber do cliente.</li>
+  <li><b>🔎 Crédito</b>: faz a consulta de crédito. A coluna <b>Crédito</b> mostra "não consultado", "regular", "restrição" ou "liberado ✓".</li>
+  <li><b>Editar</b> e <b>Excluir</b>. Só dá para excluir cliente sem pedido, sem título a receber e sem ficha de medidas.</li>
+</ul>
+
+<h2><span>5</span>CRM · Funil (leads)</h2>
+<p>Menu <b>Comercial → CRM · Funil</b>. O funil tem sete colunas: <b>Novo</b>, <b>Contato feito</b>, <b>Qualificado</b>, <b>Proposta enviada</b>, <b>Negociação</b>, <b>Ganho ✅</b> e <b>Perdido</b>. Você só vê os seus leads.</p>
+<h3>Criar um lead</h3>
+<ol>
+  <li>Clique em <b>+ Novo lead</b>.</li>
+  <li>Preencha <b>Nome do contato / lead *</b> (obrigatório) e, se tiver, <b>Empresa</b>, <b>CNPJ/CPF</b>, <b>Telefone</b> e <b>E-mail</b>.</li>
+  <li>Informe <b>Valor estimado (R$)</b>, <b>Origem</b>, <b>Próxima ação</b> e <b>Quando (follow-up)</b>.</li>
+  <li>Em <b>📋 Qualificação do cliente</b>, registre quantos colaboradores, trocas de uniforme, frequência de compra, quanto paga hoje e forma de pagamento atual.</li>
+  <li>Clique em <b>Salvar</b>.</li>
+</ol>
+<h3>Mover de etapa</h3>
+<ul>
+  <li>No cartão do lead, troque a etapa na caixinha de seleção.</li>
+  <li>Em <b>Perdido</b>, o sistema pede o <b>Motivo da perda</b>. Em <b>Ganho ✅</b>, pergunta se quer <b>Converter em cliente</b>.</li>
+</ul>
+<h3>Dentro do lead (clique no cartão)</h3>
+<ul>
+  <li><b>Registrar interação</b>: escolha o tipo (Nota, Ligação, WhatsApp, E-mail, Reunião, Proposta), escreva o que aconteceu e clique em <b>Adicionar</b>. Fica no histórico.</li>
+  <li><b>🤝 Converter em cliente</b>: cria o cliente com os dados do lead, já na sua carteira. Depois abra o cadastro dele e complete os dados fiscais (CNPJ, endereço, IE).</li>
+  <li><b>💰 Gerar orçamento</b>: converte o lead (se ainda não for cliente) e abre <b>Novo pedido</b> com o cliente já escolhido.</li>
+</ul>
+<p>O botão <b>🏷 Tabela de preços</b>, no topo, abre a lista de produtos com preço base e preço especial.</p>
+
+<h2><span>6</span>Orçamento e pedido</h2>
+<div class="box"><span class="t">A REGRA</span><b>Todo pedido nasce como orçamento</b> e só vira pedido quando é aprovado. Antes de começar, tenha em mãos <b>a ordem de compra do cliente ou o print da conversa</b> em que ele pediu: sem esse anexo o sistema não deixa salvar.</div>
+
+<h3>6.1 Criar o orçamento</h3>
+<ol>
+  <li>Menu <b>Comercial → Vendas / Pedidos</b>. Clique em <b>+ Novo pedido</b>.</li>
+  <li><b>Cliente *</b>: digite grupo, nome, unidade ou CNPJ e escolha na lista. As linhas com <b>📍</b> são unidades do cliente — escolha a unidade certa, porque a nota sai no CNPJ dela. O sistema puxa forma de pagamento, frete e observações do último pedido desse cliente: <b>confira</b>.</li>
+  <li><b>Empresa / CNPJ emissor</b>: é a empresa do grupo que vai faturar. Na dúvida sobre qual usar, pergunte à diretoria antes de salvar.</li>
+  <li><b>Itens</b>: digite o código ou o nome do produto e escolha na lista. Confira o <b>valor unitário</b>. Produto ainda não cadastrado pode ir como texto livre para orçar — mas precisa ser cadastrado antes de produzir.</li>
+  <li><b>Cor *</b>: clique no quadradinho da cor (obrigatória quando o produto tem cores cadastradas). Mesma peça em outra cor: clique em <b>+ mesma peça em outra cor</b>.</li>
+  <li><b>Quantidade por tamanho</b>: digite a quantidade em cada tamanho (PP, P, M, G…). A <b>Qtd total</b> soma sozinha. Tamanhos com <b>★</b> têm preço especial. Produto sem grade: preencha o campo <b>Sem grade?</b></li>
+  <li>Para mais produtos, clique em <b>+ Adicionar item</b>. Confira <b>Total de peças</b> e <b>Valor total</b>.</li>
+  <li><b>Observações</b> — são duas, e cada uma vai para um lugar:
+    <ul>
+      <li><b>Observações comerciais</b>: saem na proposta e no pedido impresso. É o que o cliente precisa ler.</li>
+      <li><b>Observações fiscais</b>: saem só na nota fiscal (ex.: número do empenho ou do pedido de compra).</li>
+    </ul>
+  </li>
+  <li><b>Prazo de entrega</b>: a data combinada com o cliente.</li>
+  <li><b>Forma de pagamento</b>: escreva como "20 DDL", "30/60/90" ou "à vista". O sistema mostra os vencimentos estimados logo abaixo.</li>
+  <li><b>Ordem de compra do cliente (nº do PO/SAP)</b>: digite o número, se houver.</li>
+  <li><b>Frete</b>: escolha <b>CIF — por conta do Grupo Cherkesian (incluso)</b>, <b>FOB — por conta do cliente</b> ou <b>Frete a combinar</b> e, se houver, o valor em R$.</li>
+  <li><b>📎 Anexo da ordem de compra do cliente *</b>: anexe o PDF ou a imagem (até cerca de 9 MB).</li>
+  <li>Se precisar, abra <b>📦 Instruções de entrega / etiquetagem</b> e preencha transportadora e endereço de entrega.</li>
+  <li>Olhe o quadro <b>Falta para criar o pedido</b>. O botão só libera quando aparece "Tudo certo para criar o pedido."</li>
+  <li>Clique em <b>Criar pedido</b>. Aparece "Pedido PV… criado."</li>
+</ol>
+<div class="box"><span class="t">PEÇA-PILOTO</span>Se a mensagem vier com <b>(exige piloto)</b>, o produto é novo na fábrica e passa por peça-piloto antes de produzir. Considere isso no prazo que você promete.</div>
+<p>O campo <b>Comissão de venda · INTERNO</b> vem do cadastro do cliente e não aparece para ele — não altere. <b>🎁 Pedido de bonificação</b>: marque só quando a mercadoria sai sem cobrança.</p>
+
+<h3>6.2 Enviar a proposta ao cliente</h3>
+<p>Na lista de pedidos, clique em <b>⋯ Ações</b> na linha do orçamento.</p>
+<ul>
+  <li><b>Proposta (PDF)</b>: abre a proposta em papel timbrado para imprimir ou baixar. Ela sai com validade de 15 dias.</li>
+  <li><b>Enviar e-mail</b>: o campo <b>Para (e-mail) *</b> já vem com o e-mail do cadastro (para vários, separe por vírgula). Escreva a <b>Mensagem (opcional)</b> e clique em <b>Enviar</b>. O PDF vai anexo.</li>
+  <li>Vários de uma vez: marque as caixinhas e use <b>⬇️ Baixar PDF</b> ou <b>✉️ Enviar e-mail</b>.</li>
+</ul>
+<p>Não há envio da proposta por WhatsApp dentro do sistema: baixe o PDF e envie pelo seu WhatsApp.</p>
+
+<h3>6.3 Aprovar</h3>
+<ol>
+  <li>Quando o cliente der o aceite por escrito, clique em <b>Aprovar</b> na linha do orçamento.</li>
+  <li>Aparece "Pedido aprovado → etapa aprovado." (ou etapa <b>piloto</b>, se o produto for novo).</li>
+  <li>O documento passa a ser <b>Pedido (PDF)</b>, e PCP e produção recebem o aviso do pedido novo.</li>
+</ol>
+<div class="box al"><span class="t">NÃO TEM VOLTA</span>Aprovar avisa a fábrica e <b>não existe "desaprovar"</b> — depois de aprovado, só cancelando. Aprove somente com o aceite do cliente em mãos.</div>
+<p>Enquanto o pedido não entrou em produção, dá para corrigir em <b>⋯ Ações → Editar pedido</b>.</p>
+
+<h3>6.4 Acompanhar</h3>
+<ul>
+  <li>Coluna <b>Etapa</b>: a etapa atual e a trilha de 9 passos — Orçamento, Aprovado, Piloto, Material, Compra, Produção, Estoque, Expedição, Concluído. <b>parcial</b> = parte já foi expedida.</li>
+  <li>Coluna <b>Prazo</b>: "faltam N d", "é hoje" ou, em vermelho, "atrasado N d".</li>
+  <li><b>🔲 Kanban</b> troca a lista por quadro de etapas. <b>✅ Concluídos</b> mostra os encerrados.</li>
+  <li>A busca acha por número, cliente, unidade, CNPJ, ordem de compra, valor ou nota.</li>
+  <li><b>⋯ Ações → Relatório do pedido</b>: o que já saiu e o que falta. <b>Copiar pedido</b>: abre um pedido novo já preenchido — útil para repetição.</li>
+  <li>Avisos <b>🔔 Novas tarefas</b>: clique em <b>OK, ciente</b>. Enquanto não confirmar, o aviso volta.</li>
+</ul>
+<p>O menu <b>⋯ Ações</b> também mostra opções de produção, expedição e nota fiscal. São de outros setores — <b>não use</b>.</p>
+
+<h2><span>7</span>Ficha de Medidas</h2>
+<p>Guarda o tamanho e as medidas de cada colaborador do cliente.</p>
+<ol>
+  <li>Menu <b>Comercial → Ficha de Medidas</b>. Clique em <b>+ Nova ficha</b>.</li>
+  <li>Escolha o <b>Cliente *</b>.</li>
+  <li>Preencha <b>Colaborador *</b> e <b>Tamanho * (PP, P, M…)</b>. Se tiver: <b>Cargo</b>, <b>Altura (cm)</b>, <b>Tórax (cm)</b>, <b>Cintura (cm)</b>, <b>Quadril (cm)</b> e <b>Observação</b>.</li>
+  <li>Clique em <b>Salvar</b>. Aparece "Ficha salva."</li>
+</ol>
+<p>Na lista: <b>Editar</b> corrige, <b>🖨</b> gera o PDF das fichas do cliente e <b>Excluir</b> apaga <b>na hora, sem pedir confirmação</b> — cuidado.</p>
+
+<h2><span>8</span>Comissões</h2>
+<p>Menu <b>Comercial → Comissões</b>. Você vê apenas as suas.</p>
+<ul>
+  <li>Cada linha mostra <b>Venda / NF</b>, <b>Valor venda</b>, <b>%</b>, <b>Comissão</b>, <b>Base</b> (com ou sem imposto) e <b>Status</b> (a pagar / pago).</li>
+  <li>No topo: total <b>a pagar</b> e total <b>pago</b>. O filtro <b>Todos / A pagar / Pago</b> separa a lista.</li>
+  <li>A comissão é lançada automaticamente <b>quando o cliente quita o título da venda</b>. Pedido faturado e ainda não pago não gera comissão.</li>
+</ul>
+<p>Os botões <b>+ Nova comissão</b>, <b>Marcar pago</b>, <b>Editar</b> e <b>Excluir</b> são do financeiro — <b>não use</b>. Divergência de valor? Fale com o financeiro.</p>
+
+<h2><span>9</span>Anomalias</h2>
+<p>Use quando o cliente relatar um problema ou pedir troca: defeito, tamanho errado, cor errada, falta de peça, atraso, problema na entrega ou na nota fiscal.</p>
+<ol>
+  <li>Em <b>Vendas / Pedidos</b>, na linha do pedido, clique em <b>⋯ Ações → Registrar ocorrência</b>. O pedido já vem preenchido (vale para pedido aprovado).</li>
+  <li>Escolha <b>O que aconteceu *</b> e a <b>Gravidade</b> (Baixa, Média ou Alta — a alta trava a entrega).</li>
+  <li>Preencha <b>Resumo em uma linha *</b> e <b>Descrição *</b> com o detalhe que a produção e a expedição precisam para agir.</li>
+  <li>Informe <b>Produto afetado</b>, <b>Quantidade de peças</b>, <b>Cor</b> e <b>Tamanho</b>, e anexe a <b>Foto do problema</b> (até 4 MB).</li>
+  <li>Clique em <b>Registrar e avisar</b>. As áreas envolvidas são avisadas.</li>
+</ol>
+<div class="box"><span class="t">SEMPRE PELO PEDIDO</span>Abra a anomalia a partir do pedido. Se usar <b>Comercial → Anomalias → + Registrar anomalia</b>, digite o número em <b>Pedido (nº)</b> e <b>confira o número e o cliente</b> na linha de confirmação antes de registrar.</div>
+<p><b>Acompanhar:</b> clique na anomalia para ver a linha do tempo; escreva em <b>Nova mensagem</b> e clique em <b>Enviar</b>. A situação anda por Aberta → Em análise → Ação definida → Em execução → Resolvida.</p>
+
+<h2><span>10</span>Avisos mais comuns</h2>
+<table>
+  <tr><th style="width:36%">Mensagem</th><th style="width:28%">Por que aparece</th><th>O que fazer</th></tr>
+  <tr><td class="msg">"Usuário ou senha inválidos."</td><td>Usuário ou senha errados.</td><td>Confira e tente de novo. Na terceira tentativa errada a conta bloqueia.</td></tr>
+  <tr><td class="msg">"Conta bloqueada… Solicite o desbloqueio ao administrador do ERP."</td><td>Três senhas erradas.</td><td>Peça o desbloqueio ao administrador.</td></tr>
+  <tr><td>Tela <b>Fora do horário comercial</b></td><td>Acesso fora do seu horário permitido.</td><td>Um administrador autoriza na própria tela.</td></tr>
+  <tr><td class="msg">"Anexe a ordem de compra do cliente ou o print da conversa em que ele solicitou…"</td><td>Orçamento sem o anexo.</td><td>Anexe o PDF ou a imagem no campo <b>📎 Anexo da ordem de compra do cliente</b>.</td></tr>
+  <tr><td class="msg">"Item 1 (…): escolha a COR."</td><td>O produto tem cores e nenhuma foi marcada.</td><td>Clique no quadradinho da cor.</td></tr>
+  <tr><td class="msg">"Item 1: informe a grade (por tamanho) ou a quantidade."</td><td>Item sem quantidade.</td><td>Preencha os tamanhos ou o campo <b>Sem grade?</b></td></tr>
+  <tr><td class="msg">"Item 1 (…): informe o valor unitário."</td><td>Item sem preço.</td><td>Digite o valor unitário.</td></tr>
+  <tr><td class="msg">"Cliente com restrição de crédito… Um administrador precisa liberar o cliente, OU registre o pagamento à VISTA…"</td><td>A consulta de crédito apontou restrição e o pagamento é a prazo.</td><td>Peça a liberação ao administrador, ou negocie à vista.</td></tr>
+  <tr><td>Janela <b>⚠️ Cliente com restrição de crédito</b></td><td>Restrição de crédito com pagamento à vista.</td><td><b>Sim, avançar (à vista)</b> cria o pedido; <b>Não avançar</b> desiste.</td></tr>
+  <tr><td class="msg">"Cliente … não encontrado."</td><td>O cliente não está na sua carteira.</td><td>Peça ao administrador para conferir o <b>Representante</b> do cliente.</td></tr>
+  <tr><td class="msg">"Arquivo muito grande (máx ~9 MB)."</td><td>Anexo acima do limite.</td><td>Reduza o arquivo ou tire um print menor.</td></tr>
+  <tr><td class="msg">"Digite o CNPJ completo (14 dígitos) para buscar."</td><td>CNPJ incompleto no <b>🔍 Buscar</b>.</td><td>Digite os 14 números.</td></tr>
+  <tr><td class="msg">"Pedido PV… já foi aprovado (etapa atual: …)."</td><td>Tentou aprovar de novo.</td><td>Nada a fazer — já está aprovado.</td></tr>
+  <tr><td class="msg">"Perfil "vendedor" não tem acesso a esta operação."</td><td>Ação de outro setor.</td><td>Não é sua função; fale com o setor responsável.</td></tr>
+  <tr><td class="msg">"Não é possível excluir: cliente vinculado a…"</td><td>O cliente tem pedido, título ou ficha de medidas.</td><td>Não exclua; mantenha o cadastro.</td></tr>
+  <tr><td class="msg">"Erro ao carregar: …"</td><td>Falha ao abrir a tela.</td><td>Clique em <b>🔄 Atualizar</b>. Se continuar, avise o administrador.</td></tr>
+</table>
+
+<h2><span>11</span>Boas práticas</h2>
+<ol>
+  <li><b>Cadastre o cliente pelo CNPJ</b>, com o botão <b>🔍 Buscar</b>, antes do primeiro orçamento. Dado fiscal incompleto trava a nota lá na frente.</li>
+  <li><b>Separe a ordem de compra ou o print</b> antes de abrir o <b>Novo pedido</b>. Sem o anexo o orçamento não salva.</li>
+  <li><b>Escolha a unidade certa do cliente</b> (linhas com 📍). É o CNPJ dela que vai na nota.</li>
+  <li><b>Uma cor por item, quantidade por tamanho.</b> Use <b>+ mesma peça em outra cor</b> em vez de juntar tudo numa cor só.</li>
+  <li><b>Cada observação no seu lugar</b>: comercial para o cliente ler, fiscal para a nota.</li>
+  <li><b>Confira o que o sistema puxou</b> do último pedido (pagamento, frete, observações) antes de salvar.</li>
+  <li><b>Só aprove com o aceite do cliente.</b> Aprovar avisa a fábrica e não tem volta.</li>
+  <li><b>Abra o Painel do Vendedor todo dia</b>: trate primeiro os orçamentos mais parados e registre cada contato no <b>CRM · Funil</b>.</li>
+</ol>
+
+<div class="rod">Guia do Vendedor — ERP Grupo Cherkesian · versão de 08/12/2026 · Dúvidas ou acesso bloqueado: fale com o administrador do sistema.</div>
+
+</body>
+</html>

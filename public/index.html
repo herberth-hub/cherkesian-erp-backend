@@ -330,8 +330,8 @@ const ACCESS = {
   producao:['dashboard','tv','pcp','producao','kits','piloto','compras','estoque','entrada','medidas','produtos','materia','aviamentos','regras','agente','sgq','engenharia'],
   chao:['tv','producao','kits','piloto','estoque','sgq'],
   expedicao:['dashboard','tv','estoque','expedicao','kits','notas','agente','sgq','anomalias'],
-  financeiro:['dashboard','diretoria','tv','receber','pagar','banco','fluxo','impostos','comissoes','rh','notas','agente','sgq','anomalias'],
-  contabilidade:['dashboard','diretoria','tv','receber','pagar','banco','fluxo','impostos','comissoes','vendas','contratos','clientes','rh','notas','entrada','agente','sgq','anomalias'],
+  financeiro:['dashboard','diretoria','tv','receber','pagar','planocontas','banco','fluxo','impostos','comissoes','rh','notas','agente','sgq','anomalias'],
+  contabilidade:['dashboard','diretoria','tv','receber','pagar','planocontas','banco','fluxo','impostos','comissoes','vendas','contratos','clientes','rh','notas','entrada','agente','sgq','anomalias'],
   consultoria:['dashboard','tv','bi','pcp','producao','kits','expedicao','estoque','vendas','clientes','sgq','anomalias'],
   cliente:['portal'],
 };
@@ -351,7 +351,7 @@ const ROTA_AREAS = {
   comissoes:['comissoes'], precificacao:['cadastros','vendas'],
   pcp:['pcp'], producao:['pcp','producao'], kits:['pcp','producao','expedicao','estoque'], piloto:['piloto'], compras:['compras'],
   estoque:['estoque'], expedicao:['expedicao'], notas:['vendas','expedicao','receber'], entrada:['compras'],
-  receber:['receber'], pagar:['pagar'], banco:['pagar','fluxo'], fluxo:['fluxo'], impostos:['impostos'], rh:['rh'],
+  receber:['receber'], pagar:['pagar'], planocontas:['pagar'], banco:['pagar','fluxo'], fluxo:['fluxo'], impostos:['impostos'], rh:['rh'],
   sgq:['dashboard','tv','producao','estoque','expedicao','vendas','rh','pcp','usuarios'],
   produtos:['cadastros','vendas'], engenharia:['cadastros'], materia:['cadastros','estoque','compras'],
   aviamentos:['cadastros','estoque','compras'], fornecedores:['cadastros','compras'],
@@ -364,7 +364,7 @@ const NAVDEF = [
   ['Comercial', [['vendas','Vendas / Pedidos','cart'],['crm','CRM · Funil','trend'],['anomalias','Anomalias','shield'],['contratos','Contratos','file'],['posvenda','Pós-venda','spark'],['clientes','Clientes','users'],['representantes','Representantes','users'],['medidas','Ficha de Medidas','ruler'],['comissoes','Comissões','pct'],['precificacao','Precificação','tag']]],
   ['Produção / PCP', [['pcp','Painel de PCP','cal'],['producao','Ordens de Produção','fact'],['kits','Kits / Rastreio','box'],['piloto','Peças Piloto','clip'],['compras','Ordens de Compra','bag']]],
   ['Estoque & Logística', [['estoque','Estoque','box'],['expedicao','Expedição','truck'],['notas','Notas Fiscais','file'],['entrada','Notas de Entrada','bag']]],
-  ['Financeiro', [['receber','A Receber','in'],['pagar','A Pagar','out'],['banco','Conciliação Bancária','trend'],['fluxo','Fluxo de Caixa','trend'],['impostos','Impostos','file']]],
+  ['Financeiro', [['receber','A Receber','in'],['pagar','A Pagar','out'],['banco','Conciliação Bancária','trend'],['fluxo','Fluxo de Caixa','trend'],['impostos','Impostos','file'],['planocontas','Plano de Contas / DRE','book']]],
   ['Recursos Humanos', [['rh','Funcionários / Ponto','users']]],
   ['Qualidade / SGQ', [['sgq','SGQ · Universidade','book']]],
   ['Cadastros', [['produtos','Produtos','shirt'],['engenharia','Engenharia de Produtos','layers'],['materia','Matéria-prima','layers'],['aviamentos','Aviamentos','scissors'],['fornecedores','Fornecedores','users'],['regras','Categorias & Regras','book']]],
@@ -379,7 +379,7 @@ const NAV_SIGLA = {
   'Integrações':'IN', 'Administração':'AD', 'Portal':'PT',
 };
 // telas já implementadas nesta fatia vertical
-const READY = new Set(['dashboard','diretoria','painelvend','bi','banco','clientes','contratos','crm','rh','produtos','vendas','materia','fornecedores','receber','pagar','fluxo','comissoes','impostos','pcp','producao','kits','piloto','compras','estoque','expedicao','usuarios','logs','medidas','precificacao','aviamentos','tv','regras','empresa','notas','entrada','agente','filiais','mercadolivre','tray','whatsapp','portal','representantes','pct','sgq','engenharia','anomalias']);
+const READY = new Set(['dashboard','diretoria','painelvend','bi','banco','clientes','contratos','crm','rh','produtos','vendas','materia','fornecedores','receber','pagar','fluxo','comissoes','impostos','planocontas','pcp','producao','kits','piloto','compras','estoque','expedicao','usuarios','logs','medidas','precificacao','aviamentos','tv','regras','empresa','notas','entrada','agente','filiais','mercadolivre','tray','whatsapp','portal','representantes','pct','sgq','engenharia','anomalias']);
 const TITLES = {
   dashboard:['Dashboard','Visão geral · indicadores consolidados'],
   diretoria:['Painel do Diretor','Índice de acompanhamento por pilar: Clientes, Pedidos, Produção, Entrega e Faturamento'],
@@ -402,6 +402,7 @@ const TITLES = {
   fluxo:['Fluxo de Caixa','Realizado e projeção por vencimento'],
   comissoes:['Comissões','Comissão por venda e por vendedor'],
   impostos:['Impostos por empresa','Estimativa de tributos federais por regime (Real/Presumido/Simples)'],
+  planocontas:['Plano de Contas / DRE','Resultado por conta · árvore de contas · para qual conta vai cada categoria de Contas a Pagar'],
   pcp:['Painel de PCP','Programação, capacidade e prazos das OPs'],
   producao:['Ordens de Produção','Quadro de OPs por etapa'],
   kits:['Kits / Rastreabilidade','Corte por kit · etiqueta Zebra · expedição/retorno facção · rastreio por lote'],
@@ -582,7 +583,7 @@ function logout(silent){
 const LOGINS_DONO_UI = ['admin','agente'];
 function ehDonoUI(){ return LOGINS_DONO_UI.includes(String((S.user&&S.user.usuario)||'').trim().toLowerCase()); }
 /** Telas de contas a pagar/receber: dono, financeiro ou contabilidade. */
-const ROTAS_DO_DONO = ['receber','pagar'];
+const ROTAS_DO_DONO = ['receber','pagar','planocontas'];
 function podeVerFinanceiroUI(){
   if(ehDonoUI()) return true;
   const a=(S.user&&S.user.acesso)||'';
@@ -977,6 +978,7 @@ async function despacharRota(c){
     if(S.route==='fluxo') return await viewFluxo(c);
     if(S.route==='comissoes') return await viewComissoes(c);
     if(S.route==='impostos') return await viewImpostos(c);
+    if(S.route==='planocontas') return await viewPlanoContas(c);
     if(S.route==='pcp') return await viewPcp(c);
     if(S.route==='producao') return await viewProducao(c);
     if(S.route==='piloto') return await viewPiloto(c);
@@ -7892,6 +7894,349 @@ async function viewImpostos(c){
     <div class="card" style="margin-top:16px;background:#fbf7e8;border-color:#efe2b8">
       <div style="font-size:12.5px;color:#7a6a2e">⚠️ ${esc(t.observacao)}</div>
     </div>`;
+}
+
+// ======================= PLANO DE CONTAS / DRE =======================
+// Três vistas da mesma árvore: a leitura do período (DRE), o plano em si e o
+// de-para categoria → conta. Nada aqui fecha lucro: enquanto houver valor em
+// conta "…99", vínculo só sugerido ou nota sem totais, a leitura sai PARCIAL.
+const PC = { aba:'dre', de:'', ate:'', filialId:'', base:'competencia', abertos:{}, soGrupos:false, busca:'', filtroCat:'todas', painel:null, leitura:null, filiais:[] };
+const PC_CSS = `<style>
+  .pcabas{display:flex;gap:6px;margin:-4px 0 14px;flex-wrap:wrap}
+  .pcabas button{height:32px;padding:0 14px;border:1px solid var(--line);border-radius:8px;background:#fff;color:var(--ink2);font-size:12.5px;font-weight:600}
+  .pcabas button.on{background:var(--onyx);color:var(--gold-l);border-color:var(--onyx)}
+  .pcfiltros{display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap;padding:12px 14px;margin-bottom:14px;overflow:visible}
+  .pcfiltros>div{min-width:140px}
+  .pcatalhos{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-left:auto}
+  .pcaviso{margin:14px 0;background:#fbf7e8;border-color:#efe2b8;font-size:12.5px;color:#6b5d27}
+  .pcaviso.ok{background:#fff;border-color:var(--line);color:var(--ink2)}
+  .pcaviso ul{margin:8px 0 0;padding-left:18px}
+  .pcaviso li{margin:3px 0}
+  table.pcdre{width:100%;border-collapse:collapse;font-size:13px}
+  table.pcdre th{font-size:11px;color:var(--muted);text-align:left;padding:9px 12px;border-bottom:1px solid var(--line);font-weight:600;text-transform:uppercase;letter-spacing:.4px;white-space:nowrap}
+  table.pcdre th.num{text-align:right}
+  table.pcdre td{padding:7px 12px;border-bottom:1px solid var(--line2);vertical-align:top}
+  table.pcdre .num{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+  table.pcdre .neg{color:#c14a34}
+  table.pcdre .pill{white-space:nowrap}
+  table.pcdre tr.g1 td{font-weight:700;background:#faf9f5}
+  table.pcdre tr.g2 td{font-weight:600}
+  table.pcdre tr.inativa td{opacity:.55}
+  table.pcdre tr.folha{cursor:pointer}
+  table.pcdre tr.folha:hover td{background:#fbf9f1}
+  table.pcdre tr.pctot td{font-weight:700;background:#f7efd3;border-top:1px solid #e9dba8;border-bottom:1px solid #e9dba8}
+  table.pcdre tr.pcsep td{font-size:11px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.4px;padding-top:18px;background:#fff}
+  table.pcdre tr.pcorig>td{background:#fcfbf8;padding-top:4px;padding-bottom:8px}
+  table.pcdre .cod{color:var(--muted);font-variant-numeric:tabular-nums;font-size:11.5px;margin-right:8px;font-weight:500}
+  table.pcdre .pcseta{display:inline-block;width:14px;color:var(--muted);font-size:11px}
+  table.pcorigt{width:100%;border-collapse:collapse;font-size:12px}
+  table.pcorigt td{padding:4px 8px;border-bottom:1px dashed var(--line);font-weight:400}
+  table.pcorigt tr:last-child td{border-bottom:none}
+</style>`;
+function pcIso(d){ return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); }
+function pcPeriodo(qual){
+  const h=new Date(); let a,b;
+  if(qual==='anterior'){ a=new Date(h.getFullYear(),h.getMonth()-1,1); b=new Date(h.getFullYear(),h.getMonth(),0); }
+  else if(qual==='ano'){ a=new Date(h.getFullYear(),0,1); b=new Date(h.getFullYear(),11,31); }
+  else { a=new Date(h.getFullYear(),h.getMonth(),1); b=new Date(h.getFullYear(),h.getMonth()+1,0); }
+  return { de:pcIso(a), ate:pcIso(b) };
+}
+function pcDataBR(iso){ const p=String(iso||'').split('-'); return p.length===3?p[2]+'/'+p[1]+'/'+p[0]:''; }
+
+async function viewPlanoContas(c){
+  if(!PC.de) Object.assign(PC, pcPeriodo('mes'));
+  const q='?de='+PC.de+'&ate='+PC.ate+'&base='+PC.base+(PC.filialId?'&filialId='+PC.filialId:'');
+  const [painel, leitura, filiais] = await Promise.all([
+    api('/plano-contas'),
+    api('/plano-contas/leitura'+q).catch(e=>({erro:e.message})),
+    PC.filiais.length?Promise.resolve(PC.filiais):api('/filiais').catch(()=>[]),
+  ]);
+  PC.painel=painel; PC.leitura=leitura; PC.filiais=filiais||[];
+  pcRender(c);
+}
+function pcRender(c){
+  c = c || $('content'); if(!c || S.route!=='planocontas' || !PC.painel) return;
+  const r=PC.painel.resumo, pend=r.semVinculo+r.sugeridas;
+  const abas=[['dre','Leitura do período (DRE)'],['plano','Plano de contas'],['cat','Categorias → contas'+(pend?' · '+pend+' a resolver':'')]];
+  c.innerHTML = PC_CSS
+    + toolbar('Plano de Contas / DRE', PC.aba==='plano'?'Nova conta':'', 'APP.pcFormConta()')
+    + `<div class="pcabas">`+abas.map(a=>`<button class="${PC.aba===a[0]?'on':''}" onclick="APP.pcAba('${a[0]}')">${esc(a[1])}</button>`).join('')+`</div>`
+    + (PC.aba==='plano'?pcAbaPlano():PC.aba==='cat'?pcAbaCat():pcAbaDre());
+}
+function pcAba(k){ PC.aba=k; pcRender(); }
+
+// ---------- Aba 1: leitura do período ----------
+function pcAbaDre(){
+  const L=PC.leitura||{erro:'Leitura não carregada.'};
+  const filOpts='<option value="">Todas as empresas</option>'+PC.filiais.map(f=>`<option value="${f.id}"${String(f.id)===String(PC.filialId)?' selected':''}>${esc(f.nome)}</option>`).join('');
+  const filtros=`<div class="panel pcfiltros">
+      <div><label class="fl">De</label><input type="date" class="inp" id="pc_de" value="${esc(PC.de)}"></div>
+      <div><label class="fl">Até</label><input type="date" class="inp" id="pc_ate" value="${esc(PC.ate)}"></div>
+      <div style="flex:1 1 180px;max-width:280px"><label class="fl">Empresa</label><select class="inp" id="pc_fil">${filOpts}</select></div>
+      <div style="flex:1 1 230px;max-width:330px"><label class="fl">Como ler</label><select class="inp" id="pc_base">
+        <option value="competencia"${PC.base==='competencia'?' selected':''}>Competência — nota emitida × título que vence</option>
+        <option value="caixa"${PC.base==='caixa'?' selected':''}>Caixa — o que entrou × o que saiu</option></select></div>
+      <div class="pcatalhos">
+        <button class="btn-sm" onclick="APP.pcPeriodoRapido('mes')">Este mês</button>
+        <button class="btn-sm" onclick="APP.pcPeriodoRapido('anterior')">Mês passado</button>
+        <button class="btn-sm" onclick="APP.pcPeriodoRapido('ano')">Ano</button>
+        <button class="btn-primary" style="height:34px" onclick="APP.pcAplicar()">Aplicar</button>
+      </div>
+    </div>`;
+  if(L.erro) return filtros+`<div class="panel"><div class="empty" style="color:#c14a34">${esc(L.erro)}</div></div>`;
+  const d=L.dre, rl=d.receitaLiquida, parcial=!!L.parcial, p=L.pendencias||{};
+  const pct=v=>rl>0?(v/rl*100).toFixed(1).replace('.',',')+'% da receita líquida':'';
+  const sufx=parcial?' (parcial)':'';
+  const cards=`<div class="cards">
+      ${kpi('Receita líquida', money(rl), 'bruta '+money(d.receitaBruta)+' − devoluções e impostos')}
+      ${kpi('Custos', money(d.custos), pct(d.custos))}
+      ${kpi('Margem bruta'+sufx, money(d.margemBruta), pct(d.margemBruta))}
+      ${kpi('Despesas', money(d.despesas), pct(d.despesas))}
+      ${kpi('Resultado antes do IR'+sufx, money(d.resultadoAntesIr), pct(d.resultadoAntesIr))}
+    </div>`;
+  const aviso=`<div class="card pcaviso${parcial?'':' ok'}">
+      <div style="display:flex;justify-content:space-between;gap:12px;align-items:flex-start;flex-wrap:wrap">
+        <b>${parcial?'⚠️ Leitura PARCIAL — mostra para onde o dinheiro vai, mas ainda não é lucro fechado.':'Leitura gerencial do período'}</b>
+        ${(p.semVinculo>0||p.sugerido>0)?`<button class="btn-sm" onclick="APP.pcAba('cat')">Resolver vínculos →</button>`:''}
+      </div>
+      <ul>${(L.avisos||[]).map(a=>`<li>${esc(a)}</li>`).join('')}</ul>
+    </div>`;
+  const fil=PC.filiais.find(f=>String(f.id)===String(L.filialId||''));
+  const cab=`<div class="toolbar" style="margin:4px 0 10px">
+      <div style="font-size:12.5px"><b>Resultado por conta</b> <span class="muted">· ${pcDataBR(L.periodo.de)} a ${pcDataBR(L.periodo.ate)} · ${esc(fil?fil.nome:'todas as empresas')} · ${L.base==='caixa'?'caixa':'competência'}</span></div>
+      <div style="display:flex;gap:6px">
+        <button class="btn-sm" onclick="APP.pcSoGrupos()">${PC.soGrupos?'Mostrar todas as contas':'Só os grupos'}</button>
+        <button class="btn-sm" onclick="APP.pcCsv()">⬇ Excel (CSV)</button>
+      </div>
+    </div>`;
+  return filtros + cards + aviso + cab + pcDreTabela(L)
+    + `<div class="muted" style="font-size:11.5px;margin-top:8px">Clique numa conta para ver de onde vem o valor (categorias de Contas a Pagar, notas, recebimentos).</div>`;
+}
+function pcDreSinal(){ const nat={}; PC.painel.contas.forEach(k=>{ nat[k.codigo]=k.natureza; }); return cod=>nat[cod]==='credora'?1:-1; }
+function pcDreTabela(L){
+  const d=L.dre, rl=d.receitaLiquida, sinal=pcDreSinal();
+  if(!(L.linhas||[]).length) return `<div class="panel"><div class="empty">Nenhum lançamento neste período para esta empresa.</div></div>`;
+  const catPorRotulo={}; PC.painel.categorias.forEach((k,i)=>{ (k.grafias||[]).concat([k.rotulo]).forEach(g=>{ catPorRotulo[bnorm(g)]=i; }); });
+  const pct=v=>rl>0?(v/rl*100).toFixed(1).replace('.',',')+'%':'—';
+  const linhasDe=g=>L.linhas.filter(l=>l.codigo===g||l.codigo.indexOf(g+'.')===0);
+  const conta=(l,noResultado)=>{
+    if(PC.soGrupos && l.nivel>2) return '';
+    const v=noResultado?l.valor*sinal(l.codigo):l.valor;
+    const folha=!l.sintetica, aberto=folha&&!!PC.abertos[l.codigo], os=l.origens||[];
+    const semv=folha&&os.some(o=>o.situacao==='sem_vinculo'), sug=folha&&os.some(o=>o.situacao==='sugerida');
+    const marcas=(folha&&l.naoClassificado?' <span class="pill gold">a classificar</span>':'')+(semv?' <span class="pill red">sem vínculo</span>':sug?' <span class="pill gray">vínculo sugerido</span>':'');
+    const recuo=12+(l.nivel-1)*18;
+    let h=`<tr class="g${Math.min(l.nivel,3)}${folha?' folha':''}"${folha?` onclick="APP.pcAbrir('${esc(l.codigo)}')"`:''}>
+        <td style="padding-left:${recuo}px">${folha?`<span class="pcseta">${aberto?'▾':'▸'}</span>`:''}<span class="cod">${esc(l.codigo)}</span>${esc(l.nome)}${marcas}</td>
+        <td class="num">${money(v)}</td><td class="num muted">${noResultado?pct(Math.abs(l.valor)):''}</td></tr>`;
+    if(aberto){
+      h+=`<tr class="pcorig"><td colspan="3" style="padding-left:${recuo+20}px">`
+        +(os.length?`<table class="pcorigt">`+os.map(o=>{
+            const i=catPorRotulo[bnorm(o.rotulo)];
+            const m=o.situacao==='sugerida'?' <span class="pill gray">sugerido</span>':o.situacao==='sem_vinculo'?' <span class="pill red">sem vínculo</span>':'';
+            return `<tr><td>${esc(o.rotulo)}${m}</td><td class="muted">${o.qtd} lançamento(s)</td><td class="num">${money(o.valor)}</td>
+              <td class="num" style="width:120px">${i!=null?`<button class="btn-sm" onclick="event.stopPropagation();APP.pcFormVinculo(${i})">Trocar conta</button>`:''}</td></tr>`;
+          }).join('')+`</table>`:'<span class="muted" style="font-size:12px">Sem lançamentos diretos.</span>')
+        +`</td></tr>`;
+    }
+    return h;
+  };
+  const selo=L.parcial?'parcial':'';
+  const total=(rot,v,obs)=>`<tr class="pctot"><td>${esc(rot)}${obs?` <span class="pill gold">${esc(obs)}</span>`:''}</td><td class="num${v<0?' neg':''}">${money(v)}</td><td class="num">${pct(v)}</td></tr>`;
+  const grupo=(g,noRes)=>linhasDe(g).map(l=>conta(l,noRes)).join('');
+  let corpo = grupo('3',true)+grupo('4',true)+total('= Receita líquida', d.receitaLiquida)
+    + grupo('5',true)+total('= Margem bruta', d.margemBruta, selo)
+    + grupo('6',true)+total('= Resultado operacional', d.resultadoOperacional, selo)
+    + grupo('7',true)+grupo('8',true)+total('= Resultado antes do IR / CSLL', d.resultadoAntesIr, selo);
+  const fora=grupo('1',false)+grupo('2',false);
+  if(fora) corpo+=`<tr class="pcsep"><td colspan="3">Saídas que não são despesa — compra de bem e pagamento de dívida (ficam fora do resultado)</td></tr>`+fora;
+  return `<div class="panel" style="overflow-x:auto"><table class="pcdre"><thead><tr><th>Conta</th><th class="num">Valor</th><th class="num">% rec. líquida</th></tr></thead><tbody>${corpo}</tbody></table></div>`;
+}
+function pcAbrir(cod){ PC.abertos[cod]=!PC.abertos[cod]; pcRender(); }
+function pcSoGrupos(){ PC.soGrupos=!PC.soGrupos; pcRender(); }
+function pcAplicar(){
+  const de=val('pc_de'), ate=val('pc_ate');
+  if(!de||!ate){ toast('Informe o período (de / até).','err'); return; }
+  if(de>ate){ toast('A data inicial é depois da final.','err'); return; }
+  PC.de=de; PC.ate=ate; PC.filialId=val('pc_fil'); PC.base=val('pc_base')||'competencia'; PC.abertos={};
+  loadRoute();
+}
+function pcPeriodoRapido(q){ Object.assign(PC, pcPeriodo(q)); PC.filialId=val('pc_fil'); PC.base=val('pc_base')||PC.base; PC.abertos={}; loadRoute(); }
+function pcCsv(){
+  const L=PC.leitura; if(!L||L.erro) return;
+  const d=L.dre, sinal=pcDreSinal();
+  const num=v=>Number(v||0).toFixed(2).replace('.',',');
+  const obsParcial=L.parcial?'parcial':'';
+  const linhas=[['Código','Conta','Nível','Valor','Observação']];
+  const add=g=>L.linhas.filter(l=>l.codigo===g||l.codigo.indexOf(g+'.')===0).forEach(l=>{
+    const noRes=Number(g)>=3;
+    // ="3.1.01": sem isso o Excel lê o código da conta como data.
+    linhas.push(['="'+l.codigo+'"', l.nome, l.nivel, num(noRes?l.valor*sinal(l.codigo):l.valor), (!l.sintetica&&l.naoClassificado)?'a classificar':'']);
+  });
+  const tot=(r,v,o)=>linhas.push(['', r, '', num(v), o||'']);
+  add('3'); add('4'); tot('= Receita líquida', d.receitaLiquida);
+  add('5'); tot('= Margem bruta', d.margemBruta, obsParcial);
+  add('6'); tot('= Resultado operacional', d.resultadoOperacional, obsParcial);
+  add('7'); add('8'); tot('= Resultado antes do IR / CSLL', d.resultadoAntesIr, obsParcial);
+  linhas.push(['','Saídas que não são despesa (fora do resultado)','','','']); add('1'); add('2');
+  linhas.push(['','','','','']);
+  linhas.push(['','Período: '+pcDataBR(L.periodo.de)+' a '+pcDataBR(L.periodo.ate)+' · base '+L.base,'','','']);
+  (L.avisos||[]).forEach(a=>linhas.push(['','AVISO: '+a,'','','']));
+  const csv='﻿'+linhas.map(r=>r.map(x=>'"'+String(x==null?'':x).replace(/"/g,'""')+'"').join(';')).join('\r\n');
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));
+  a.download='dre-'+L.periodo.de+'_'+L.periodo.ate+'-'+L.base+'.csv';
+  document.body.appendChild(a); a.click(); a.remove();
+}
+
+// ---------- Aba 2: o plano ----------
+function pcAbaPlano(){
+  const r=PC.painel.resumo;
+  return `<div class="muted" style="font-size:12px;margin:-4px 0 10px">${r.contas} contas · ${r.lancaveis} recebem lançamento. As contas de <b>soma</b> só totalizam as de baixo. O código diz onde a conta entra: <b>6.2.15</b> fica dentro de <b>6.2</b>. Conta do plano padrão não se apaga — desativa.</div>
+    <div class="panel" style="padding:10px 12px;margin-bottom:12px;overflow:visible"><input class="inp" id="pc_busca" placeholder="Buscar por código, nome ou categoria…" value="${esc(PC.busca)}" oninput="APP.pcBusca(this.value)" autocomplete="off"></div>
+    <div id="pc_planolista">${pcPlanoLista()}</div>`;
+}
+function pcPlanoLista(){
+  const q=bnorm(PC.busca);
+  const lista=PC.painel.contas.filter(k=>!q||bnorm(k.codigo+' '+k.nome+' '+(k.categorias||[]).join(' ')).includes(q));
+  if(!lista.length) return `<div class="panel"><div class="empty">Nenhuma conta com esse texto.</div></div>`;
+  return `<div class="panel" style="overflow-x:auto"><table class="pcdre"><thead><tr><th>Conta</th><th>Tipo</th><th>Categorias de Contas a Pagar ligadas</th><th>Situação</th><th></th></tr></thead><tbody>`
+    + lista.map(k=>{
+        const tipo=k.formula?'<span class="pill gray">calculada</span>':k.sintetica?'<span class="pill gray">soma</span>':k.naoClassificado?'<span class="pill gold">a classificar</span>':'<span class="pill blue">recebe lançamento</span>';
+        const cats=k.categorias||[];
+        const sub=t=>`<div class="muted" style="font-size:11px;font-weight:400">${esc(t)}</div>`;
+        return `<tr class="g${Math.min(k.nivel,3)}${k.ativa?'':' inativa'}">
+          <td style="padding-left:${12+(k.nivel-1)*18}px"><span class="cod">${esc(k.codigo)}</span>${esc(k.nome)}${k.origem==='manual'?' <span class="pill green">criada aqui</span>':''}${k.formula?sub('= '+k.formula):''}${k.observacao?sub(k.observacao):''}</td>
+          <td style="font-weight:400">${tipo}</td>
+          <td style="font-size:12px;font-weight:400">${cats.length?esc(cats.join(' · ')):'<span class="muted">—</span>'}</td>
+          <td style="font-weight:400">${k.ativa?'<span class="pill green">Ativa</span>':'<span class="pill gray">Inativa</span>'}</td>
+          <td class="num">${k.formula?'':`<button class="btn-sm" onclick="APP.pcFormConta(${k.id})">Editar</button>`}</td></tr>`;
+      }).join('')
+    + `</tbody></table></div>`;
+}
+function pcBusca(v){ PC.busca=v; const el=$('pc_planolista'); if(el) el.innerHTML=pcPlanoLista(); }
+function pcFormConta(id){
+  const k=id?PC.painel.contas.find(x=>x.id===id):null;
+  if(id && !k) return;
+  const dica=t=>`<div class="muted" style="font-size:11.5px;margin-bottom:10px">${t}</div>`;
+  if(k){
+    openModal(`<h3>Conta ${esc(k.codigo)}</h3>
+      ${field('pc_nome','Nome da conta *',`value="${esc(k.nome)}" maxlength="120"`)}
+      ${field('pc_obs','Observação',`value="${esc(k.observacao||'')}" maxlength="300" placeholder="para que serve, o que entra aqui"`)}
+      <div class="mrow"><label class="fl">Situação</label><select id="pc_ativa" class="inp"><option value="1"${k.ativa?' selected':''}>Ativa</option><option value="0"${k.ativa?'':' selected'}>Inativa — sai das opções de vínculo</option></select></div>
+      ${dica('O código não muda: ele é o endereço da conta na árvore.')}
+      <div class="mactions">${k.origem==='manual'?`<button class="btn-sm" style="color:#c14a34;margin-right:auto" onclick="APP.pcExcluirConta(${k.id})">Excluir</button>`:''}
+        <button class="btn-sm" onclick="APP.closeModal()">Cancelar</button><button class="btn-primary" onclick="APP.pcSalvarConta(${k.id})">Salvar</button></div>`);
+    return;
+  }
+  openModal(`<h3>Nova conta</h3>
+    <div class="grid2">${field('pc_cod','Código *','placeholder="ex.: 6.2.15" maxlength="20" autocomplete="off"')}${field('pc_nome','Nome da conta *','maxlength="120"')}</div>
+    <div class="mrow"><label class="fl">Tipo</label><select id="pc_sint" class="inp"><option value="0">Recebe lançamento — as categorias apontam para ela</option><option value="1">Soma — só totaliza as contas abaixo dela</option></select></div>
+    ${field('pc_obs','Observação','maxlength="300" placeholder="para que serve, o que entra aqui"')}
+    ${dica('O código define onde a conta entra: <b>6.2.15</b> fica dentro de <b>6.2</b>, que precisa existir e ser uma conta de soma. O grupo 9 (resultado) é calculado e não aceita conta nova.')}
+    <div class="mactions"><button class="btn-sm" onclick="APP.closeModal()">Cancelar</button><button class="btn-primary" onclick="APP.pcSalvarConta()">Criar conta</button></div>`);
+}
+async function pcSalvarConta(id){
+  const nome=val('pc_nome'), obs=val('pc_obs');
+  if(nome.length<3){ toast('Dê um nome à conta (mínimo 3 letras).','err'); return; }
+  try{
+    if(id){
+      await api('/plano-contas/contas/'+id,{method:'PATCH',body:{nome, observacao:obs, ativa:val('pc_ativa')==='1'}});
+    }else{
+      const body={codigo:val('pc_cod'), nome, sintetica:val('pc_sint')==='1'};
+      if(!body.codigo){ toast('Informe o código da conta.','err'); return; }
+      if(obs) body.observacao=obs;
+      await api('/plano-contas/contas',{method:'POST',body});
+    }
+    closeModal(); toast('Conta salva.','ok'); loadRoute();
+  }catch(e){ toast(e.message,'err'); }
+}
+async function pcExcluirConta(id){
+  const k=PC.painel.contas.find(x=>x.id===id); if(!k) return;
+  if(!await uiConfirm({tipo:'warn', titulo:'Excluir conta?', msg:'Apagar a conta '+k.codigo+' — '+k.nome+'? Só é possível se ela não tiver contas abaixo nem categoria vinculada.', ok:'Excluir'})) return;
+  try{ await api('/plano-contas/contas/'+id,{method:'DELETE'}); closeModal(); toast('Conta excluída.','ok'); loadRoute(); }
+  catch(e){ toast(e.message,'err'); }
+}
+
+// ---------- Aba 3: categorias → contas ----------
+function pcAbaCat(){
+  const r=PC.painel.resumo, cats=PC.painel.categorias, f=PC.filtroCat;
+  const lista=cats.filter(k=>f==='todas'||k.situacao===f);
+  const bt=(k,t,n)=>`<button class="${f===k?'on':''}" onclick="APP.pcFiltroCat('${k}')">${esc(t)} · ${n}</button>`;
+  const sit=k=>k.situacao==='confirmada'?'<span class="pill green">Confirmada</span>':k.situacao==='sugerida'?'<span class="pill gold">Sugerida</span>':'<span class="pill red">Sem vínculo</span>';
+  const tabela=lista.length?`<div class="panel" style="overflow-x:auto"><table class="pcdre"><thead><tr><th>Categoria (Contas a Pagar)</th><th class="num">Títulos</th><th class="num">Total lançado</th><th class="num">Em aberto</th><th>Conta do plano</th><th>Situação</th><th></th></tr></thead><tbody>`
+    + lista.map(k=>{
+        const i=cats.indexOf(k), sub=t=>`<div class="muted" style="font-size:11px">${t}</div>`;
+        return `<tr>
+          <td><b>${esc(k.rotulo)}</b>${(k.grafias||[]).length>1?sub('também escrita: '+esc(k.grafias.slice(1).join(' · '))):''}</td>
+          <td class="num">${k.titulos}${k.recorrentes?sub(k.recorrentes+' recorrente(s)'):''}</td>
+          <td class="num">${money(k.valor)}</td><td class="num">${money(k.aberto)}</td>
+          <td>${k.contaCodigo?`<span class="cod">${esc(k.contaCodigo)}</span>${esc(k.contaNome||'')}`:'<span class="muted">cai em 6.2.99 · a classificar</span>'}${k.dependeDe?sub('aguarda: '+esc(k.dependeDe)):''}</td>
+          <td>${sit(k)}</td>
+          <td class="num"><div style="display:flex;gap:6px;justify-content:flex-end">${k.situacao==='sugerida'?`<button class="btn-sm" onclick="APP.pcConfirmar(${i})">✓ Confirmar</button>`:''}${k.chave?`<button class="btn-sm" onclick="APP.pcFormVinculo(${i})">${k.contaCodigo?'Trocar':'Vincular'}</button>`:'<span class="muted" style="font-size:11px;white-space:normal">título sem categoria — corrija em A Pagar</span>'}</div></td></tr>`;
+      }).join('')
+    + `</tbody></table></div>`
+    : `<div class="panel"><div class="empty">Nenhuma categoria nesta situação.</div></div>`;
+  return `<div class="cards">
+      ${kpi('Categorias em uso', String(r.categorias), 'em Contas a Pagar e nas recorrentes')}
+      ${kpi('Confirmadas', String(r.confirmadas), 'alguém conferiu o vínculo')}
+      ${kpi('Sugeridas — falta confirmar', String(r.sugeridas), money(r.valorSugerido)+' em títulos')}
+      ${kpi('Sem vínculo', String(r.semVinculo), money(r.valorSemVinculo)+' caindo em 6.2.99')}
+    </div>
+    <div class="muted" style="font-size:12px;margin:12px 0 10px">Cada categoria usada em <b>Contas a Pagar</b> aponta para uma conta do plano — é isso que monta a DRE. As <b>sugestões</b> vieram do plano de contas do CFO: já valem na leitura, mas ficam marcadas até alguém confirmar. Sem vínculo, o valor cai em <b>6.2.99 · a classificar</b>.</div>
+    <div style="display:flex;justify-content:space-between;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:12px">
+      <div class="pcabas" style="margin:0">${bt('todas','Todas',cats.length)}${bt('sem_vinculo','Sem vínculo',r.semVinculo)}${bt('sugerida','Sugeridas',r.sugeridas)}${bt('confirmada','Confirmadas',r.confirmadas)}</div>
+      ${r.sugeridas?`<button class="btn-sm" onclick="APP.pcConfirmarTodas()">✓ Confirmar todas as ${r.sugeridas} sugestões</button>`:''}
+    </div>` + tabela;
+}
+function pcFiltroCat(k){ PC.filtroCat=k; pcRender(); }
+function pcVincOptsHtml(sel, filtro){
+  const q=bnorm(filtro), cs=PC.painel.contas, nome={}; cs.forEach(c=>{ nome[c.codigo]=c.nome; });
+  const ok=cs.filter(c=>!c.sintetica&&c.ativa&&!c.formula&&(!q||bnorm(c.codigo+' '+c.nome).includes(q)));
+  const grupos={}; ok.forEach(c=>{ const g=c.codigo.split('.')[0]; (grupos[g]=grupos[g]||[]).push(c); });
+  return Object.keys(grupos).sort().map(g=>`<optgroup label="${esc(g+' · '+(nome[g]||''))}">`
+    + grupos[g].map(c=>`<option value="${esc(c.codigo)}"${c.codigo===sel?' selected':''}>${esc(c.codigo+' — '+c.nome)}</option>`).join('')+`</optgroup>`).join('');
+}
+function pcVincOpcoes(){ const s=$('pc_vconta'); if(!s) return; const atual=s.value; s.innerHTML=pcVincOptsHtml(atual, val('pc_vfiltro')); }
+function pcFormVinculo(i){
+  const k=PC.painel.categorias[i]; if(!k) return;
+  if(!k.chave){ toast('Estes títulos estão sem categoria. Corrija a categoria em Contas a Pagar.','err'); return; }
+  openModal(`<h3>Conta para a categoria</h3>
+    <div class="card" style="padding:10px 12px;margin-bottom:12px"><b>${esc(k.rotulo)}</b>
+      <div class="muted" style="font-size:12px">${k.titulos} título(s) · ${money(k.valor)} lançados · ${money(k.aberto)} em aberto${k.dependeDe?' · aguarda: '+esc(k.dependeDe):''}</div></div>
+    <div class="mrow"><label class="fl">Filtrar contas</label><input class="inp" id="pc_vfiltro" placeholder="digite parte do nome ou do código…" oninput="APP.pcVincOpcoes()" autocomplete="off"></div>
+    <div class="mrow"><label class="fl">Conta do plano *</label><select class="inp" id="pc_vconta" size="10" style="height:auto;padding:4px">${pcVincOptsHtml(k.contaCodigo,'')}</select></div>
+    <div class="muted" style="font-size:11.5px;margin-bottom:10px">Vale para todos os títulos desta categoria, passados e futuros. Ao salvar, o vínculo fica <b>confirmado</b>.</div>
+    <div class="mactions">${k.contaCodigo?`<button class="btn-sm" style="color:#c14a34;margin-right:auto" onclick="APP.pcDesvincular(${i})">Remover vínculo</button>`:''}
+      <button class="btn-sm" onclick="APP.closeModal()">Cancelar</button><button class="btn-primary" onclick="APP.pcSalvarVinculo(${i})">Salvar</button></div>`);
+}
+async function pcSalvarVinculo(i){
+  const k=PC.painel.categorias[i], conta=val('pc_vconta'); if(!k) return;
+  if(!conta){ toast('Escolha a conta.','err'); return; }
+  try{ await api('/plano-contas/categorias/vincular',{method:'POST',body:{categoria:k.rotulo, contaCodigo:conta}}); closeModal(); toast('Vínculo salvo e confirmado.','ok'); loadRoute(); }
+  catch(e){ toast(e.message,'err'); }
+}
+async function pcConfirmar(i){
+  const k=PC.painel.categorias[i]; if(!k||!k.chave) return;
+  try{ await api('/plano-contas/categorias/confirmar',{method:'POST',body:{chaves:[k.chave]}}); toast('Vínculo confirmado.','ok'); loadRoute(); }
+  catch(e){ toast(e.message,'err'); }
+}
+async function pcConfirmarTodas(){
+  const sug=PC.painel.categorias.filter(k=>k.situacao==='sugerida'&&k.chave);
+  if(!sug.length) return;
+  const espera=sug.filter(k=>k.dependeDe).length;
+  if(!await uiConfirm({tipo:'warn', titulo:'Confirmar todas as sugestões?', ok:'Confirmar todas',
+    msg:sug.length+' categoria(s) passam a constar como conferidas, do jeito que estão.'
+      +(espera?'\n\n'+espera+' delas apontam para uma conta "a classificar" porque dependem de uma decisão (folha, impostos, aluguel…). Essas continuam aparecendo como pendência na leitura até trocarem de conta.':'')
+      +'\n\nDá para trocar a conta de qualquer categoria depois.'})) return;
+  try{ const r=await api('/plano-contas/categorias/confirmar',{method:'POST',body:{chaves:sug.map(k=>k.chave)}}); toast((r.confirmadas||0)+' vínculo(s) confirmado(s).','ok'); loadRoute(); }
+  catch(e){ toast(e.message,'err'); }
+}
+async function pcDesvincular(i){
+  const k=PC.painel.categorias[i]; if(!k) return;
+  if(!await uiConfirm({tipo:'warn', titulo:'Remover vínculo?', msg:'A categoria "'+k.rotulo+'" fica sem conta e os títulos dela passam a cair em 6.2.99 · a classificar.', ok:'Remover'})) return;
+  try{ await api('/plano-contas/categorias/desvincular',{method:'POST',body:{categoria:k.rotulo}}); closeModal(); toast('Vínculo removido.','ok'); loadRoute(); }
+  catch(e){ toast(e.message,'err'); }
 }
 
 // Formulários financeiros
@@ -18847,6 +19192,7 @@ async function anomAnexo(ev,id,eventoId){
 
 // ---------- API pública p/ onclick ----------
 window.APP = {
+  pcAba, pcAbrir, pcSoGrupos, pcAplicar, pcPeriodoRapido, pcCsv, pcBusca, pcFormConta, pcSalvarConta, pcExcluirConta, pcFiltroCat, pcVincOpcoes, pcFormVinculo, pcSalvarVinculo, pcConfirmar, pcConfirmarTodas, pcDesvincular,
   mkBaseUpload, mkBaseCarregar, mkPintarBase, mkBaseDesenhar, mkConta, mkCanvasPick, mkParteSet, mkParteDel, mkParteReset, mkPartesUI, mkSalvarBase,
   login(){ doLogin(val('l_user'), $('l_pass').value); },
   anomFiltro, anomAbrir, anomBuscaPedido, anomSalvar, anomDetalhe, anomSalvarAcao, anomComentar, anomMover, anomAnexo, anomPdf, anomPdfLista,

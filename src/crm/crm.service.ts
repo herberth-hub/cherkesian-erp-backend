@@ -165,9 +165,17 @@ export class CrmService {
       const cli = await this.prisma.cliente.findFirst({ where: { id: clienteId, empresaId: user.empresaId }, select: { id: true } });
       if (!cli) throw new BadRequestException('Cliente informado não encontrado nesta empresa.');
     } else {
+      // O cliente nasce na CARTEIRA do vendedor dono do lead. Sem o representante
+      // ele ficava fora do escopo: o vendedor convertia o lead, o cliente sumia da
+      // tela dele e o "Gerar orçamento" respondia "Cliente não encontrado" — o
+      // mesmo defeito já corrigido no cadastro de cliente (clientes.service).
+      const dono = lead.vendedorId
+        ? await this.prisma.usuario.findUnique({ where: { id: lead.vendedorId }, select: { nome: true, acesso: true } })
+        : null;
       const novo = await this.prisma.cliente.create({
         data: {
           empresaId: user.empresaId,
+          representante: dono?.acesso === 'vendedor' ? dono.nome : undefined,
           nome: (lead.empresa || lead.nome).trim(),
           fantasia: lead.empresa && lead.empresa !== lead.nome ? lead.nome : null,
           cnpjCpf: lead.cnpjCpf,

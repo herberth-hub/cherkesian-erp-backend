@@ -1953,3 +1953,48 @@ model FaccaoServico {
   @@index([empresaId, produtoId])
   @@index([fornecedorId])
 }
+
+/// Plano de contas GERENCIAL — serve para LER o resultado (DRE). Não é o plano
+/// contábil oficial e não serve para SPED/ECD/ECF. A árvore padrão é cópia do
+/// plano do CFO (src/plano-contas/plano-padrao.ts); a hierarquia vem do CÓDIGO
+/// ("5.3.01" é filha de "5.3"), por isso não existe coluna de conta pai.
+model PlanoConta {
+  id              Int      @id @default(autoincrement())
+  empresaId       Int
+  codigo          String
+  nome            String
+  classe          String   // ativo | passivo | receita | deducao | custo | despesa | resultado
+  natureza        String   // devedora | credora
+  sintetica       Boolean  @default(false) // só soma as filhas; não recebe lançamento
+  naoClassificado Boolean  @default(false) // conta "…99": destino do que não dá para classificar
+  formula         String?  // linhas calculadas do grupo 9
+  observacao      String?
+  ativa           Boolean  @default(true)
+  origem          String   @default("manual") // padrao (veio do plano do CFO) | manual
+  criadoEm        DateTime @default(now())
+  criadoPor       String?
+  atualizadoEm    DateTime @default(now()) @updatedAt
+  atualizadoPor   String?
+
+  @@unique([empresaId, codigo])
+}
+
+/// De-para: a categoria dos títulos é TEXTO LIVRE ("Matéria-prima", "MATÉRIA
+/// PRIMA"…). Aqui a grafia normalizada aponta para uma conta. `sugerida` = veio
+/// do plano do CFO e ninguém do financeiro confirmou ainda; `confirmada` = aceita
+/// na tela. Não altera título nenhum: muda só a leitura.
+model PlanoContaCategoria {
+  id            Int      @id @default(autoincrement())
+  empresaId     Int
+  chave         String   // categoria normalizada (sem acento/caixa/pontuação)
+  rotulo        String   // grafia para exibir
+  contaCodigo   String
+  situacao      String   @default("sugerida") // sugerida | confirmada
+  dependeDe     String?  // o que falta decidir para sair da conta de espera
+  criadoEm      DateTime @default(now())
+  atualizadoEm  DateTime @default(now()) @updatedAt
+  atualizadoPor String?
+
+  @@unique([empresaId, chave])
+  @@index([empresaId, contaCodigo])
+}
