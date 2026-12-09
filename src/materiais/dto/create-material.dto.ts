@@ -80,7 +80,7 @@ export class CreateMaterialDto {
   @IsOptional() @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) gramatura?: number;
   @IsOptional() @IsNumber({ maxDecimalPlaces: 3 }) @Min(0) gramaturaLinear?: number;
   /** Símbolos de conservação: 'lavar;alvejar;secar;passar;limpeza' (ver conservacao.ts). */
-  @IsOptional() @IsString() @MaxLength(40) conservacao?: string;
+  @IsOptional() @IsString() @MaxLength(60) conservacao?: string;
 
   /**
    * `false` tira o material das buscas que OFERECEM material (ficha técnica, nota

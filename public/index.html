@@ -5220,21 +5220,25 @@ async function recAplicSalvar(){
 }
 
 // Símbolos de conservação do tecido (NBR NM ISO 3758), lidos da etiqueta do rolo.
-// Espelha src/materiais/conservacao.ts: 5 códigos separados por ';' na ordem
-// lavar;alvejar;secar;passar;limpeza. Em branco = a etiqueta do fabricante não traz.
-const CONSERVA_G=['lavar','alvejar','secar','passar','limpeza'];
+// Espelha src/materiais/conservacao.ts: códigos separados por ';' na ordem de gravação
+// lavar;alvejar;secar;passar;limpeza[;natural;umida] (as duas últimas são opcionais).
+// Em branco = a etiqueta do fabricante não traz. CONSERVA_TELA = ordem dos desenhos.
+const CONSERVA_G=['lavar','alvejar','secar','passar','limpeza','natural','umida'];
+const CONSERVA_TELA=['lavar','alvejar','secar','natural','passar','limpeza','umida'];
 const CONSERVA=(()=>{ const l=[]; ['30','40','50','60','70','95'].forEach(t=>{ l.push([t,t+' °C'],[t+'s',t+' °C · suave'],[t+'ss',t+' °C · muito suave']); });
   return { lavar:{rot:'Lavagem', op:l.concat([['mao','À mão'],['nao','Não lavar']])},
     alvejar:{rot:'Alvejamento', op:[['sim','Pode alvejar'],['oxi','Só com oxigênio'],['nao','Não alvejar']]},
     secar:{rot:'Secadora', op:[['normal','Temperatura normal'],['baixa','Temperatura baixa'],['nao','Não secar em tambor']]},
     passar:{rot:'Ferro', op:[['200','Até 200 °C'],['150','Até 150 °C'],['110','Até 110 °C'],['nao','Não passar']]},
-    limpeza:{rot:'Limpeza profissional', op:[['P','A seco (P)'],['Ps','A seco (P) · suave'],['F','A seco (F)'],['Fs','A seco (F) · suave'],['W','A úmido (W)'],['Ws','A úmido (W) · suave'],['Wss','A úmido (W) · muito suave'],['nao','Não limpar a seco']]} }; })();
+    limpeza:{rot:'Limpeza a seco', op:[['P','A seco (P)'],['Ps','A seco (P) · suave'],['F','A seco (F)'],['Fs','A seco (F) · suave'],['nao','Não limpar a seco']]},
+    natural:{rot:'Secagem natural', op:[['varal','Em varal'],['varal-sombra','Em varal · à sombra'],['pingando','Pingando, sem torcer'],['pingando-sombra','Pingando · à sombra'],['horizontal','Na horizontal'],['horizontal-sombra','Na horizontal · à sombra']]},
+    umida:{rot:'Limpeza a úmido', op:[['W','A úmido (W)'],['Ws','A úmido (W) · suave'],['Wss','A úmido (W) · muito suave'],['nao','Não limpar a úmido']]} }; })();
 function conservaCampos(m){
   const p=String((m&&m.conservacao)||'').split(';');
   return `<div class="mrow"><label class="fl">Conservação — símbolos da etiqueta do rolo <span class="muted" style="font-size:10px">(vão para a etiqueta de composição da peça; deixe em branco o que a etiqueta não traz)</span></label>
-    <div style="display:flex;gap:6px;flex-wrap:wrap">${CONSERVA_G.map((g,i)=>`<select id="mt_cv_${g}" class="inp" style="flex:1;min-width:128px" title="${esc(CONSERVA[g].rot)}"><option value="">${esc(CONSERVA[g].rot)}: —</option>${CONSERVA[g].op.map(o=>`<option value="${o[0]}"${(p[i]||'').trim()===o[0]?' selected':''}>${esc(o[1])}</option>`).join('')}</select>`).join('')}</div></div>`;
+    <div style="display:flex;gap:6px;flex-wrap:wrap">${CONSERVA_TELA.map(g=>{ const i=CONSERVA_G.indexOf(g); return `<select id="mt_cv_${g}" class="inp" style="flex:1;min-width:128px" title="${esc(CONSERVA[g].rot)}"><option value="">${esc(CONSERVA[g].rot)}: —</option>${CONSERVA[g].op.map(o=>`<option value="${o[0]}"${(p[i]||'').trim()===o[0]?' selected':''}>${esc(o[1])}</option>`).join('')}</select>`; }).join('')}</div></div>`;
 }
-function conservaDoForm(){ const v=CONSERVA_G.map(g=>{ const e=$('mt_cv_'+g); return e?e.value:''; }); return v.some(Boolean)?v.join(';'):''; }
+function conservaDoForm(){ const v=CONSERVA_G.map(g=>{ const e=$('mt_cv_'+g); return e?e.value:''; }); if(!v.some(Boolean)) return ''; while(v.length>5&&!v[v.length-1]) v.pop(); return v.join(';'); }
 async function formMaterial(id){
   let m={};
   if(id){ try{ m = await api('/materiais/'+id); }catch(e){ toast(e.message,'err'); return; } }

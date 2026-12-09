@@ -1,11 +1,18 @@
 /**
- * Símbolos de conservação do tecido (ABNT NBR NM ISO 3758) — os cinco desenhos que
- * vêm na etiqueta do rolo do fabricante: tina, triângulo, quadrado, ferro e círculo.
+ * Símbolos de conservação do tecido (ABNT NBR NM ISO 3758) — os desenhos que vêm na
+ * etiqueta do rolo do fabricante: tina, triângulo, quadrado, ferro e círculo.
  *
- * Ficam na ficha do tecido (`Material.conservacao`) como CINCO CÓDIGOS separados por
- * ';', na ordem da norma:
+ * Ficam na ficha do tecido (`Material.conservacao`) como CÓDIGOS separados por ';':
  *
- *     lavar ; alvejar ; secar ; passar ; limpeza        ex.: "30s;nao;baixa;110;P"
+ *     lavar ; alvejar ; secar ; passar ; limpeza [; natural ; umida]
+ *
+ *     ex.: "30s;nao;baixa;110;P"                    (etiqueta de 5 símbolos)
+ *          "30;nao;nao;110;nao;varal-sombra;nao"    (etiqueta de 7 símbolos)
+ *
+ * As cinco primeiras posições são as de sempre. As duas últimas são opcionais e
+ * entraram depois (por isso ficam no fim, e não na ordem do desenho): a secagem
+ * NATURAL (varal, à sombra…) e a limpeza profissional A ÚMIDO, que alguns
+ * fabricantes trazem além da limpeza a seco. Quem só tem cinco continua válido.
  *
  * Posição vazia = a etiqueta não traz aquele símbolo (não se inventa).
  *
@@ -14,8 +21,13 @@
  * código fechado é o que permite, depois, trocar o código pelo desenho na impressão.
  */
 
-export const GRUPOS = ['lavar', 'alvejar', 'secar', 'passar', 'limpeza'] as const;
+/** Ordem de GRAVAÇÃO (posição no texto). Só se acrescenta no fim — nunca reordenar. */
+export const GRUPOS = ['lavar', 'alvejar', 'secar', 'passar', 'limpeza', 'natural', 'umida'] as const;
 export type Grupo = (typeof GRUPOS)[number];
+/** As cinco primeiras posições existem sempre; as demais só quando preenchidas. */
+const MINIMO = 5;
+/** Ordem de LEITURA, como os símbolos aparecem na etiqueta (norma). */
+export const ORDEM_EXIBICAO: readonly Grupo[] = ['lavar', 'alvejar', 'secar', 'natural', 'passar', 'limpeza', 'umida'];
 
 const lavagens: Record<string, string> = {};
 for (const t of ['95', '70', '60', '50', '40', '30']) {
@@ -39,10 +51,21 @@ export const CONSERVACAO: Record<Grupo, Record<string, string>> = {
     Ps: 'Limpeza a seco (percloroetileno), processo suave',
     F: 'Limpeza a seco (hidrocarbonetos)',
     Fs: 'Limpeza a seco (hidrocarbonetos), processo suave',
+    nao: 'Não limpar a seco',
+  },
+  natural: {
+    varal: 'Secar em varal',
+    'varal-sombra': 'Secar em varal, à sombra',
+    pingando: 'Secar pingando, sem torcer',
+    'pingando-sombra': 'Secar pingando, sem torcer, à sombra',
+    horizontal: 'Secar na horizontal',
+    'horizontal-sombra': 'Secar na horizontal, à sombra',
+  },
+  umida: {
     W: 'Limpeza profissional a úmido',
     Ws: 'Limpeza profissional a úmido, processo suave',
     Wss: 'Limpeza profissional a úmido, processo muito suave',
-    nao: 'Não limpar a seco',
+    nao: 'Não limpar a úmido',
   },
 };
 
@@ -51,10 +74,12 @@ export const ROTULO_GRUPO: Record<Grupo, string> = {
   alvejar: 'Alvejamento',
   secar: 'Secagem em tambor',
   passar: 'Passadoria',
-  limpeza: 'Limpeza profissional',
+  limpeza: 'Limpeza a seco',
+  natural: 'Secagem natural',
+  umida: 'Limpeza a úmido',
 };
 
-/** Quebra "30s;nao;baixa;110;P" nos cinco grupos (posição ausente = ''). */
+/** Quebra "30s;nao;baixa;110;P" nos grupos (posição ausente = ''). */
 export function lerConservacao(v: string | null | undefined): Record<Grupo, string> {
   const partes = String(v ?? '').split(';').map((p) => p.trim());
   const r = {} as Record<Grupo, string>;
@@ -67,10 +92,10 @@ export function validarConservacao(v: string | null | undefined): string | null 
   const s = String(v ?? '').trim();
   if (!s) return null;
   const partes = s.split(';').map((p) => p.trim());
-  if (partes.length !== GRUPOS.length) {
-    return `Conservação: são ${GRUPOS.length} códigos separados por ";" (${GRUPOS.join(';')}) — vieram ${partes.length}.`;
+  if (partes.length < MINIMO || partes.length > GRUPOS.length) {
+    return `Conservação: são de ${MINIMO} a ${GRUPOS.length} códigos separados por ";" (${GRUPOS.join(';')}) — vieram ${partes.length}.`;
   }
-  for (let i = 0; i < GRUPOS.length; i++) {
+  for (let i = 0; i < partes.length; i++) {
     const g = GRUPOS[i];
     if (partes[i] && !(partes[i] in CONSERVACAO[g])) {
       return `Conservação: "${partes[i]}" não é um símbolo de ${ROTULO_GRUPO[g].toLowerCase()}. Aceitos: ${Object.keys(CONSERVACAO[g]).join(', ')}.`;
@@ -79,14 +104,20 @@ export function validarConservacao(v: string | null | undefined): string | null 
   return null;
 }
 
-/** Forma gravada: cinco posições sem espaços; `null` quando nenhuma está preenchida. */
+/**
+ * Forma gravada: sem espaços, cinco posições no mínimo e as opcionais só até a última
+ * preenchida; `null` quando nenhuma está preenchida.
+ */
 export function normalizarConservacao(v: string | null | undefined): string | null {
   const c = lerConservacao(v);
-  return GRUPOS.some((g) => c[g]) ? GRUPOS.map((g) => c[g]).join(';') : null;
+  if (!GRUPOS.some((g) => c[g])) return null;
+  const pos: string[] = GRUPOS.map((g) => c[g]);
+  while (pos.length > MINIMO && !pos[pos.length - 1]) pos.pop();
+  return pos.join(';');
 }
 
-/** Texto de cada símbolo preenchido, na ordem da norma — para tela e etiqueta. */
+/** Texto de cada símbolo preenchido, na ordem da etiqueta — para tela e etiqueta. */
 export function descreverConservacao(v: string | null | undefined): string[] {
   const c = lerConservacao(v);
-  return GRUPOS.filter((g) => c[g] && CONSERVACAO[g][c[g]]).map((g) => CONSERVACAO[g][c[g]]);
+  return ORDEM_EXIBICAO.filter((g) => c[g] && CONSERVACAO[g][c[g]]).map((g) => CONSERVACAO[g][c[g]]);
 }
