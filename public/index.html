@@ -793,6 +793,9 @@ function renderTop(){
 // ---------- Router ----------
 function go(route){
   if(!canAccess(route)){ toast('Seu perfil não tem acesso a esta área.','err'); return; }
+  // Vendas abre SEMPRE no que está em andamento: quem olhou os concluídos e saiu
+  // da tela não volta para uma lista de pedido encerrado.
+  if(route==='vendas' && S.route!=='vendas') window.__pedFeitos=false;
   S.route = route;
   try{ history.replaceState(null,'','#'+route); }catch(_){}
   document.querySelectorAll('.navitem').forEach(n=>n.classList.remove('active'));
@@ -2560,37 +2563,55 @@ async function viewPedidos(c){
   const list = await api('/pedidos');
   window.__PEDIDOS = list;
   window.__PEDC = c; // guardado p/ o toggle "em andamento / concluídos" redesenhar
+  pedMontar(false);
+}
+/**
+ * Desenha a moldura da tela (título, botão do outro lado, filtros) para o LADO
+ * atual — em andamento ou concluídos. `manter` preserva busca e filial (troca
+ * de lado); o filtro de etapa sempre zera, porque as etapas de um lado não
+ * existem no outro.
+ */
+function pedMontar(manter){
+  const c = window.__PEDC, list = window.__PEDIDOS||[];
+  if(!c) return;
+  const qAnt = manter?val('ped_q'):'', filAnt = manter?val('ped_filial'):'';
+  const enc = !!window.__pedFeitos;
   const canCreate = canAccess('vendas');
-  const etapas = [...new Set(list.map(p=>p.etapa))];
+  // Só as etapas DESTE lado: na visão em andamento não existe "concluido" para escolher.
+  const etapas = [...new Set(list.filter(p=>pedEncerrado(p)===enc).map(p=>p.etapa))];
   const filiais = [...new Set(list.map(p=>p.unidadeNome).filter(Boolean))].sort();
   // Pedido CONCLUÍDO/cancelado sai da lista principal: o que importa no dia a dia
   // é o que ainda falta produzir ou entregar. Mesmo padrão da tela de Expedições.
   const nAberto = list.filter(p=>!pedEncerrado(p)).length;
   const nFechado = list.length - nAberto;
-  const btnFeitos = `<button class="btn-sm" onclick="APP.pedToggleFeitos()" title="Alternar entre os pedidos em andamento e os já encerrados">${window.__pedFeitos?('📋 Em andamento ('+nAberto+')'):('✅ Concluídos ('+nFechado+')')}</button>`;
-  c.innerHTML = toolbar('Pedidos'+(window.__pedFeitos?' · concluídos':' · em andamento'), canCreate?'Novo pedido':'', canCreate?'APP.formPedido()':'', btnFeitos+` <button class="btn-sm" onclick="APP.relatorio('bonificacao')" title="Relatório de bonificações (total por cliente/mês)">🎁 Bonificações</button> `+relBtn('pedidos'))
+  const btnFeitos = `<button class="btn-sm" onclick="APP.pedToggleFeitos()" title="Alternar entre os pedidos em andamento e os já encerrados">${enc?('📋 Em andamento ('+nAberto+')'):('✅ Concluídos ('+nFechado+')')}</button>`;
+  c.innerHTML = toolbar('Pedidos'+(enc?' · concluídos':' · em andamento'), canCreate?'Novo pedido':'', canCreate?'APP.formPedido()':'', btnFeitos+` <button class="btn-sm" onclick="APP.relatorio('bonificacao')" title="Relatório de bonificações (total por cliente/mês)">🎁 Bonificações</button> `+relBtn('pedidos'))
     + `<div class="cards" id="ped_kpis" style="margin-bottom:8px"></div>
     <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:2px 0 10px">
-      <input id="ped_q" class="inp" placeholder="🔎 Buscar: nº, cliente, filial, CNPJ, ordem de compra, valor ou NF..." oninput="APP.renderPedidos()" style="flex:1;min-width:240px">
-      <select id="ped_etapa" class="inp" style="width:auto;font-size:13px" onchange="APP.renderPedidos()"><option value="">Todas as etapas</option>${etapas.map(e=>`<option value="${esc(e)}">${esc(e)}</option>`).join('')}</select>
-      ${filiais.length?`<select id="ped_filial" class="inp" style="width:auto;max-width:260px;font-size:13px" onchange="APP.renderPedidos()" title="Filtrar por filial/unidade do cliente"><option value="">📍 Todas as filiais</option>${filiais.map(f=>`<option value="${esc(f)}">${esc(f)}</option>`).join('')}</select>`:''}
+      <input id="ped_q" class="inp" placeholder="🔎 Buscar: nº, cliente, filial, CNPJ, ordem de compra, valor ou NF..." oninput="APP.renderPedidos(1)" style="flex:1;min-width:240px">
+      <select id="ped_etapa" class="inp" style="width:auto;font-size:13px" onchange="APP.renderPedidos(1)"><option value="">Todas as etapas</option>${etapas.map(e=>`<option value="${esc(e)}">${esc(e)}</option>`).join('')}</select>
+      ${filiais.length?`<select id="ped_filial" class="inp" style="width:auto;max-width:260px;font-size:13px" onchange="APP.renderPedidos(1)" title="Filtrar por filial/unidade do cliente"><option value="">📍 Todas as filiais</option>${filiais.map(f=>`<option value="${esc(f)}">${esc(f)}</option>`).join('')}</select>`:''}
       <button class="btn-sm" id="ped_view_btn" onclick="APP.pedToggleView()">${window.__pedKanban?'☰ Lista':'🔲 Kanban'}</button>
     </div>
     <div id="ped_tbl"></div>`;
-  renderPedidos();
+  if(qAnt){ const i=$('ped_q'); if(i) i.value=qAnt; }
+  if(filAnt){ const f=$('ped_filial'); if(f) f.value=filAnt; }
+  renderPedidos(1);
 }
-function pedToggleView(){ window.__pedKanban=!window.__pedKanban; const b=$('ped_view_btn'); if(b) b.textContent=window.__pedKanban?'☰ Lista':'🔲 Kanban'; renderPedidos(); }
+function pedToggleView(){ window.__pedKanban=!window.__pedKanban; const b=$('ped_view_btn'); if(b) b.textContent=window.__pedKanban?'☰ Lista':'🔲 Kanban'; renderPedidos(1); }
 /**
  * Pedido ENCERRADO: concluído ou cancelado — não há mais nada a produzir nem a
  * entregar. "Faturado" NÃO entra: venda futura fatura e continua em produção.
  */
 function pedEncerrado(p){ return p && (p.etapa==='concluido' || p.etapa==='cancelado'); }
-function pedToggleFeitos(){ window.__pedFeitos=!window.__pedFeitos; if(window.__PEDC) viewPedidos(window.__PEDC); }
+function pedToggleFeitos(){ window.__pedFeitos=!window.__pedFeitos; pedMontar(true); }
 function pedidosKanban(arr){
   const COLS=[['orcamento','Orçamento'],['aprovado','Aprovado'],['producao','Produção'],['compra','Compra'],['estoque','Estoque'],['expedicao','Expedição'],['parcial','Parcial'],['concluido','Concluído']];
   const known=COLS.map(c=>c[0]);
   const extra=[...new Set(arr.map(p=>p.etapa).filter(e=>!known.includes(e)))].map(e=>[e,e]);
-  const cols=[...COLS,...extra];
+  // Em andamento não tem coluna "Concluído" (ficaria sempre vazia, ocupando a
+  // tela); do lado dos concluídos só existem Concluído e Cancelado.
+  const cols=window.__pedFeitos ? [['concluido','Concluído'],['cancelado','Cancelado']] : [...COLS.filter(c=>c[0]!=='concluido'),...extra];
   return `<div class="kanban">${cols.map(([et,lbl])=>{
     const items=arr.filter(p=>p.etapa===et);
     return `<div class="kcol"><h4>${esc(lbl)} <span class="n">${items.length}</span></h4>${items.length?items.map(p=>`<div class="kcard" style="cursor:pointer" title="Abrir PDF do pedido" onclick="APP.gerarDoc('pedido',${p.id})">
@@ -2607,17 +2628,23 @@ function pedFantasiaTag(p){
   if(!f || String(p.cliente.nome||'').toUpperCase().includes(f.toUpperCase())) return '';
   return '<div style="font-size:11px;color:#8a5a00;font-weight:700;margin-top:1px">🏷 '+esc(f)+'</div>';
 }
-function renderPedidos(){
+/**
+ * `manual` = quem está operando a tela (digitando, trocando filtro). Sem ele a
+ * chamada veio de OUTRA tela que abriu Vendas já buscando um pedido (comissão,
+ * painel do diretor, painel do vendedor) — só nesse caso a tela troca de lado
+ * sozinha, para o pedido procurado aparecer.
+ */
+function renderPedidos(manual){
   const list = window.__PEDIDOS||[];
   const q=bnorm(val('ped_q')), et=val('ped_etapa'), fil=val('ped_filial');
-  let arr=list;
-  // Separa ENCERRADOS (concluído/cancelado) do que ainda está em andamento.
-  // Exceções, porque o contrário irrita mais que a poluição:
-  //  · escolher a etapa no select é pedir aquela etapa, encerrada ou não;
-  //  · BUSCAR é ato intencional — procura em tudo, senão vira "cadê meu pedido".
+  // CADA LADO SÓ MOSTRA O SEU. Na visão em andamento não entra pedido concluído
+  // nem cancelado — nem pela busca, nem pelo filtro de etapa. Eram 163 concluídos
+  // contra 122 em aberto: buscar um cliente devolvia mais pedido morto que vivo,
+  // e achar o que ainda precisa de ação virava garimpo.
   const soEncerrados = !!window.__pedFeitos;
-  if(!et && !q) arr = arr.filter(p=>pedEncerrado(p)===soEncerrados);
+  let arr = list.filter(p=>pedEncerrado(p)===soEncerrados);
   if(et) arr=arr.filter(p=>p.etapa===et);
+  let foraBusca=0;
   if(q){
     const qn=_numBusca(q); // normaliza "7.710,00"/"7710" p/ comparar com o valor
     // "PV 28", "pv-28" e "PV28" precisam achar a mesma coisa: comparamos também a
@@ -2625,21 +2652,29 @@ function renderPedidos(){
     // raramente digita exatamente como o sistema grava.
     const compacta=s=>s.replace(/[\s\-./]/g,'');
     const qc=compacta(q);
-    arr=arr.filter(p=>{
+    const bate=p=>{
       const hay=bnorm([p.numero, p.cliente&&p.cliente.nome, p.cliente&&p.cliente.fantasia, p.unidadeNome, p.unidadeCnpj, p.ordemCompraCliente, p.filial&&p.filial.nome, p.etapa, (p.nfs||[]).map(n=>n.numero).join(' ')].join(' '));
       const valBate = qn && Number(p.valorTotal||0).toFixed(2).includes(qn);
       return hay.includes(q) || compacta(hay).includes(qc) || valBate;
-    });
+    };
+    arr=arr.filter(bate);
+    // Quantos do OUTRO lado batem com a busca — não entram na lista, só no aviso.
+    foraBusca=list.filter(p=>pedEncerrado(p)!==soEncerrados && (!fil || p.unidadeNome===fil) && bate(p)).length;
+    // Veio de outra tela procurando um pedido que só existe do outro lado: troca
+    // de lado para ele aparecer (senão o atalho cairia numa lista vazia).
+    if(!manual && !et && foraBusca && !arr.filter(p=>!fil || p.unidadeNome===fil).length){
+      window.__pedFeitos=!soEncerrados; pedMontar(true); return;
+    }
   }
   // O filtro 📍 é por unidade do CLIENTE, e pedido sem unidade (feito direto na matriz)
   // não casa com nenhuma — some da lista em silêncio. Avisa quantos ficaram de fora.
   let aviso='';
-  // Busca trouxe pedido do OUTRO lado do toggle: diz isso, senão parece que a
-  // aba está furada. Acontece de propósito — buscar procura em tudo.
-  if(q && !et){
-    const fora=arr.filter(p=>pedEncerrado(p)!==soEncerrados).length;
-    if(fora) aviso=`<div style="margin:0 0 8px;padding:8px 10px;background:#eef3ff;border:1px solid #bcd3ef;border-radius:8px;font-size:12.5px">
-      🔎 A busca também mostra <b>${fora}</b> pedido(s) ${soEncerrados?'<b>em andamento</b>':'já <b>encerrado(s)</b> (concluído/cancelado)'} — buscar procura em todos.</div>`;
+  // A busca bate em pedido do OUTRO lado: eles NÃO entram na lista. Fica só uma
+  // linha discreta com o atalho — a saída do "cadê meu pedido".
+  if(foraBusca){
+    aviso=`<div style="margin:0 0 8px;padding:6px 10px;background:#f6f7f9;border:1px solid #dfe3ea;border-radius:8px;font-size:12px;color:#5b6472;display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+      <span>🔎 Fora desta lista: <b>${foraBusca}</b> pedido(s) ${soEncerrados?'em andamento':'concluído(s)/cancelado(s)'} também batem com a busca.</span>
+      <button class="btn-sm" style="margin-left:auto" onclick="APP.pedToggleFeitos()">${soEncerrados?'Ver em andamento':'Ver concluídos'}</button></div>`;
   }
   if(fil){
     const ocultos=arr.filter(p=>!p.unidadeNome).length;
@@ -2663,7 +2698,7 @@ function renderPedidos(){
     const d=new Date(iso.slice(0,10)+'T12:00:00');
     return !isNaN(d) && d<hojeKpi;
   }).length;
-  const k=$('ped_kpis'); if(k) k.innerHTML = kpi('Pedidos', arr.length, (q||et||fil)?'no filtro':'total') + kpi('Peças', pecas.toLocaleString('pt-BR'), 'aprovados (sem orçamento)') + kpi('Valor total', money(valor), 'somatório') + (atrasados>0?kpi('Prazo vencido', atrasados, 'ainda em aberto'):'') + (bonif>0?kpi('🎁 Bonificado', money(bonif), 'sem cobrança'):'');
+  const k=$('ped_kpis'); if(k) k.innerHTML = kpi('Pedidos', arr.length, (q||et||fil)?'no filtro':(soEncerrados?'encerrados':'em andamento')) + kpi('Peças', pecas.toLocaleString('pt-BR'), 'aprovados (sem orçamento)') + kpi('Valor total', money(valor), 'somatório') + (atrasados>0?kpi('Prazo vencido', atrasados, 'ainda em aberto'):'') + (bonif>0?kpi('🎁 Bonificado', money(bonif), 'sem cobrança'):'');
   const tbl=$('ped_tbl'); if(!tbl) return;
   if(window.__pedKanban){ tbl.innerHTML = aviso + pedidosKanban(arr); return; }
   const bulkBar = arr.length ? `<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px;padding:8px 10px;background:#faf8f0;border:1px solid #efe2b8;border-radius:8px">
@@ -2692,7 +2727,7 @@ function renderPedidos(){
 /** Zera busca, etapa e unidade da tela de Vendas — a saída do "cadê meu pedido". */
 function pedLimparFiltros(){
   ['ped_q','ped_etapa','ped_filial'].forEach(id=>{ const el=$(id); if(el) el.value=''; });
-  renderPedidos();
+  renderPedidos(1);
   const b=$('ped_q'); if(b) b.focus();
 }
 function etapaColor(e){ if(e==='cancelado')return'red'; if(e==='orcamento')return'gray'; if(e==='concluido'||e==='faturado')return'gold'; if(e==='producao'||e==='expedicao'||e==='estoque')return'green'; if(e==='compra')return'red'; return'blue'; }
@@ -19360,7 +19395,7 @@ window.APP = {
   closeModal, _winMin, _winClose, _winRestore, _winMax, viewRepresentantes, repMover, formCliente, saveCliente, cliFiltrar, cliUniAdd, cliUniDel, buscarCnpjCliente, nfeCompletarCliente, buscarCnpjUnidade, buscarCepUnidade, buscarCnpjFilial, buscarCepFilial, buscarCepCliente, buscarCnpjForn, buscarCepForn, buscarCepDestAvulso, maskDoc, clienteResumo, formAcessoPortal, apSugereLogin, apVoltar, renderCliPortal, saveAcessoPortal, formCreditoConfig, renderCreditoConfig, creditoCfgToggle, saveCreditoConfig, creditoTestar, consultarCredito, liberarCredito, cadProdDeLivre, formProduto, saveProduto, prodTipoToggle, formProdutoRevenda, saveProdutoRevenda, tecPick, tecDD, tecDDHide, tecDDPick, tecTamToggle, pesoTamToggle, codTamToggle, formEmbalagens, embSalvar, embDel,
   formReceita, recToggle, recAddMaterial, recSalvarLinha, recSalvarCusto, recPrevia, recSalvarFaccao, recFilialSel, recAliq, recMargemAlvo, recIndustrialDetalhe, recIndPctLigar, recIndPct, recSalvarPorTamanho, recLimparPorTamanho, recRemover, recCompAdd, recCompQtd, recCompDel, recSalvarComponentes, recAplicAdd, recAplicSet, recAplicDel, recAplicSalvar,
   formMaterial, saveMaterial, renderMatCores, addCorArtigo, formFornecedor, saveFornecedor, fornRender, fornFiltrar, fornecedorResumo, fornServRender, fornServAba, fornServForm, fornServCancelar, fornServDD, fornServDDHide, fornServPick, fornServSalvar, fornServDel, recUsarServicos, fornAbrirMaterial, fornNovoMaterial, fornAbrirProduto, fornNovoProduto, cliNovoProduto, verCatalogoForn, uploadCatalogoForn, uploadCatalogoFornGo, fornecedorCredito, saveFornCredito, fornecedorSituacaoReceita,
-  renderPedidos, pedLimparFiltros, pedToggleView, pedToggleFeitos, pedEncerrado, formPedido, pedidoCopiar, pedPrefillCliente, pedCliPick, pedCliDD, pedCliDDHide, pedCliDDPick, calcVenc, pedComis, pedOcSel, pedOcDel, pedOcAbrir, pedEntregaToggle, pedEntregaCep, pedEntregaPadraoIdent, pedEntregaLimpar, pedEntregaSalvarPadrao, addItem, rmItem, itemGradeInp, itemSync, itemCor, itemCorPick, itemProd, itemDD, itemDDHide, itemDDPick, itemQty, savePedido, aprovarPedido, pedAcoesMenu, pedAcoesRun, pedAcoesFechar, pedObs, pedObsSalvar, pedidoExpedir, retificarPedido, pedBonificar, pedParciais, pedResidual, imprimirResidual, formExpParcial, saveExpParcial, expUsarEstoque, expUsarResidual, expZerar, expListaSeparacao, excluirPedido, cancelarPedido, pedToggleAll, pedSelInfo, pedCancelarSel, pedExcluirSel, pedBaixarSel, pedEmailSel, gerarOp, avisoSemReceita, avisoProntaEntrega, prodFiltrar, prodView, prodGrupo, prodGaleria, prodTabela, prodMargem, prodMargemSelo, prodFotoBox, prodFotosObservar, prodPainel, prodPainelFechar, prodMais, prodDuplicar, menuFlutuante, corHex,
+  renderPedidos, pedMontar, pedLimparFiltros, pedToggleView, pedToggleFeitos, pedEncerrado, formPedido, pedidoCopiar, pedPrefillCliente, pedCliPick, pedCliDD, pedCliDDHide, pedCliDDPick, calcVenc, pedComis, pedOcSel, pedOcDel, pedOcAbrir, pedEntregaToggle, pedEntregaCep, pedEntregaPadraoIdent, pedEntregaLimpar, pedEntregaSalvarPadrao, addItem, rmItem, itemGradeInp, itemSync, itemCor, itemCorPick, itemProd, itemDD, itemDDHide, itemDDPick, itemQty, savePedido, aprovarPedido, pedAcoesMenu, pedAcoesRun, pedAcoesFechar, pedObs, pedObsSalvar, pedidoExpedir, retificarPedido, pedBonificar, pedParciais, pedResidual, imprimirResidual, formExpParcial, saveExpParcial, expUsarEstoque, expUsarResidual, expZerar, expListaSeparacao, excluirPedido, cancelarPedido, pedToggleAll, pedSelInfo, pedCancelarSel, pedExcluirSel, pedBaixarSel, pedEmailSel, gerarOp, avisoSemReceita, avisoProntaEntrega, prodFiltrar, prodView, prodGrupo, prodGaleria, prodTabela, prodMargem, prodMargemSelo, prodFotoBox, prodFotosObservar, prodPainel, prodPainelFechar, prodMais, prodDuplicar, menuFlutuante, corHex,
   pcorAbrir, pcorAdicionar, pcorRemover, pcorMockupSel, pcorMockupDel, itemOutraCor, pedTotais, pedPendencias,
   prodAba, prodMargemLive,
   formReceber, saveReceber, formPagar, savePagar, baixar, baixaTotal, confirmBaixar, copiarPix, copiarPixForn, pagarFiltrar, pagarPreset, pagarEmp, pagarSelCount, pagarToggleAll, pagarExcluirSel, pagarPagarSel, receberFiltrar, receberPreset, receberEmp, receberSelCount, receberToggleAll, receberExcluirSel, receberReceberSel, imprimirCobranca, viewCobranca, cobrancaToggleAll, cobrancaSalvarConfig, cobrancaPreview, cobrancaEnviarSel, cobrancaEnviar, formRecorrentes, saveRecorrente, recorToggle, recorDel,
