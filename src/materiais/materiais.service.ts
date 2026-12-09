@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   ConflictException,
   Injectable,
   NotFoundException,
@@ -8,6 +9,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { CreateMaterialDto } from './dto/create-material.dto';
 import { UpdateMaterialDto } from './dto/update-material.dto';
 import { proximoCodigo } from '../common/utils/codigo.util';
+import { normalizarConservacao, validarConservacao } from './conservacao';
 
 @Injectable()
 export class MateriaisService {
@@ -64,6 +66,7 @@ export class MateriaisService {
           largura: dto.largura,
           gramatura: dto.gramatura,
           gramaturaLinear: dto.gramaturaLinear,
+          conservacao: this.conservacaoDoDto(dto.conservacao),
           ativo: dto.ativo ?? true,
         },
       });
@@ -93,9 +96,22 @@ export class MateriaisService {
         largura: dto.largura,
         gramatura: dto.gramatura,
         gramaturaLinear: dto.gramaturaLinear,
+        conservacao: this.conservacaoDoDto(dto.conservacao),
         ativo: dto.ativo,
       },
     });
+  }
+
+  /**
+   * Campo ausente não mexe (undefined); vazio limpa (null); preenchido só entra se
+   * cada código existir no vocabulário — símbolo de lavagem errado na etiqueta da
+   * peça estraga a roupa do cliente, então não se grava texto livre aqui.
+   */
+  private conservacaoDoDto(v: string | undefined): string | null | undefined {
+    if (v === undefined) return undefined;
+    const erro = validarConservacao(v);
+    if (erro) throw new BadRequestException(erro);
+    return normalizarConservacao(v);
   }
 
   async remove(id: number, empresaId: number): Promise<{ removido: true; id: number }> {

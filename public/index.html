@@ -5219,6 +5219,22 @@ async function recAplicSalvar(){
   if(ok){ R.aplicacoes=(R.prod.aplicacoes||[]).map(a=>({tipo:a.tipo, tamanho:a.tamanho||'', local:a.local||'', custo:Number(a.custo||0)})); renderReceita(); }
 }
 
+// Símbolos de conservação do tecido (NBR NM ISO 3758), lidos da etiqueta do rolo.
+// Espelha src/materiais/conservacao.ts: 5 códigos separados por ';' na ordem
+// lavar;alvejar;secar;passar;limpeza. Em branco = a etiqueta do fabricante não traz.
+const CONSERVA_G=['lavar','alvejar','secar','passar','limpeza'];
+const CONSERVA=(()=>{ const l=[]; ['30','40','50','60','70','95'].forEach(t=>{ l.push([t,t+' °C'],[t+'s',t+' °C · suave'],[t+'ss',t+' °C · muito suave']); });
+  return { lavar:{rot:'Lavagem', op:l.concat([['mao','À mão'],['nao','Não lavar']])},
+    alvejar:{rot:'Alvejamento', op:[['sim','Pode alvejar'],['oxi','Só com oxigênio'],['nao','Não alvejar']]},
+    secar:{rot:'Secadora', op:[['normal','Temperatura normal'],['baixa','Temperatura baixa'],['nao','Não secar em tambor']]},
+    passar:{rot:'Ferro', op:[['200','Até 200 °C'],['150','Até 150 °C'],['110','Até 110 °C'],['nao','Não passar']]},
+    limpeza:{rot:'Limpeza profissional', op:[['P','A seco (P)'],['Ps','A seco (P) · suave'],['F','A seco (F)'],['Fs','A seco (F) · suave'],['W','A úmido (W)'],['Ws','A úmido (W) · suave'],['Wss','A úmido (W) · muito suave'],['nao','Não limpar a seco']]} }; })();
+function conservaCampos(m){
+  const p=String((m&&m.conservacao)||'').split(';');
+  return `<div class="mrow"><label class="fl">Conservação — símbolos da etiqueta do rolo <span class="muted" style="font-size:10px">(vão para a etiqueta de composição da peça; deixe em branco o que a etiqueta não traz)</span></label>
+    <div style="display:flex;gap:6px;flex-wrap:wrap">${CONSERVA_G.map((g,i)=>`<select id="mt_cv_${g}" class="inp" style="flex:1;min-width:128px" title="${esc(CONSERVA[g].rot)}"><option value="">${esc(CONSERVA[g].rot)}: —</option>${CONSERVA[g].op.map(o=>`<option value="${o[0]}"${(p[i]||'').trim()===o[0]?' selected':''}>${esc(o[1])}</option>`).join('')}</select>`).join('')}</div></div>`;
+}
+function conservaDoForm(){ const v=CONSERVA_G.map(g=>{ const e=$('mt_cv_'+g); return e?e.value:''; }); return v.some(Boolean)?v.join(';'):''; }
 async function formMaterial(id){
   let m={};
   if(id){ try{ m = await api('/materiais/'+id); }catch(e){ toast(e.message,'err'); return; } }
@@ -5243,6 +5259,7 @@ async function formMaterial(id){
     <div class="grid2">${field('mt_artigo','Artigo','value="'+esc(m.artigo||'')+'" placeholder="ex.: ROVASOL PELETIZADO"')}${field('mt_ordem','Ordem / código do artigo','value="'+esc(m.codigoArtigo||'')+'" placeholder="ex.: 02.116.001.1"')}</div>
     ${field('mt_comp','Composição','value="'+esc(m.composicao||'')+'" placeholder="ex.: 70% ALGODÃO 30% POLIÉSTER"')}
     <div class="grid3">${field('mt_larg','Largura (m)','type="number" step="0.01" value="'+(m.largura!=null?m.largura:'')+'" placeholder="1,60"')}${field('mt_gram','Gramatura (g/m²)','type="number" step="0.01" value="'+(m.gramatura!=null?m.gramatura:'')+'" placeholder="127,00"')}${field('mt_grml','Gr/ml','type="number" step="0.001" value="'+(m.gramaturaLinear!=null?m.gramaturaLinear:'')+'" placeholder="0,215"')}</div>
+    ${conservaCampos(m)}
     ${id?'<div id="mat_cores"></div>':''}
     <div class="mactions"><button class="btn-sm" onclick="APP.closeModal()">Cancelar</button>
       <button class="btn-primary" onclick="APP.saveMaterial(${id||0})">Salvar</button></div>`);
@@ -5281,6 +5298,7 @@ async function addCorArtigo(){
   if(m.gramatura!=null) body.gramatura=Number(m.gramatura);
   if(m.gramaturaLinear!=null) body.gramaturaLinear=Number(m.gramaturaLinear);
   if(m.fornecedorId) body.fornecedorId=m.fornecedorId;
+  if(m.conservacao) body.conservacao=m.conservacao;
   try{ await api('/materiais',{method:'POST',body}); toast('Cor "'+cor+'" adicionada ao artigo.','ok'); const i=$('mat_novacor'); if(i)i.value=''; renderMatCores(); }
   catch(e){ toast(e.message,'err'); }
 }
@@ -5306,6 +5324,7 @@ async function saveMaterial(id){
   const larg=val('mt_larg'); if(larg) base.largura=Number(larg);
   const gram=val('mt_gram'); if(gram) base.gramatura=Number(gram);
   const grml=val('mt_grml'); if(grml) base.gramaturaLinear=Number(grml);
+  base.conservacao=conservaDoForm();
   if(!base.categoria||!base.descricao){ toast('Categoria e descrição são obrigatórias.','err'); return; }
   let fid=null;
   try{ fid=await resolverFabricante(); }catch(e){ toast('Fabricante: '+(e.message||e),'err'); return; }

@@ -807,6 +807,10 @@ model Material {
   largura         Decimal? @db.Decimal(6,2)  // metros (ex.: 1,60)
   gramatura       Decimal? @db.Decimal(8,2)  // g/m² (ex.: 127,00)
   gramaturaLinear Decimal? @db.Decimal(8,3)  // g/ml (ex.: 0,215)
+  // Símbolos de conservação (NBR NM ISO 3758) lidos da etiqueta do fabricante: 5 códigos
+  // separados por ';' — lavar;alvejar;secar;passar;limpeza (ex.: "30s;nao;baixa;110;P").
+  // Vocabulário e textos em src/materiais/conservacao.ts. Origem da etiqueta de composição.
+  conservacao     String?
   // INATIVO = cadastro velho/duplicado que não se compra mais. Continua existindo
   // (nota, receita e OC antigas ainda apontam para ele), mas some das buscas que
   // OFERECEM material — ficha técnica, nota de entrada, OC — para ninguém escolher
