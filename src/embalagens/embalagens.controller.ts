@@ -22,6 +22,12 @@ export class EmbalagensController {
     return this.service.pesoDoPedido(user.empresaId, pedidoId);
   }
 
+  /** Peso, volumes e itens que vão na NF de uma EXPEDIÇÃO (popup de emissão). */
+  @Get('peso-expedicao/:expedicaoId')
+  pesoExpedicao(@Param('expedicaoId', ParseIntPipe) expedicaoId: number, @CurrentUser() user: AuthUser) {
+    return this.service.pesoDaExpedicao(user.empresaId, expedicaoId);
+  }
+
   @Delete(':id')
   remover(@Param('id', ParseIntPipe) id: number, @CurrentUser() user: AuthUser) {
     return this.service.remover(user.empresaId, id);

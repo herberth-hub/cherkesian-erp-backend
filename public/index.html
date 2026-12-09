@@ -15257,6 +15257,7 @@ function emitirNfePrompt(expedicaoId, pecas, pedidoId){
   const volSug = Math.max(1, Number(pecas)||1) >= 1 ? 1 : 1;
   openModal(`<h3>Emitir NF-e · transporte</h3>
     <div class="muted" style="font-size:12px;margin:-4px 0 12px">Informe os dados dos volumes que vão na nota (aparecem no DANFE). Deixe o peso em branco para o sistema estimar.</div>
+    <div id="nfv_nota" style="margin-bottom:10px"></div>
     <div id="nfv_auto" class="muted" style="font-size:11.5px;margin-bottom:8px"></div>
     <div class="grid3">
       ${field('nfv_vol','Volumes *','type="number" min="1" value="'+volSug+'"')}
@@ -15281,22 +15282,101 @@ function emitirNfePrompt(expedicaoId, pecas, pedidoId){
     </div>
     ${field('nfv_valfrete','💰 Valor do frete a incluir na NF (R$)','type="number" step="0.01" min="0" placeholder="0,00 — vem do pedido; edite se quiser"')}
     <div class="row-end" style="margin-top:14px"><button class="btn-ghost" onclick="APP.closeModal()">Cancelar</button>
-      <button class="btn-primary" onclick="APP.emitirNfeConfirmar(${expedicaoId})">Emitir NF-e</button></div>`);
+      <button id="nfv_btn" class="btn-primary" onclick="APP.emitirNfeConfirmar(${expedicaoId})">Emitir NF-e</button></div>`);
   // Pré-preenche o valor do frete com o do pedido (editável).
   if(pedidoId){ api('/pedidos/'+pedidoId).then(p=>{ if(p&&$('nfv_valfrete')&&Number(p.valorFrete)>0) $('nfv_valfrete').value=Number(p.valorFrete); }).catch(()=>{}); }
   // Carrega as transportadoras cadastradas no select.
   api('/transportadoras').then(list=>{ const sel=$('nfv_transp'); if(!sel) return; window.__TRANSP=list||[];
     (list||[]).filter(t=>t.ativa!==false).forEach(t=>{ const o=document.createElement('option'); o.value=t.id; o.textContent=t.nome+(t.cnpjCpf?' · '+t.cnpjCpf:''); sel.appendChild(o); });
   }).catch(()=>{});
-  // Preenche automático o peso/volumes/dimensão a partir do cadastro do pedido.
-  if(pedidoId){ api('/embalagens/peso/'+pedidoId).then(r=>{
+  // O QUE VAI NA NOTA + peso/volumes — tudo da EXPEDIÇÃO (o que foi separado/conferido),
+  // não do pedido inteiro. Antes este popup somava o pedido todo: numa expedição de 15
+  // peças de um pedido de 244 ele mostrava "244 peças" e a nota saía com o pedido inteiro.
+  api('/embalagens/peso-expedicao/'+expedicaoId,{silent:true}).then(r=>{
     if(!r) return;
+    const pend=(r.pendencias||[]).length>0;
+    const box=$('nfv_nota');
+    if(box) box.innerHTML=nfvNotaHtml(r, expedicaoId, pecas, pedidoId);
+    const btn=$('nfv_btn');
+    if(btn&&pend){ btn.disabled=true; btn.style.opacity='.45'; btn.style.cursor='not-allowed'; btn.title='Defina primeiro o que vai na nota'; }
+    if(pend) return;
     if($('nfv_vol')&&r.volumes) $('nfv_vol').value=r.volumes;
     if($('nfv_pl')&&r.pesoLiquido) $('nfv_pl').value=r.pesoLiquido;
     if($('nfv_pb')&&r.pesoBruto) $('nfv_pb').value=r.pesoBruto;
     if($('nfv_dim')&&r.dimensoes) $('nfv_dim').value=r.dimensoes;
-    const a=$('nfv_auto'); if(a) a.innerHTML='⚖️ Preenchido do cadastro: <b>'+(r.pesoLiquido||0)+' kg</b> líquido · <b>'+(r.pesoBruto||0)+' kg</b> bruto · '+(r.volumes||1)+' volume(s)'+(r.semPeso>0?(' · <span style="color:#c14a34">⚠ '+r.semPeso+' peça(s) sem peso cadastrado</span>'):'');
-  }).catch(()=>{}); }
+    const a=$('nfv_auto'); if(a) a.innerHTML='⚖️ Preenchido do cadastro: <b>'+(r.pesoLiquido||0)+' kg</b> líquido · <b>'+(r.pesoBruto||0)+' kg</b> bruto · '+(r.volumes||1)+' volume(s)'+(r.volumesDaConferencia?' (montados na conferência)':'')+(r.semPeso>0?(' · <span style="color:#c14a34">⚠ '+r.semPeso+' peça(s) sem peso cadastrado</span>'):'');
+  }).catch(()=>{});
+}
+// Quadro "o que vai na nota": itens, peças e valor que a NF vai levar — ou, quando o
+// sistema não consegue saber (expedição manual cujo conferido não casa com o pedido),
+// o motivo e o caminho para resolver. Emitir fica travado enquanto houver pendência.
+function nfvNotaHtml(r, expedicaoId, pecas, pedidoId){
+  const pend=r.pendencias||[];
+  const linhas=(r.itens||[]).map(i=>{
+    const g=i.grade?Object.entries(i.grade).filter(([,q])=>Number(q)>0).map(([t,q])=>esc(t)+' '+q).join(' · '):'';
+    return `<div style="display:flex;justify-content:space-between;gap:10px;padding:3px 0;border-top:1px solid #f0ece0">
+      <span style="min-width:0"><b>${i.quantidade}×</b> ${esc(nomeProdLimpo(i.descricao))}${i.cor?' <span class="muted">· '+esc(i.cor)+'</span>':''}${g?'<div class="muted" style="font-size:10.5px">'+g+'</div>':''}</span>
+      <span style="white-space:nowrap">${money(i.quantidade*(i.valorUnit||0))}</span></div>`;
+  }).join('');
+  if(pend.length){
+    const admin=S.user&&S.user.acesso==='total';
+    return `<div style="border:1px solid #f0b3a6;background:#fdecea;border-radius:8px;padding:10px 12px;font-size:12px">
+      <div style="font-weight:800;color:#c14a34;margin-bottom:4px">⚠ Não dá para emitir ainda — o sistema não sabe o que esta expedição leva</div>
+      <div style="margin-bottom:6px">${esc(r.expedicao||'')} leva <b>${r.pecasExpedicao}</b> peça(s)${r.pedido?' do pedido <b>'+esc(r.pedido)+'</b> (que tem '+r.totalPedido+')':''}, e o que foi conferido não casa com os itens do pedido:</div>
+      <ul style="margin:0 0 8px 18px;padding:0">${pend.map(p=>'<li>'+esc(p)+'</li>').join('')}</ul>
+      ${admin?`<button type="button" class="btn-sm" style="font-weight:700;color:#1e7a44" onclick="APP.formDefinirExpItens(${expedicaoId},${Number(pecas)||1},${Number(pedidoId)||0})">📝 Definir o que vai na nota</button>`:'<span class="muted">Peça ao administrador para definir o que vai na nota desta expedição.</span>'}
+    </div>`;
+  }
+  if(!linhas) return '';
+  const total=(r.itens||[]).reduce((s,i)=>s+i.quantidade,0);
+  const origem=r.origem==='conferido'?'montado pelo que foi <b>conferido</b> (bipado)':(r.origem==='pedido'?'pedido inteiro':'o que foi separado nesta expedição');
+  const parcial=r.totalPedido>0&&total<r.totalPedido;
+  return `<div style="border:1px solid #e7e3d8;background:#fffdf6;border-radius:8px;padding:9px 12px;font-size:12px">
+    <div style="display:flex;justify-content:space-between;gap:10px;align-items:baseline;margin-bottom:3px">
+      <b>🧾 Vai na nota: ${total} peça(s)${parcial?' <span class="muted" style="font-weight:400">de '+r.totalPedido+' do pedido</span>':''}</b>
+      <b>${r.bonificacao?'bonificação · sem cobrança':money(r.valor||0)}</b></div>
+    <div class="muted" style="font-size:10.5px;margin-bottom:4px">${origem}</div>
+    <div style="max-height:150px;overflow:auto">${linhas}</div></div>`;
+}
+// ADMIN: diz o que leva uma expedição que nasceu do formulário manual (sem retrato) e
+// cujo conferido não casa com o pedido. Grava e volta para a emissão da NF-e.
+async function formDefinirExpItens(id, pecas, pedidoId){
+  let d; try{ d=await api('/expedicoes/'+id+'/itens-a-definir'); }catch(e){ toast(e.message,'err'); return; }
+  closeModal(); // sai o popup da NF: ele volta, já atualizado, depois de gravar (ou ao cancelar)
+  const cards=(d.itens||[]).map(it=>{
+    const nome=`<div style="font-weight:700;font-size:13px">${esc(nomeProdLimpo(it.descricao))}${it.cor?' <span class="muted" style="font-weight:400">· '+esc(it.cor)+'</span>':''} <span class="muted" style="font-weight:400;font-size:11px">· ${money(it.valorUnit||0)}/pç</span></div>`;
+    if(it.temGrade){
+      const sizes=(it.linhas||[]).map(l=>`<div style="display:inline-flex;flex-direction:column;align-items:center;margin:0 10px 8px 0">
+        <span style="font-size:9px;color:#6b6b72;text-transform:uppercase">${esc(l.tamanho)} · falta ${l.max}</span>
+        <input type="number" min="0" max="${l.max}" value="${l.atual||0}" class="dei_g" data-pi="${it.pedidoItemId}" data-tam="${esc(l.tamanho)}" data-vu="${it.valorUnit||0}" oninput="APP.deiTotal()" style="width:56px;text-align:center;padding:4px;margin-top:2px" ${l.max>0?'':'disabled'}></div>`).join('');
+      return `<div style="padding:10px 12px;border:1px solid #e7e3d8;border-radius:8px;margin-bottom:8px;background:#fff">${nome}<div style="margin-top:6px;display:flex;flex-wrap:wrap">${sizes}</div></div>`;
+    }
+    return `<div style="padding:10px 12px;border:1px solid #e7e3d8;border-radius:8px;margin-bottom:8px;background:#fff;display:flex;justify-content:space-between;align-items:center;gap:12px"><div>${nome}<div class="muted" style="font-size:11px">falta ${it.max}</div></div><input type="number" min="0" max="${it.max}" value="${it.quantidade||0}" class="dei_q" data-pi="${it.pedidoItemId}" data-vu="${it.valorUnit||0}" oninput="APP.deiTotal()" style="width:74px;text-align:center;padding:5px"></div>`;
+  }).join('');
+  const pend=(d.pendencias||[]).length?`<div style="border:1px solid #f0b3a6;background:#fdecea;border-radius:8px;padding:8px 10px;font-size:11.5px;margin-bottom:10px"><b style="color:#c14a34">O que a conferência registrou e não casou:</b><ul style="margin:4px 0 0 18px;padding:0">${d.pendencias.map(p=>'<li>'+esc(p)+'</li>').join('')}</ul></div>`:'';
+  openModal(`<h3>📝 O que vai na nota · <span class="mono gold">${esc(d.numero)}</span></h3>
+    <div class="muted" style="font-size:12px;margin:-4px 0 10px">${esc(d.numero)} foi conferida com <b>${d.conferidas}</b> peça(s) do pedido <b>${esc(d.pedido)}</b>. Informe, por tamanho, o que ela realmente leva — a NF-e sai <b>só com isso</b> e o restante continua em aberto no pedido. O limite é o que ainda falta expedir.</div>
+    ${pend}
+    <div style="max-height:46vh;overflow:auto">${cards||'<div class="muted">Pedido sem itens.</div>'}</div>
+    <div id="dei_tot" style="font-size:12.5px;font-weight:700;margin-top:8px"></div>
+    <div class="mactions"><button class="btn-sm" onclick="APP.closeModal();APP.emitirNfePrompt(${id},${Number(pecas)||1},${Number(pedidoId)||0})">Cancelar</button><button class="btn-primary" onclick="APP.saveDefinirExpItens(${id},${Number(pecas)||1},${Number(pedidoId)||0})">Gravar e voltar à NF-e</button></div>`);
+  deiTotal();
+}
+function deiTotal(){
+  let pc=0, vl=0;
+  document.querySelectorAll('.dei_g,.dei_q').forEach(inp=>{ const q=Math.max(0,Number(inp.value||0)); pc+=q; vl+=q*Number(inp.dataset.vu||0); });
+  const el=$('dei_tot'); if(el) el.innerHTML='A nota vai levar: '+pc+' peça(s) · '+money(vl);
+}
+async function saveDefinirExpItens(id, pecas, pedidoId){
+  const map={};
+  document.querySelectorAll('.dei_g').forEach(inp=>{ const q=Math.max(0,Number(inp.value||0)); if(!q) return; const pi=inp.dataset.pi; if(!map[pi])map[pi]={pedidoItemId:Number(pi),grade:{}}; map[pi].grade[inp.dataset.tam]=q; });
+  document.querySelectorAll('.dei_q').forEach(inp=>{ const q=Math.max(0,Number(inp.value||0)); if(!q) return; map[inp.dataset.pi]={pedidoItemId:Number(inp.dataset.pi),quantidade:q}; });
+  const itens=Object.values(map);
+  if(!itens.length){ toast('Informe ao menos uma quantidade.','err'); return; }
+  const tot=itens.reduce((s,i)=>s+(i.grade?Object.values(i.grade).reduce((a,b)=>a+b,0):i.quantidade),0);
+  if(!(await uiConfirm({tipo:'warn', titulo:'Gravar o que vai na nota?', ok:'Gravar', cancel:'Voltar', msg:'A expedição passa a levar '+tot+' peça(s) e essa quantidade é abatida do que falta expedir no pedido. A NF-e sai só com isso.'}))) return;
+  try{ const r=await api('/expedicoes/'+id+'/definir-itens',{method:'POST',body:{itens}}); toast('✅ '+(r.mensagem||'Itens definidos.'),'ok'); closeModal(); emitirNfePrompt(id, pecas, pedidoId); }
+  catch(e){ toast(e.message,'err'); }
 }
 async function emitirNfeConfirmar(expedicaoId){
   const vol=Number(val('nfv_vol'))||1;
@@ -19282,7 +19362,7 @@ window.APP = {
   formMedida, saveMedida, removeMedida, loadCusto, calcPreco,
   formAviamento, saveAviamento, matAtivo, aviRender, matRender, gerarDoc,
   notifCiente, notifCienteTodas, notifImprimir,
-  emitirNfe, emitirNfePrompt, emitirNfeConfirmar, formFaturamento, fatCalc, emitirFaturamentoConfirmar, emitirRemessaFuturaPrompt, emitirRemessaFuturaConfirmar, etiquetaExpedicao, etiquetaExpedicaoPrompt, etiquetasUnitariasExp, pedidoEtiquetasPeca, estornarExp, canhotoExp, verCanhoto, abrirScanner, fecharScanner, formConferencia, conferirBip, devolverBip, confToggleDevolver, confSetCaixa, confSetTipo, confNovaCaixa, faturarConferido, despacharConferidoSemNf, formEditarExpItens, saveEditarExpItens, zerarConferencia, zerarCaixaConf, despacharExp, despacharDireto, expToggleDone, renderExpedicoes, expBuscar, renderExpTable, formEmailDoc, formEmailOc, sendEmailDoc,
+  emitirNfe, emitirNfePrompt, emitirNfeConfirmar, formDefinirExpItens, deiTotal, saveDefinirExpItens, formFaturamento, fatCalc, emitirFaturamentoConfirmar, emitirRemessaFuturaPrompt, emitirRemessaFuturaConfirmar, etiquetaExpedicao, etiquetaExpedicaoPrompt, etiquetasUnitariasExp, pedidoEtiquetasPeca, estornarExp, canhotoExp, verCanhoto, abrirScanner, fecharScanner, formConferencia, conferirBip, devolverBip, confToggleDevolver, confSetCaixa, confSetTipo, confNovaCaixa, faturarConferido, despacharConferidoSemNf, formEditarExpItens, saveEditarExpItens, zerarConferencia, zerarCaixaConf, despacharExp, despacharDireto, expToggleDone, renderExpedicoes, expBuscar, renderExpTable, formEmailDoc, formEmailOc, sendEmailDoc,
   formCaixas, cxSetCombo, cxSetQtd, cxSetPeso, cxSetTipo, cxAddLinha, cxDelLinha, cxAddBox, cxDelBox, saveCaixas, imprimirEtiquetasCaixas,
   formNfeAvulsa, nfAdd, nfDel, nfProd, nfCalc, nfPedSel, nfRemessaToggle, nfBonifToggle, nfAvulsoToggle, nfFornHint, saveNfeAvulsa, consultarNfe,
   cancelarNfe, cancelarEnvioNfe, reenviarNfe, nfCopiar, nfChaveCopiar, cobrancaDaNotaPrompt, cobrancaDaNota, expCobrancaForm, expCobrancaSalvar, expRastreioForm, expRastreioSalvar, expRastreioCel, devVendaForm, devVendaRascunho, devVendaEmitir, cartaCorrecaoNfe, baixarCartaCorrecao, cartaPdfNaJanela, enviarNfeEmail, enviarNfeEmailConfirmar, excluirNfe, baixarNfeArquivo, previaNfe, nfFiltrar, nfMesFiltrar, nfFaturamentoMeses, nfEhFaturamento, nfPedidosVendaFutura, nfChaveMes, nfMesLabel, sincronizarCfop,

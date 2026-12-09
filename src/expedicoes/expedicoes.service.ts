@@ -6,6 +6,7 @@ import {
 } from '@nestjs/common';
 import { Expedicao, Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import { garantirItensDaExpedicao, gravarRetrato, logRetrato, mensagemPendencias, residualDoItem, resolverItensDaExpedicao, ItemExpedicao } from './itens-expedicao';
 import { BancosService } from '../bancos/bancos.service';
 import { ArquivosService } from '../arquivos/arquivos.service';
 import { CreateExpedicaoDto } from './dto/create-expedicao.dto';
@@ -136,9 +137,17 @@ export class ExpedicoesService {
       throw new ConflictException(`Este pedido já tem ${jaTem} título(s) em contas a receber — não lanço outro para não cobrar duas vezes.`);
     }
 
-    // Valor: o do que foi REALMENTE expedido (snapshot), com o pedido como reserva.
-    const snap = (exp.itens as Array<{ quantidade: number; valorUnit: number }> | null) ?? [];
-    const doSnap = snap.reduce((s, i) => s + (Number(i.quantidade) || 0) * (Number(i.valorUnit) || 0), 0);
+    // Valor: o do que foi REALMENTE expedido. Sem retrato e levando só parte do
+    // pedido, vale o conferido — a "reserva" antiga era o pedido INTEIRO, e uma
+    // expedição de 15 peças cobraria as 244. Se não dá para saber o que saiu,
+    // só segue com o valor informado à mão.
+    const resolvido = await garantirItensDaExpedicao(this.prisma, exp, pedido, usuario, 'pela conferência, ao lançar a cobrança');
+    if (resolvido.pendencias.length && dto.valor == null) {
+      throw new BadRequestException(mensagemPendencias(exp.numero, resolvido.pendencias));
+    }
+    // Levando o pedido inteiro, vale o total do pedido (como sempre foi).
+    const doSnap = resolvido.origem === 'pedido' ? 0
+      : resolvido.itens.reduce((s, i) => s + (Number(i.quantidade) || 0) * (Number(i.valorUnit) || 0), 0);
     const base = Number(dto.valor ?? (doSnap > 0 ? doSnap : Number(pedido.valorTotal)));
     if (!(base > 0)) throw new BadRequestException('Informe o valor a cobrar — não consegui calcular pelo que foi expedido.');
 
@@ -809,6 +818,92 @@ export class ExpedicoesService {
       });
 
     return this.editarItens(id, empresaId, itensDto);
+  }
+
+  /**
+   * Expedição ligada a um pedido mas SEM retrato de itens (nasceu do formulário
+   * manual): devolve os itens do pedido com o que ainda falta expedir e a
+   * sugestão que a conferência permite — para o admin dizer o que ela leva.
+   */
+  async itensADefinir(id: number, empresaId: number) {
+    const exp = await this.getExp(id, empresaId);
+    if (((exp.itens as unknown[] | null) ?? []).length) throw new ConflictException(`${exp.numero} já tem os itens definidos — use "Editar quantidades".`);
+    if (!exp.pedidoId) throw new BadRequestException('Expedição sem pedido — não há itens de pedido para escolher.');
+    const pedido = await this.prisma.pedido.findUnique({ where: { id: exp.pedidoId }, include: { itens: true } });
+    if (!pedido) throw new NotFoundException('Pedido da expedição não encontrado.');
+    const r = await resolverItensDaExpedicao(this.prisma, exp, pedido);
+    const sug = new Map(r.itens.map((i) => [i.pedidoItemId, i]));
+    return {
+      numero: exp.numero, pedido: pedido.numero, pecas: exp.pecas, conferidas: exp.pecasConferidas,
+      despachada: exp.conferenciaStatus === 'despachado',
+      pendencias: r.pendencias,
+      itens: pedido.itens.map((it) => {
+        const res = residualDoItem(it);
+        const s = r.origem === 'pedido' ? undefined : sug.get(it.id);
+        if (res.porTamanho) {
+          return {
+            pedidoItemId: it.id, descricao: it.descricao, cor: it.cor ?? null, temGrade: true, valorUnit: Number(it.valorUnit),
+            linhas: Object.entries(res.porTamanho).map(([t, max]) => ({ tamanho: t, max, atual: Math.min(max, Number(s?.grade?.[t] ?? 0)) })),
+            quantidade: null as number | null, max: null as number | null,
+          };
+        }
+        return { pedidoItemId: it.id, descricao: it.descricao, cor: it.cor ?? null, temGrade: false, valorUnit: Number(it.valorUnit), linhas: [], quantidade: Math.min(res.total, Number(s?.quantidade ?? 0)), max: res.total };
+      }),
+    };
+  }
+
+  /**
+   * ADMIN: define O QUE ESTA EXPEDIÇÃO LEVA quando ela não tem retrato e a
+   * conferência não basta para dizer (ex.: bipou CONJUNTO e o pedido tem camisa
+   * e calça separadas; ou conferiu a mais que o pedido).
+   *
+   * Grava o retrato e abate o expedido do pedido — daí em diante a NF, a
+   * cobrança e o residual enxergam só isso. Vale também para expedição já
+   * despachada: é justamente o caso em que a mercadoria saiu e a nota ainda não.
+   * A contagem física (peças/volumes conferidos) NÃO muda.
+   */
+  async definirItens(
+    id: number, empresaId: number, usuario: string,
+    itensDto: Array<{ pedidoItemId: number; grade?: Record<string, number>; quantidade?: number }>,
+  ) {
+    const exp = await this.getExp(id, empresaId);
+    if (((exp.itens as unknown[] | null) ?? []).length) throw new ConflictException(`${exp.numero} já tem os itens definidos — use "Editar quantidades".`);
+    if (!exp.pedidoId) throw new BadRequestException('Expedição sem pedido — não há itens de pedido para escolher.');
+    const nfAtiva = await this.prisma.notaFiscal.findFirst({ where: { expedicaoId: id, status: { in: ['pendente', 'autorizada', 'simulada'] } } });
+    if (nfAtiva) throw new ConflictException(`${exp.numero} já tem a NF ${nfAtiva.numero} — cancele a nota antes de mudar os itens.`);
+    const pedido = await this.prisma.pedido.findUnique({ where: { id: exp.pedidoId }, include: { itens: true } });
+    if (!pedido) throw new NotFoundException('Pedido da expedição não encontrado.');
+    const porId = new Map(pedido.itens.map((i) => [i.id, i]));
+
+    const itens: ItemExpedicao[] = [];
+    for (const d of itensDto ?? []) {
+      const it = porId.get(Number(d.pedidoItemId));
+      if (!it) throw new BadRequestException(`Item ${d.pedidoItemId} não pertence ao pedido ${pedido.numero}.`);
+      const res = residualDoItem(it);
+      if (res.porTamanho) {
+        const grade: Record<string, number> = {};
+        for (const [t, qRaw] of Object.entries(d.grade ?? {})) {
+          const q = Math.floor(Number(qRaw) || 0);
+          if (q <= 0) continue;
+          const max = res.porTamanho[t] ?? 0;
+          if (q > max) throw new BadRequestException(`"${it.descricao}" TAM ${t}: máximo ${max} (o que falta expedir do pedido).`);
+          grade[t] = q;
+        }
+        const qtd = Object.values(grade).reduce((a, b) => a + b, 0);
+        if (qtd > 0) itens.push({ pedidoItemId: it.id, produtoId: it.produtoId, descricao: it.descricao, cor: it.cor ?? null, quantidade: qtd, valorUnit: Number(it.valorUnit), grade });
+      } else {
+        const q = Math.floor(Number(d.quantidade) || 0);
+        if (q < 0 || q > res.total) throw new BadRequestException(`"${it.descricao}": máximo ${res.total} (o que falta expedir do pedido).`);
+        if (q > 0) itens.push({ pedidoItemId: it.id, produtoId: it.produtoId, descricao: it.descricao, cor: it.cor ?? null, quantidade: q, valorUnit: Number(it.valorUnit), grade: null });
+      }
+    }
+    if (!itens.length) throw new BadRequestException('Informe ao menos uma quantidade.');
+
+    await this.prisma.$transaction((tx) => gravarRetrato(tx, exp, itens, pedido.itens), { maxWait: 15_000, timeout: 30_000 });
+    await logRetrato(this.prisma, exp, itens, usuario, 'definido à mão pelo administrador');
+    const pecas = itens.reduce((s, i) => s + i.quantidade, 0);
+    const valor = itens.reduce((s, i) => s + i.quantidade * i.valorUnit, 0);
+    return { ok: true, pecas, valor: Number(valor.toFixed(2)), mensagem: `${exp.numero}: a nota vai levar ${pecas} peça(s) em ${itens.length} item(ns).` };
   }
 
   private async criarExpedicao(

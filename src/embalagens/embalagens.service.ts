@@ -1,6 +1,7 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import { resolverItensDaExpedicao } from '../expedicoes/itens-expedicao';
 
 @Injectable()
 export class EmbalagensService {
@@ -40,9 +41,57 @@ export class EmbalagensService {
   async pesoDoPedido(empresaId: number, pedidoId: number) {
     const pedido = await this.prisma.pedido.findFirst({ where: { id: pedidoId, empresaId }, include: { itens: true } });
     if (!pedido) throw new NotFoundException('Pedido não encontrado.');
+    return this.pesoDosItens(empresaId, pedido.itens.map((i) => ({ produtoId: i.produtoId, quantidade: i.quantidade, grade: i.grade as Record<string, number> | null })));
+  }
+
+  /**
+   * Peso/volumes + O QUE VAI NA NOTA de uma EXPEDIÇÃO — é o que o popup de
+   * emissão da NF-e mostra.
+   *
+   * O popup calculava tudo pelo pedido inteiro: numa expedição de 15 peças de um
+   * pedido de 244 ele dizia "244 peças" e a pessoa não tinha como ver, antes de
+   * emitir, o que a nota ia levar. Agora a conta é da expedição (retrato ou
+   * conferência) e os volumes são os que foram de fato montados na bipagem.
+   * Só lê — não grava retrato nem mexe no pedido.
+   */
+  async pesoDaExpedicao(empresaId: number, expedicaoId: number) {
+    const exp = await this.prisma.expedicao.findUnique({ where: { id: expedicaoId }, omit: { canhotoImg: true } });
+    const dono = exp ? await this.prisma.cliente.findUnique({ where: { id: exp.clienteId }, select: { empresaId: true } }) : null;
+    if (!exp || !dono || dono.empresaId !== empresaId) throw new NotFoundException('Expedição não encontrada.');
+    const pedido = exp.pedidoId
+      ? await this.prisma.pedido.findUnique({ where: { id: exp.pedidoId }, include: { itens: true } })
+      : null;
+    const r = await resolverItensDaExpedicao(this.prisma, exp, pedido);
+    const peso = await this.pesoDosItens(empresaId, r.itens.map((i) => ({ produtoId: i.produtoId, quantidade: i.quantidade, grade: i.grade ?? null })));
+    // Volumes: os que a conferência montou (caixa/fardo com peça dentro) valem
+    // mais do que a estimativa pelo cadastro de embalagem.
+    const montados = ((exp.caixas as Array<{ pecas?: number }> | null) ?? []).filter((c) => (Number(c.pecas) || 0) > 0).length;
+    // Mesmo valor que a NF usa: pedido inteiro = total do pedido; senão, soma dos itens.
+    const valor = r.origem === 'pedido' && pedido
+      ? Number(pedido.valorTotal)
+      : r.itens.reduce((s, i) => s + i.quantidade * (Number(i.valorUnit) || 0), 0);
+    return {
+      ...peso,
+      volumes: montados || peso.volumes,
+      volumesDaConferencia: montados,
+      expedicao: exp.numero,
+      pedido: pedido?.numero ?? null,
+      origem: r.origem,
+      pendencias: r.pendencias,
+      totalPedido: r.totalPedido,
+      conferidas: exp.pecasConferidas,
+      pecasExpedicao: exp.pecas,
+      valor: Number(valor.toFixed(2)),
+      bonificacao: !!pedido?.bonificacao,
+      itens: r.itens.map((i) => ({ descricao: i.descricao, cor: i.cor ?? null, quantidade: i.quantidade, grade: i.grade ?? null, valorUnit: Number(i.valorUnit) || 0 })),
+    };
+  }
+
+  /** Peso líquido/bruto + volumes de uma lista de itens (produto · quantidade · grade). */
+  private async pesoDosItens(empresaId: number, itens: Array<{ produtoId: number | null; quantidade: number; grade?: Record<string, number> | null }>) {
     const emp = await this.prisma.empresa.findUnique({ where: { id: empresaId }, select: { pesoEmbalagemUnit: true } });
     const embUnit = Number(emp?.pesoEmbalagemUnit || 0);
-    const prodIds = pedido.itens.map((i) => i.produtoId).filter((x): x is number => x != null);
+    const prodIds = itens.map((i) => i.produtoId).filter((x): x is number => x != null);
     const prods = prodIds.length ? await this.prisma.produto.findMany({ where: { id: { in: prodIds } }, select: { id: true, pesoUnitario: true, pesoPorTamanho: true, caixaId: true, pecasPorCaixa: true, fardoId: true, pecasPorFardo: true } }) : [];
     const pmap = new Map(prods.map((p) => [p.id, p]));
     const embIds = [...new Set(prods.flatMap((p) => [p.caixaId, p.fardoId]).filter((x): x is number => x != null))];
@@ -52,9 +101,9 @@ export class EmbalagensService {
     let pesoLiquido = 0, pesoEmbalagens = 0, volumes = 0, totalPecas = 0;
     let dimensoes: string | null = null;
     let semPeso = 0;
-    for (const it of pedido.itens) {
+    for (const it of itens) {
       const prod = it.produtoId ? pmap.get(it.produtoId) : null;
-      const grade = (it.grade as Record<string, number> | null) ?? null;
+      const grade = it.grade ?? null;
       const porTam: Record<string, number> = grade && Object.keys(grade).length ? grade : { 'ÚNICO': it.quantidade };
       const pt = (prod?.pesoPorTamanho as Record<string, number> | null) ?? {};
       const pUnit = Number(prod?.pesoUnitario || 0);

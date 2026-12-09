@@ -8,6 +8,7 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { Cliente, Filial, Fornecedor, NFeStatus, NotaFiscal, Pedido, PedidoItem, Prisma, Produto, Transportadora } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import { garantirItensDaExpedicao, mensagemPendencias } from '../expedicoes/itens-expedicao';
 import { EmailService } from '../email/email.service';
 import { renderPreviaNfe, PreviaNfeData } from './nfe-previa.renderer';
 import { conferirQuantidades } from './quantidade-item';
@@ -80,7 +81,7 @@ export class NfeService {
     usuario: string,
     transporte?: { volumes?: number; especie?: string; pesoLiquido?: number; pesoBruto?: number; dimensoes?: string; transportadoraId?: number; placaVeiculo?: string; modalidadeFrete?: number; valorFrete?: number },
   ) {
-    const exp = await this.prisma.expedicao.findUnique({ where: { id: expedicaoId } });
+    let exp = await this.prisma.expedicao.findUnique({ where: { id: expedicaoId } });
     if (!exp) throw new NotFoundException(`Expedição ${expedicaoId} não encontrada.`);
     const cliente = await this.prisma.cliente.findUnique({ where: { id: exp.clienteId } });
     if (!cliente || cliente.empresaId !== empresaId) {
@@ -91,7 +92,7 @@ export class NfeService {
     });
     if (jaEmitida) throw new ConflictException(`Expedição já possui a nota ${jaEmitida.numero}.`);
 
-    const pedido = exp.pedidoId
+    let pedido = exp.pedidoId
       ? await this.prisma.pedido.findUnique({ where: { id: exp.pedidoId }, include: { itens: true } })
       : null;
 
@@ -118,7 +119,24 @@ export class NfeService {
         };
       }
     }
-    // Expedição PARCIAL: a NF reflete só o que foi expedido (snapshot em exp.itens).
+    // A NF leva o que a EXPEDIÇÃO leva — nunca "o pedido, na dúvida".
+    //
+    // Expedição gerada pelo pedido tem o retrato em exp.itens. A criada pelo
+    // formulário manual não tinha, e aí a nota saía com o pedido INTEIRO: a
+    // EXP-0212 conferiu e despachou 15 peças do PV109 e a NF ia com as 244.
+    // Agora, sem retrato e levando só parte do pedido, vale o que foi CONFERIDO
+    // (o retrato é gravado aqui, e o resto do fluxo segue como numa parcial).
+    // Se o conferido não casa com o pedido, a emissão PARA e diz o motivo.
+    const resolvido = await garantirItensDaExpedicao(this.prisma, exp, pedido, usuario, 'pela conferência, ao emitir a NF-e');
+    if (resolvido.pendencias.length) {
+      throw new BadRequestException(mensagemPendencias(exp.numero, resolvido.pendencias));
+    }
+    if (resolvido.gravou) {
+      // O retrato mexeu no expedido do pedido: recarrega os dois para o
+      // desmembramento (PVxxx-N) abater do pai com os números de agora.
+      exp = (await this.prisma.expedicao.findUnique({ where: { id: expedicaoId } }))!;
+      pedido = await this.prisma.pedido.findUnique({ where: { id: exp.pedidoId! }, include: { itens: true } });
+    }
     const snap = exp.itens as Array<{ produtoId: number | null; descricao: string; cor?: string | null; quantidade: number; valorUnit: number; grade?: Record<string, number> | null }> | null;
     let itens: Array<{ produtoId: number | null; descricao: string; cor?: string | null; quantidade: number; valorUnit: Prisma.Decimal; grade?: Record<string, number> | null }>;
     let valor: Prisma.Decimal;
@@ -126,6 +144,7 @@ export class NfeService {
       itens = snap.map((s) => ({ produtoId: s.produtoId ?? null, descricao: s.descricao, cor: s.cor ?? null, quantidade: s.quantidade, valorUnit: new Prisma.Decimal(s.valorUnit), grade: s.grade ?? null }));
       valor = itens.reduce((acc, it) => acc.plus(it.valorUnit.mul(it.quantidade)), new Prisma.Decimal(0));
     } else {
+      // Sem retrato só chega aqui a expedição que leva o pedido inteiro.
       itens = (pedido?.itens ?? []) as typeof itens;
       valor = pedido?.valorTotal ?? new Prisma.Decimal(0);
     }
@@ -440,6 +459,9 @@ export class NfeService {
     if (!faturamento) throw new BadRequestException('Emita a NF de FATURAMENTO do pedido antes da remessa de entrega futura.');
 
     const pedido = await this.prisma.pedido.findUnique({ where: { id: exp.pedidoId }, include: { itens: true } });
+    // Mesma regra da NF de venda: sem retrato, vale o conferido — não o pedido inteiro.
+    const resolvido = await garantirItensDaExpedicao(this.prisma, exp, pedido, usuario, 'pela conferência, ao emitir a remessa de entrega futura');
+    if (resolvido.pendencias.length) throw new BadRequestException(mensagemPendencias(exp.numero, resolvido.pendencias));
     let destinatario = cliente;
     if (pedido?.clienteUnidadeId) {
       const uni = await this.prisma.clienteUnidade.findUnique({ where: { id: pedido.clienteUnidadeId } });
@@ -449,7 +471,7 @@ export class NfeService {
     }
 
     // Só o que foi expedido nesta parcial (snapshot em exp.itens).
-    const snap = exp.itens as Array<{ produtoId: number | null; descricao: string; cor?: string | null; quantidade: number; valorUnit: number; grade?: Record<string, number> | null }> | null;
+    const snap = (resolvido.gravou ? resolvido.itens : exp.itens) as Array<{ produtoId: number | null; descricao: string; cor?: string | null; quantidade: number; valorUnit: number; grade?: Record<string, number> | null }> | null;
     const itens = (snap && snap.length ? snap : (pedido?.itens ?? []).map((i) => ({ produtoId: i.produtoId, descricao: i.descricao, cor: i.cor, quantidade: i.quantidade, valorUnit: Number(i.valorUnit), grade: (i.grade as Record<string, number> | null) ?? null })))
       .map((s) => ({ produtoId: s.produtoId ?? null, descricao: this.descComCor(s.descricao, s.cor ?? null), quantidade: s.quantidade, valorUnit: new Prisma.Decimal(s.valorUnit), grade: s.grade ?? null }));
     if (!itens.length) throw new BadRequestException('Nada expedido nesta parcial para emitir a remessa.');

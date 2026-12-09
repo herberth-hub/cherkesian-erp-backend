@@ -107,6 +107,25 @@ export class ExpedicoesController {
     return this.expedicoesService.ajustarAoConferido(id, user.empresaId);
   }
 
+  /** ADMIN: itens do pedido p/ dizer o que leva uma expedição SEM retrato (formulário manual). */
+  @Get(':id/itens-a-definir')
+  itensADefinir(@Param('id', ParseIntPipe) id: number, @CurrentUser() user: AuthUser) {
+    if (user.acesso !== 'total') throw new ForbiddenException('Apenas o administrador pode definir os itens da expedição.');
+    return this.expedicoesService.itensADefinir(id, user.empresaId);
+  }
+
+  /** ADMIN: grava o que a expedição leva (retrato) e abate o expedido do pedido. */
+  @Post(':id/definir-itens')
+  @HttpCode(HttpStatus.OK)
+  definirItens(
+    @Param('id', ParseIntPipe) id: number,
+    @Body('itens') itens: Array<{ pedidoItemId: number; grade?: Record<string, number>; quantidade?: number }>,
+    @CurrentUser() user: AuthUser,
+  ) {
+    if (user.acesso !== 'total') throw new ForbiddenException('Apenas o administrador pode definir os itens da expedição.');
+    return this.expedicoesService.definirItens(id, user.empresaId, user.usuario, itens ?? []);
+  }
+
   /** Itens da expedição em formato editável (admin) — quantidade por tamanho + máximo. */
   @Get(':id/itens-editaveis')
   itensEditaveis(@Param('id', ParseIntPipe) id: number, @CurrentUser() user: AuthUser) {
