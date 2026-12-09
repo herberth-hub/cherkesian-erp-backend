@@ -35,6 +35,7 @@ import {
   textoBloco,
   totalDestaque,
 } from './pdf.renderer';
+import { conteudoDaRemessa, ordenarTamanhos } from '../expedicoes/conteudo-remessa';
 
 /** Tipos suportados nesta fase, com prefixo de numeração e área(s) RBAC exigida(s). */
 const TIPOS: Record<string, { titulo: string; prefixo: string; area: Area | Area[] }> = {
@@ -1802,6 +1803,10 @@ export class DocumentosService {
    * saber o que veio nesta entrega. Aqui vão emitente, destinatário, volumes,
    * os itens com a grade de tamanhos e o canhoto de recebimento.
    *
+   * A grade vem de `conteudoDaRemessa`: o retrato da expedição e, na falta dele
+   * (expedição lançada pelo formulário manual), o que foi BIPADO na conferência.
+   * Só sobra o aviso "não detalhados" quando não há retrato nem bipagem.
+   *
    * Não leva valores: documento sem NF que declara preço vira discussão fiscal,
    * e o que o cliente precisa conferir é a contagem.
    */
@@ -1813,7 +1818,13 @@ export class DocumentosService {
       throw new NotFoundException(`Expedição ${expId} não encontrada.`);
     }
     const pedido = exp.pedidoId
-      ? await this.prisma.pedido.findUnique({ where: { id: exp.pedidoId }, select: { numero: true, filialId: true, ordemCompraCliente: true } })
+      ? await this.prisma.pedido.findUnique({
+        where: { id: exp.pedidoId },
+        select: {
+          numero: true, filialId: true, ordemCompraCliente: true,
+          itens: { select: { id: true, produtoId: true, descricao: true, cor: true, quantidade: true, quantidadeExpedida: true, valorUnit: true, grade: true, gradeExpedida: true }, orderBy: { id: 'asc' } },
+        },
+      })
       : null;
     // Emitente: a filial do pedido; sem ela, a matriz.
     const filial = pedido?.filialId
@@ -1840,19 +1851,39 @@ export class DocumentosService {
     secao(doc, 'Emitente');
     camposDuplos(doc, [
       ['Razão social', filial?.nomeFantasia || filial?.nome || 'Grupo Cherkesian'],
-      ['CNPJ', cnpjBonito(filial?.cnpj)],
-      ['Inscrição estadual', filial?.inscricaoEstadual ?? '—'],
+      // CNPJ e IE no mesmo campo: quatro campos fecham em duas linhas e sobra
+      // página para a grade e as assinaturas ficarem na mesma folha.
+      ['CNPJ · Inscrição estadual', `${cnpjBonito(filial?.cnpj)} · IE ${filial?.inscricaoEstadual ?? '—'}`],
       ['Endereço', enderecoDe(filial)],
       ['Telefone', filial?.telefone ?? '—'],
     ]);
 
+    // Endereço: o de entrega informado na expedição. A expedição manual não
+    // pede endereço — aí sai o do cadastro do cliente, dito como tal, em vez de
+    // um papel com "—" no destino.
+    const temEntrega = !!String(exp.endereco ?? '').trim();
+    const ruaCadastro = [cliente.logradouro, cliente.numeroEndereco].filter(Boolean).join(', ');
+    const enderecoCadastro = [ruaCadastro, cliente.bairro].filter(Boolean).join(' — ');
+    const cidadeCadastro = cliente.municipio && cliente.uf ? `${cliente.municipio}/${cliente.uf}` : (cliente.cidadeUf ?? null);
     secao(doc, 'Destinatário');
     camposDuplos(doc, [
       ['Cliente', cliente.nome],
       ['CNPJ/CPF', cliente.cnpjCpf ?? '—'],
-      ['Endereço de entrega', exp.endereco ?? '—'],
-      ['Cidade/UF · CEP', `${exp.cidadeUf ?? '—'} · ${exp.cep ?? '—'}`],
+      temEntrega
+        ? ['Endereço de entrega', String(exp.endereco)]
+        : [enderecoCadastro ? 'Endereço (cadastro do cliente)' : 'Endereço de entrega', enderecoCadastro || '—'],
+      ['Cidade/UF · CEP', temEntrega
+        ? `${exp.cidadeUf ?? '—'} · ${exp.cep ?? '—'}`
+        : `${exp.cidadeUf ?? cidadeCadastro ?? '—'} · ${exp.cep ?? cliente.cep ?? '—'}`],
     ]);
+
+    // CONTEÚDO — a grade do que está indo. Retrato da expedição; sem ele, o que
+    // foi bipado na conferência. Sem nenhum dos dois, não inventa: avisa.
+    const conteudo = await conteudoDaRemessa(this.prisma, exp, pedido ? { numero: pedido.numero, itens: pedido.itens } : null);
+    // Volumes: as caixas/fardos que a conferência montou. O campo `volumes` da
+    // expedição é digitado na criação e fica para trás (a EXP-0134 dizia "1
+    // volume" com 14 fardos montados) — só vale quando não há volume montado.
+    const nVolumes = conteudo.volumesMontados || exp.volumes;
 
     secao(doc, 'Dados da remessa');
     camposDuplos(doc, [
@@ -1860,64 +1891,86 @@ export class DocumentosService {
       ['Data da saída', dataBR(exp.data)],
       ['Pedido de origem', pedido?.numero ?? '—'],
       ['Ordem de compra', pedido?.ordemCompraCliente ?? '—'],
-      ['Volumes', String(exp.volumes)],
+      ['Volumes', String(nVolumes)],
       ['Total de peças', String(exp.pecas)],
       ['Transporte', exp.transportadora ?? '—'],
       ['Rastreio', exp.rastreioTransp || exp.rastreio || '—'],
     ]);
 
-    // Itens DESTA remessa (snapshot). Sem snapshot, não inventa: avisa.
-    const snap = exp.itens as Array<{ descricao: string; cor?: string | null; quantidade: number; grade?: Record<string, number> | null }> | null;
-    if (snap && snap.length) {
-      const ESCADA = ['PP', 'P', 'M', 'G', 'GG', 'G1', 'G2', 'G3', 'G4', 'G5', 'G6', 'G7', 'G8', 'ÚNICO'];
-      const presentes = new Set<string>();
-      for (const i of snap) {
-        const g = i.grade ?? null;
-        if (g && Object.keys(g).length) Object.entries(g).forEach(([t, q]) => { if (Number(q) > 0) presentes.add(t.toUpperCase()); });
-        else presentes.add('ÚNICO');
-      }
-      const tamanhos = ESCADA.filter((s) => presentes.has(s)).concat([...presentes].filter((s) => !ESCADA.includes(s)));
-      const totPorTam: Record<string, number> = {};
-      let total = 0;
-      const linhas = snap.map((i, idx) => {
-        const g = i.grade ?? null;
-        const q: Record<string, number> = {};
-        const add = (t: string, v: number) => { if (v > 0) { q[t] = (q[t] ?? 0) + v; totPorTam[t] = (totPorTam[t] ?? 0) + v; total += v; } };
-        if (g && Object.keys(g).length) Object.entries(g).forEach(([t, v]) => add(t.toUpperCase(), Number(v) || 0));
-        else add('ÚNICO', Number(i.quantidade) || 0);
-        const grade = tamanhos.map((t) => (q[t] ? `${t}: ${q[t]}` : null)).filter(Boolean).join(' · ');
-        return [
-          String(idx + 1).padStart(2, '0'),
-          i.descricao,
-          i.cor ?? '—',
-          grade || '—',
-          String(Object.values(q).reduce((s, n) => s + n, 0)),
-        ];
+    const gradeTexto = (g: Record<string, number>): string =>
+      ordenarTamanhos(Object.keys(g)).map((t) => `${t}: ${g[t]}`).join(' · ');
+    if (conteudo.itens.length) {
+      const idsProduto = [...new Set(conteudo.itens.map((i) => i.produtoId).filter((x): x is number => x != null))];
+      const produtos = idsProduto.length
+        ? await this.prisma.produto.findMany({ where: { id: { in: idsProduto } }, select: { id: true, codigo: true } })
+        : [];
+      const codigoDe = new Map(produtos.map((p) => [p.id, p.codigo]));
+      const sizes = ordenarTamanhos(conteudo.itens.flatMap((i) => Object.keys(i.grade)));
+      const totBySize: Record<string, number> = {};
+      const rows = conteudo.itens.map((i, idx) => {
+        for (const [t, q] of Object.entries(i.grade)) totBySize[t] = (totBySize[t] ?? 0) + q;
+        return {
+          num: String(idx + 1).padStart(2, '0'),
+          codigo: (i.produtoId != null ? codigoDe.get(i.produtoId) : null) ?? null,
+          descricao: i.descricao,
+          cor: i.cor,
+          qtyBySize: i.grade,
+          vUnit: '',
+          vTotal: '',
+        };
       });
-      secao(doc, `Conteúdo da remessa · ${total} peça(s)`, 30 + linhas.length * 22);
-      tabela(
-        doc,
-        [
-          { titulo: '#', largura: 28 },
-          { titulo: 'Descrição', largura: 190 },
-          { titulo: 'Cor', largura: 80 },
-          { titulo: 'Tamanhos', largura: 145 },
-          { titulo: 'Qtd', largura: 52, alinhamento: 'right' },
-        ],
-        linhas,
-      );
-      doc.moveDown(0.4);
+      // Reserva só o cabeçalho + as primeiras linhas: a tabela pagina sozinha
+      // (repetindo o cabeçalho). Reservar a tabela inteira jogava uma grade de 13
+      // itens para a página seguinte e deixava meia folha em branco.
+      secao(doc, `Conteúdo da remessa · ${conteudo.total} peça(s)`, 70);
+      // Letra maior quando há poucos tamanhos (é papel de conferência); com a
+      // escada inteira, a letra do pedido para a descrição não ser espremida.
+      const fonte = sizes.length <= 6 ? 8.6 : sizes.length <= 9 ? 8 : 7.4;
+      pedidoGradeTabela(doc, { sizes, rows, totBySize, totPecas: conteudo.total, totValor: '' }, { semValor: true, totalLinha: true, fonte, descMin: sizes.length > 11 ? 100 : 130 });
       doc.fillColor('#242a26').font('Helvetica-Bold').fontSize(10)
-        .text(`Total: ${total} peça(s) em ${exp.volumes} volume(s).`, 50, doc.y, { width: doc.page.width - 100 });
-      doc.font('Helvetica').fontSize(10);
+        .text(`Total: ${conteudo.total} peça(s) em ${nVolumes} volume(s).`, 50, doc.y, { width: doc.page.width - 100 });
+      // De onde veio a contagem — quem recebe sabe se foi conferência peça a peça.
+      if (conteudo.origem === 'conferido') {
+        const quem = exp.conferidoPor ? ` por ${exp.conferidoPor}` : '';
+        const quando = exp.conferidoEm ? ` em ${dataBR(exp.conferidoEm)}` : '';
+        doc.fillColor('#807d72').font('Helvetica').fontSize(8.5)
+          .text(`Grade apurada na conferência da expedição (leitura das etiquetas peça a peça)${quem}${quando}.`, 50, doc.y + 2, { width: doc.page.width - 100 });
+      }
+      // A expedição diz N peças e a grade soma outro número: não esconde.
+      if (conteudo.total !== exp.pecas) {
+        doc.fillColor('#9a5a00').font('Helvetica-Bold').fontSize(9)
+          .text(`Atenção: a expedição registra ${exp.pecas} peça(s) e a grade detalhada soma ${conteudo.total}. Confira antes de despachar.`, 50, doc.y + 2, { width: doc.page.width - 100 });
+      }
+      doc.fillColor('#242a26').font('Helvetica').fontSize(10);
+
+      // Mais de um volume: o que vai dentro de cada caixa/fardo.
+      if (conteudo.volumes.length > 1) {
+        const linhasVol = conteudo.volumes.map((v) => [
+          `${v.tipo === 'fardo' ? 'Fardo' : 'Caixa'} ${v.numero}`,
+          v.itens.map((i) => `${i.descricao}${i.cor ? ' · ' + i.cor : ''} — ${gradeTexto(i.grade)}`).join('\n'),
+          String(v.itens.reduce((t, i) => t + i.quantidade, 0)),
+        ]);
+        secao(doc, 'Conteúdo por volume', 30 + linhasVol.length * 22);
+        tabela(
+          doc,
+          [
+            { titulo: 'Volume', largura: 70 },
+            { titulo: 'Conteúdo', largura: 373 },
+            { titulo: 'Peças', largura: 52, alinhamento: 'right' },
+          ],
+          linhasVol,
+        );
+      }
     } else {
       secao(doc, 'Conteúdo da remessa');
       doc.fillColor('#9a5a00').font('Helvetica-Bold').fontSize(9)
-        .text(`${exp.pecas} peça(s) em ${exp.volumes} volume(s). Os itens desta expedição não foram detalhados no sistema.`, 50, doc.y, { width: doc.page.width - 100 });
+        .text(`${exp.pecas} peça(s) em ${nVolumes} volume(s). Os itens desta expedição não foram detalhados no sistema: ela não nasceu de um pedido com grade e as peças não foram bipadas na conferência.`, 50, doc.y, { width: doc.page.width - 100 });
       doc.fillColor('#242a26').font('Helvetica').fontSize(10);
     }
 
-    secao(doc, 'Observações');
+    // Observações + assinaturas andam juntas: se não couberem no fim da folha,
+    // vão as duas para a próxima (título solto no rodapé não serve a ninguém).
+    secao(doc, 'Observações', 110);
     textoBloco(
       doc,
       'Este documento acompanha a mercadoria apenas para conferência do conteúdo pelo destinatário. '
@@ -1926,7 +1979,9 @@ export class DocumentosService {
       + ' Confira as peças no recebimento e comunique qualquer divergência ao emitente.',
     );
 
-    assinaturas(doc, `${filial?.nomeFantasia || filial?.nome || 'Emitente'} — Expedição`, `${cliente.nome} — Recebido em ___/___/____`);
+    // O nome do cliente já está no destinatário; repeti-lo aqui quebrava a
+    // linha da data em três ("___/___/" numa linha, "____" na outra).
+    assinaturas(doc, `${filial?.nomeFantasia || filial?.nome || 'Emitente'} — Expedição`, 'Recebido por (nome legível e assinatura) — ___/___/____');
     return doc;
   }
 

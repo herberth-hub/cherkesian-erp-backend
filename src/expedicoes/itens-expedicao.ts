@@ -181,35 +181,55 @@ export function casarConferidoComPedido(
 }
 
 type Db = Prisma.TransactionClient;
-type ExpBase = { id: number; numero: string; pedidoId: number | null; pecas: number; pecasConferidas: number; itens: unknown; caixas: unknown };
+export type ExpBase = { id: number; numero: string; pedidoId: number | null; pecas: number; pecasConferidas: number; itens: unknown; caixas: unknown };
 type CaixaJson = { numero?: number; pecas?: number; codigos?: string[]; conteudo?: Array<{ descricao?: string; cor?: string | null; tamanho?: string | null; qtd?: number }> };
 
-/** Lê o que foi bipado nos volumes, com o produto de cada etiqueta quando ela resolve. */
-async function lerConferido(db: Db, exp: ExpBase): Promise<LinhaConferida[]> {
+/** Soma linhas iguais (mesmo produto · descrição · cor · tamanho) numa só. */
+function somarLinhas(linhas: LinhaConferida[]): LinhaConferida[] {
+  const acc = new Map<string, LinhaConferida>();
+  for (const l of linhas) {
+    const k = `${l.produtoId ?? ''}|${norm(l.descricao)}|${norm(l.cor)}|${normTamanho(l.tamanho)}`;
+    const cur = acc.get(k);
+    if (cur) cur.qtd += l.qtd; else acc.set(k, { ...l });
+  }
+  return [...acc.values()];
+}
+
+/** O que foi bipado em UM volume (caixa/fardo) da expedição. */
+export type VolumeConferido = { numero: number; tipo: string | null; pecas: number; linhas: LinhaConferida[] };
+
+/**
+ * Lê o que foi bipado, VOLUME A VOLUME, com o produto de cada etiqueta quando
+ * ela resolve. É a mesma leitura que a NF usa — só que sem juntar as caixas,
+ * para quem precisa dizer o que vai dentro de cada uma (declaração de conteúdo).
+ */
+export async function lerConferidoPorVolume(db: Db, exp: { caixas: unknown }): Promise<VolumeConferido[]> {
   const caixas = (exp.caixas as CaixaJson[] | null) ?? [];
   const codigos = [...new Set(caixas.flatMap((c) => c.codigos ?? []).filter((c) => !/^KIT-/i.test(c)))];
   const unidades = codigos.length
     ? await db.unidadeEstoque.findMany({ where: { codigo: { in: codigos } }, select: { codigo: true, produtoId: true, descricao: true, cor: true, tamanho: true } })
     : [];
   const porCodigo = new Map(unidades.map((u) => [u.codigo, u]));
-  const acc = new Map<string, LinhaConferida>();
-  const soma = (l: LinhaConferida) => {
-    const k = `${l.produtoId ?? ''}|${norm(l.descricao)}|${norm(l.cor)}|${normTamanho(l.tamanho)}`;
-    const cur = acc.get(k);
-    if (cur) cur.qtd += l.qtd; else acc.set(k, { ...l });
-  };
-  for (const c of caixas) {
+  return caixas.map((c, idx) => {
     const cods = c.codigos ?? [];
     const achadas = cods.map((x) => porCodigo.get(x)).filter((u): u is NonNullable<typeof u> => !!u);
     // Volume montado SÓ por etiqueta unitária: usa a etiqueta (traz o produto).
     // Qualquer outra coisa (kit, caixa montada à mão): usa o conteúdo descrito.
-    if (cods.length && achadas.length === cods.length && achadas.length === (Number(c.pecas) || 0)) {
-      for (const u of achadas) soma({ produtoId: u.produtoId, descricao: u.descricao ?? u.codigo, cor: u.cor ?? null, tamanho: u.tamanho ?? null, qtd: 1 });
-    } else {
-      for (const l of c.conteudo ?? []) soma({ produtoId: null, descricao: l.descricao ?? '', cor: l.cor ?? null, tamanho: l.tamanho ?? null, qtd: Number(l.qtd) || 0 });
-    }
-  }
-  return [...acc.values()];
+    const linhas: LinhaConferida[] = (cods.length && achadas.length === cods.length && achadas.length === (Number(c.pecas) || 0))
+      ? achadas.map((u) => ({ produtoId: u.produtoId, descricao: u.descricao ?? u.codigo, cor: u.cor ?? null, tamanho: u.tamanho ?? null, qtd: 1 }))
+      : (c.conteudo ?? []).map((l) => ({ produtoId: null, descricao: l.descricao ?? '', cor: l.cor ?? null, tamanho: l.tamanho ?? null, qtd: Number(l.qtd) || 0 }));
+    return {
+      numero: Number(c.numero) || idx + 1,
+      tipo: (c as { tipo?: string | null }).tipo ?? null,
+      pecas: Number(c.pecas) || 0,
+      linhas: somarLinhas(linhas),
+    };
+  });
+}
+
+/** Lê o que foi bipado nos volumes, com o produto de cada etiqueta quando ela resolve. */
+async function lerConferido(db: Db, exp: ExpBase): Promise<LinhaConferida[]> {
+  return somarLinhas((await lerConferidoPorVolume(db, exp)).flatMap((v) => v.linhas));
 }
 
 /** Resolve os itens da expedição. SÓ LÊ — quem grava é `garantirItensDaExpedicao`. */

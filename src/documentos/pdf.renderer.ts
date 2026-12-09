@@ -494,17 +494,35 @@ export function pedidoGradeTabela(
     totPecas: number;
     totValor: string;
   },
-  opts: { semValor?: boolean } = {},
+  // totalLinha: coluna TOTAL com a soma de cada linha (documento sem valores,
+  //   onde a quantidade do item é o que o leitor confere).
+  // fonte: corpo da tabela (padrão 7.4 — pedido grande em 1 página). Documento de
+  //   conferência com poucas linhas pode pedir letra maior.
+  // descMin: largura mínima da descrição (padrão 64). Os tamanhos ficam com o que
+  //   sobra; com muitos tamanhos a descrição espremida quebra no meio da palavra.
+  opts: { semValor?: boolean; totalLinha?: boolean; fonte?: number; descMin?: number } = {},
 ): void {
   const sv = !!opts.semValor;
+  const tl = !!opts.totalLinha;
+  const fsCorpo = opts.fonte ?? 7.4;
+  const fsCab = fsCorpo - 0.6;
   const x0 = 50;
   const tableW = doc.page.width - 100;
-  const cItem = 16, cCod = 62, cCor = 44, cVU = sv ? 0 : 42, cVT = sv ? 0 : 56;
+  // Com fonte maior, código e cor crescem junto — senão "PRD-CON-0006" e
+  // "AZUL CLARO" quebram em duas linhas numa tabela que tem espaço sobrando.
+  const escala = fsCorpo / 7.4;
+  let cCor = 44;
+  if (opts.fonte) {
+    doc.font('Helvetica').fontSize(fsCorpo);
+    const maiorCor = Math.max(0, ...data.rows.map((r) => doc.widthOfString(r.cor ?? '—')));
+    cCor = Math.min(110, Math.max(Math.round(44 * escala), Math.ceil(maiorCor) + 8));
+  }
+  const cItem = Math.round(16 * escala), cCod = Math.round(62 * escala), cVU = sv ? 0 : 42, cVT = sv ? 0 : 56, cTot = tl ? 36 : 0;
   const nS = Math.max(1, data.sizes.length);
   // As colunas de tamanho ganham o espaço restante depois de reservar uma
   // descrição mínima. Se não couber, encolhem até o mínimo (e a fonte diminui).
-  const cDescMin = 64;
-  const fixo = cItem + cCod + cCor + cVU + cVT;
+  const cDescMin = opts.descMin ?? 64;
+  const fixo = cItem + cCod + cCor + cVU + cVT + cTot;
   const paraSizesEDesc = tableW - fixo;
   let cSize = Math.floor((paraSizesEDesc - cDescMin) / nS);
   cSize = Math.max(13, Math.min(30, cSize));
@@ -518,38 +536,54 @@ export function pedidoGradeTabela(
     ...data.sizes.map((s) => (data.totBySize[s] ? String(data.totBySize[s]) : '')),
   ];
   const maxLen = Math.max(2, ...conteudoTam.map((x) => x.length));
-  const sizeFs = Math.max(5.2, Math.min(7.4, (cSize - 3) / (maxLen * 0.56)));
-  const idxSizeIni = 4, idxSizeFim = 3 + data.sizes.length; // colunas de tamanho: [4 .. 3+nS]
+  const sizeFs = Math.max(5.2, Math.min(fsCorpo, (cSize - 3) / (maxLen * 0.56)));
+  // Colunas de tamanho: [4 .. 3+nS]. O limite é EXCLUSIVO (4+nS) — com 3+nS a
+  // última coluna de tamanho ficava de fora e saía desalinhada das demais.
+  const idxSizeIni = 4, idxSizeFim = 4 + data.sizes.length;
+  const idxTot = tl ? idxSizeFim : -1; // coluna TOTAL da linha, logo depois dos tamanhos
   const cols: Array<{ w: number; a: 'left' | 'center' | 'right' }> = [
     { w: cItem, a: 'center' }, { w: cCod, a: 'left' }, { w: cDesc, a: 'left' }, { w: cCor, a: 'left' },
     ...data.sizes.map(() => ({ w: cSize, a: 'center' as const })),
+    ...(tl ? [{ w: cTot, a: 'center' as const }] : []),
     ...(sv ? [] : [{ w: cVU, a: 'right' as const }, { w: cVT, a: 'right' as const }]),
   ];
-  const headers = ['#', 'CÓDIGO', 'DESCRIÇÃO', 'COR', ...data.sizes, ...(sv ? [] : ['V.UN', 'V.TOTAL'])];
+  const headers = ['#', 'CÓDIGO', 'DESCRIÇÃO', 'COR', ...data.sizes, ...(tl ? ['TOTAL'] : []), ...(sv ? [] : ['V.UN', 'V.TOTAL'])];
 
   // Altura de uma linha (pela coluna mais alta — descrição/cor quebram linha).
   const alturaLinha = (cells: string[], o: { header?: boolean; total?: boolean } = {}) => {
-    const fs = o.header ? 6.8 : 7.4;
+    const fs = o.header ? fsCab : fsCorpo;
     doc.font(o.header || o.total ? 'Helvetica-Bold' : 'Helvetica').fontSize(fs);
+    // Código, descrição e cor podem quebrar linha — a mais alta manda.
+    const hCod = doc.heightOfString(cells[1] || '', { width: cols[1].w - 6 });
     const hDesc = doc.heightOfString(cells[2] || '', { width: cols[2].w - 6 });
     const hCor = doc.heightOfString(cells[3] || '', { width: cols[3].w - 6 });
-    return Math.max(o.header ? 16 : 15, Math.max(hDesc, hCor) + 6);
+    return Math.max(o.header ? 16 : 15, Math.max(hCod, hDesc, hCor) + 6);
   };
   // Desenha a linha na posição atual (SEM decidir quebra de página).
   const desenha = (cells: string[], rowH: number, o: { header?: boolean; total?: boolean } = {}) => {
-    const fsBase = o.header ? 6.8 : 7.4;
+    const fsBase = o.header ? fsCab : fsCorpo;
     let x = x0; const y = doc.y;
     for (let i = 0; i < cols.length; i++) {
       if (o.header) doc.rect(x, y, cols[i].w, rowH).fill('#f4f0e2');
       else if (o.total) doc.rect(x, y, cols[i].w, rowH).fill('#faf6ea');
       doc.rect(x, y, cols[i].w, rowH).lineWidth(0.4).strokeColor('#c9bd93').stroke();
       // Colunas de tamanho: fonte reduzida e SEM quebra (número nunca empilha).
-      const ehTam = i >= idxSizeIni && i < idxSizeFim;
-      const fs = ehTam ? Math.min(fsBase, sizeFs) : fsBase;
+      const ehTot = i === idxTot;
+      const ehTam = (i >= idxSizeIni && i < idxSizeFim) || ehTot;
+      let fs = ehTam && !ehTot ? Math.min(fsBase, sizeFs) : fsBase;
       const pad = ehTam ? 2 : 3;
+      const fonteCel = o.header || o.total || ehTot ? 'Helvetica-Bold' : 'Helvetica';
+      // Número nunca quebra: se ainda assim não couber (total de 4 dígitos em
+      // coluna estreita saía "125" numa linha e "7" na outra), encolhe SÓ a célula.
+      if (ehTam && cells[i]) {
+        const largura = doc.font(fonteCel).fontSize(fs).widthOfString(cells[i]);
+        const cabe = cols[i].w - pad * 2 - 0.5;
+        if (largura > cabe) fs = Math.max(4.5, fs * (cabe / largura));
+      }
       // Tamanho: linha única, centralizada na vertical; demais colunas alinham no topo (podem quebrar).
       const ty = ehTam ? y + (rowH - fs) / 2 - 1 : y + 3;
-      doc.fillColor(o.header ? OURO_ESCURO : TINTA).font(o.header || o.total ? 'Helvetica-Bold' : 'Helvetica').fontSize(fs)
+      // O total da linha sai em negrito: é o número que o leitor confere primeiro.
+      doc.fillColor(o.header ? OURO_ESCURO : TINTA).font(fonteCel).fontSize(fs)
         .text(cells[i] ?? '', x + pad, ty, { width: cols[i].w - pad * 2, align: cols[i].a, lineBreak: !ehTam });
       x += cols[i].w;
     }
@@ -561,12 +595,14 @@ export function pedidoGradeTabela(
   desenhaCabecalho();
   const linhaFim = doc.page.height - 80;
   for (const r of data.rows) {
-    const cells = [r.num, r.codigo ?? '—', r.descricao, r.cor ?? '—', ...data.sizes.map((s) => (r.qtyBySize[s] ? String(r.qtyBySize[s]) : '')), ...(sv ? [] : [r.vUnit, r.vTotal])];
+    const somaLinha = data.sizes.reduce((t, s) => t + (Number(r.qtyBySize[s]) || 0), 0);
+    const cells = [r.num, r.codigo ?? '—', r.descricao, r.cor ?? '—', ...data.sizes.map((s) => (r.qtyBySize[s] ? String(r.qtyBySize[s]) : '')), ...(tl ? [String(somaLinha)] : []), ...(sv ? [] : [r.vUnit, r.vTotal])];
     const rowH = alturaLinha(cells);
     if (doc.y + rowH > linhaFim) { doc.addPage(); desenhaCabecalho(); }
     desenha(cells, rowH);
   }
-  const totalCells = ['', '', 'TOTAL', sv ? `${data.totPecas} pç` : '', ...data.sizes.map((s) => (data.totBySize[s] ? String(data.totBySize[s]) : '0')), ...(sv ? [] : [String(data.totPecas), data.totValor])];
+  // Com a coluna TOTAL, o total geral vai nela (e não espremido na coluna da cor).
+  const totalCells = ['', '', 'TOTAL', sv && !tl ? `${data.totPecas} pç` : '', ...data.sizes.map((s) => (data.totBySize[s] ? String(data.totBySize[s]) : '0')), ...(tl ? [String(data.totPecas)] : []), ...(sv ? [] : [String(data.totPecas), data.totValor])];
   const totalH = alturaLinha(totalCells, { total: true });
   if (doc.y + totalH > linhaFim) { doc.addPage(); desenhaCabecalho(); }
   desenha(totalCells, totalH, { total: true });
