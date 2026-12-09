@@ -50,7 +50,7 @@ export interface Ponta {
 }
 
 export interface CotacaoDoPedido {
-  pedido: { id: number; numero: string; etapa: string; clienteId: number; valorTotal: number; embalagemPreferida: TipoVolume | null; vendedorId: number | null; criadoPor: string | null };
+  pedido: { id: number; numero: string; etapa: string; clienteId: number; valorTotal: number; embalagemPreferida: TipoVolume | null; vendedorId: number | null; criadoPor: string | null; frete: string | null };
   itens: Array<{ descricao: string; cor: string | null; quantidade: number }>;
   remetente: Ponta;
   destinatario: Ponta;
@@ -164,7 +164,7 @@ export async function cotacaoDoPedido(db: Db, empresaId: number, pedidoId: numbe
   return {
     pedido: {
       id: pedido.id, numero: pedido.numero, etapa: pedido.etapa, clienteId: pedido.clienteId, valorTotal,
-      embalagemPreferida: preferencia, vendedorId: pedido.vendedorId ?? null, criadoPor: pedido.criadoPor ?? null,
+      embalagemPreferida: preferencia, vendedorId: pedido.vendedorId ?? null, criadoPor: pedido.criadoPor ?? null, frete: pedido.frete ?? null,
     },
     itens: pedido.itens.map((i) => ({ descricao: i.descricao, cor: i.cor ?? null, quantidade: i.quantidade })),
     remetente,

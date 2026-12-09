@@ -38,6 +38,8 @@ import {
 import { conteudoDaRemessa, ordenarTamanhos } from '../expedicoes/conteudo-remessa';
 import { carregarPlano, cotacaoDoPedido, oQueFaltaNoPlano, tipoVolume } from '../embalagens/cotacao-frete';
 import { linhaEmTexto } from '../embalagens/plano-embalagem';
+import { QUANDO_FALTAR_CADASTRO, medidasEmTexto, regrasDaPolitica } from '../embalagens/politica-texto';
+import { LIMITE_VOLUME } from '../expedicoes/expedicoes.service';
 
 /** Tipos suportados nesta fase, com prefixo de numeração e área(s) RBAC exigida(s). */
 const TIPOS: Record<string, { titulo: string; prefixo: string; area: Area | Area[] }> = {
@@ -63,6 +65,8 @@ const TIPOS: Record<string, { titulo: string; prefixo: string; area: Area | Area
   declaracao_conteudo: { titulo: 'Declaração de Conteúdo', prefixo: 'DEC', area: 'expedicao' },
   // Vai para a TRANSPORTADORA: o pedido resumido + volumes, medidas, peso e cubagem.
   cotacao_frete: { titulo: 'Cotação de Frete', prefixo: 'CTF', area: ['vendas', 'expedicao'] },
+  // O papel que fica afixado no setor. A referência é a própria empresa.
+  politica_expedicao: { titulo: 'Política de Expedição', prefixo: 'POL', area: ['expedicao', 'vendas', 'cadastros'] },
   ficha_medidas: { titulo: 'Ficha de Medidas', prefixo: 'MED', area: 'medidas' },
   // Ficha técnica do produto: pode ser emitida por produção (cadastros) e comercial (vendas).
   // Esta é a do CLIENTE — folha de aprovação, sem consumo de material.
@@ -452,6 +456,8 @@ export class DocumentosService {
         return this.pdfDeclaracaoConteudo(referenciaId, empresaId, numero);
       case 'cotacao_frete':
         return this.pdfCotacaoFrete(referenciaId, empresaId, numero);
+      case 'politica_expedicao':
+        return this.pdfPoliticaExpedicao(empresaId, numero);
       case 'ficha_medidas':
         return this.pdfMedidas(referenciaId, empresaId, numero);
       case 'ficha_tecnica':
@@ -2112,6 +2118,69 @@ export class DocumentosService {
 
     secao(doc, 'Solicitação', 50);
     textoBloco(doc, 'Solicitamos cotação de frete para a carga acima: valor do frete, prazo de entrega e validade da cotação.');
+    return doc;
+  }
+
+  /**
+   * POLÍTICA DE EXPEDIÇÃO — uma página, para imprimir e afixar no setor.
+   *
+   * As embalagens e os limites são lidos do cadastro/sistema na hora: o papel
+   * reimpresso depois de trocar a caixa-padrão já sai com a caixa nova. O texto
+   * das regras é o mesmo da tela (politica-texto.ts).
+   */
+  private async pdfPoliticaExpedicao(empresaId: number, numero: string): Promise<Pdf> {
+    const embalagens = await this.prisma.embalagem.findMany({ where: { empresaId, ativo: true }, orderBy: [{ tipo: 'asc' }, { nome: 'asc' }] });
+    const limites = { caixa: LIMITE_VOLUME.caixa, fardo: LIMITE_VOLUME.fardo };
+    // Vigência = quando a política foi emitida pela 1ª vez. Reimprimir meses
+    // depois não pode fazer o papel dizer que a regra começou a valer hoje.
+    const primeira = await this.prisma.documento.findFirst({ where: { tipo: 'politica_expedicao' }, select: { geradoEm: true }, orderBy: { id: 'asc' } });
+    const doc = novoDocumento('Política de Expedição', numero);
+    const largura = doc.page.width - 100;
+
+    doc.fillColor('#242a26').font('Helvetica-Bold').fontSize(13).text('Obrigatória em todo pedido, de todo cliente.', 50, doc.y, { width: largura });
+    doc.moveDown(0.2);
+    doc.fillColor('#6a675e').font('Helvetica').fontSize(10).text(
+      'O cliente é avisado de quantos volumes vai receber e o frete é cotado antes de a mercadoria ficar pronta. Para isso valer, o que sai da expedição tem de ser o que o pedido prometeu.',
+      50, doc.y, { width: largura, lineGap: 1.5 },
+    );
+
+    secao(doc, 'Embalagens-padrão');
+    tabela(doc, [
+      { titulo: 'Tipo', largura: 55 },
+      { titulo: 'Embalagem', largura: 145 },
+      { titulo: 'Medidas C × L × A', largura: 115 },
+      { titulo: 'Peso vazia', largura: 65, alinhamento: 'right' },
+      { titulo: 'Limite por volume', largura: 115, alinhamento: 'right' },
+    ], embalagens.length ? embalagens.map((e) => [
+      e.tipo === 'fardo' ? 'Fardo' : 'Caixa',
+      e.nome,
+      medidasEmTexto(e) ?? 'sem medidas',
+      `${Number(e.pesoVazio).toLocaleString('pt-BR')} kg`,
+      `até ${e.tipo === 'fardo' ? limites.fardo : limites.caixa} peças`,
+    ]) : [['—', 'Nenhuma embalagem cadastrada', '—', '—', '—']]);
+    doc.moveDown(0.2);
+    doc.fillColor('#6a675e').font('Helvetica').fontSize(8.5).text(
+      'Quantas peças vão em cada volume é o que está no cadastro do produto; o limite acima é o teto que o sistema trava na bipagem.',
+      50, doc.y, { width: largura },
+    );
+
+    secao(doc, 'Regras');
+    regrasDaPolitica(embalagens, limites).forEach((r, i) => {
+      doc.fillColor('#242a26').font('Helvetica-Bold').fontSize(11.5).text(`${i + 1}. ${r.titulo}`, 50, doc.y + 2, { width: largura });
+      doc.fillColor('#242a26').font('Helvetica').fontSize(10.5).text(r.texto, 66, doc.y + 1, { width: largura - 16, lineGap: 2 });
+      doc.moveDown(0.45);
+    });
+
+    doc.x = 50; // o texto da regra recua; o título da seção volta para a margem
+    secao(doc, 'Quando faltar cadastro', 40);
+    doc.fillColor('#242a26').font('Helvetica').fontSize(10.5).text(QUANDO_FALTAR_CADASTRO, 50, doc.y, { width: largura, lineGap: 2 });
+
+    // Vigência e aprovação: papel afixado sem data e sem dono não é política.
+    doc.moveDown(1.6);
+    const y = doc.y;
+    doc.fillColor('#6a675e').font('Helvetica').fontSize(9.5).text(`Em vigor a partir de ${dataBR(primeira?.geradoEm ?? new Date())}`, 50, y, { width: 220 });
+    doc.moveTo(330, y + 11).lineTo(doc.page.width - 50, y + 11).lineWidth(0.7).strokeColor('#242a26').stroke();
+    doc.fillColor('#6a675e').font('Helvetica').fontSize(9).text('Diretoria', 330, y + 15, { width: doc.page.width - 380, align: 'center' });
     return doc;
   }
 

@@ -7,6 +7,7 @@ import { AuthUser } from '../auth/auth.types';
 import { pedidoEhDaCarteira } from '../common/rbac/carteira';
 import { ItemPlano, TipoVolume, conformidadeDoProduto } from './plano-embalagem';
 import { carregarPlano, cotacaoDoPedido, oQueFaltaNoPlano, tipoVolume } from './cotacao-frete';
+import { QUANDO_FALTAR_CADASTRO, regrasDaPolitica } from './politica-texto';
 
 @Injectable()
 export class EmbalagensService {
@@ -144,7 +145,14 @@ export class EmbalagensService {
       select: { id: true, nome: true, contato: true, email: true, whatsapp: true, telefone: true, municipio: true, uf: true },
       orderBy: { nome: 'asc' },
     });
-    return { ...c, falta: oQueFaltaNoPlano(c.plano), transportadoras };
+    // A cotação (CTF) que já foi gerada para este pedido, se houver — a tela usa
+    // para não oferecer de novo, a cada edição, o que já foi pedido à transportadora.
+    const ctf = await this.prisma.documento.findFirst({
+      where: { tipo: 'cotacao_frete', referencia: String(pedidoId) },
+      select: { numero: true, geradoEm: true, geradoPor: true },
+      orderBy: { id: 'desc' },
+    });
+    return { ...c, falta: oQueFaltaNoPlano(c.plano), transportadoras, cotacao: ctf };
   }
 
   /** Em que o pedido vai embalado (caixa | fardo | padrão do produto). */
@@ -189,6 +197,8 @@ export class EmbalagensService {
       embalagens,
       // O teto por volume que a conferência trava na bipagem.
       limites: { caixa: LIMITE_VOLUME.caixa, fardo: LIMITE_VOLUME.fardo },
+      regras: regrasDaPolitica(embalagens, { caixa: LIMITE_VOLUME.caixa, fardo: LIMITE_VOLUME.fardo }),
+      quandoFaltar: QUANDO_FALTAR_CADASTRO,
       total: produtos.length,
       conformes: produtos.length - pendentes.length,
       pendentes,
