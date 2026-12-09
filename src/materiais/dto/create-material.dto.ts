@@ -79,6 +79,8 @@ export class CreateMaterialDto {
   @IsOptional() @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) largura?: number;
   @IsOptional() @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) gramatura?: number;
   @IsOptional() @IsNumber({ maxDecimalPlaces: 3 }) @Min(0) gramaturaLinear?: number;
+  /** Rendimento da malha comprada por quilo: peças por kg (ex.: 5). `null` limpa. */
+  @IsOptional() @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) pecasPorKg?: number | null;
   /** Símbolos de conservação: 'lavar;alvejar;secar;passar;limpeza' (ver conservacao.ts). */
   @IsOptional() @IsString() @MaxLength(60) conservacao?: string;
 

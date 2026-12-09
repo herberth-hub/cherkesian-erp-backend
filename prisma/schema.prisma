@@ -807,6 +807,10 @@ model Material {
   largura         Decimal? @db.Decimal(6,2)  // metros (ex.: 1,60)
   gramatura       Decimal? @db.Decimal(8,2)  // g/m² (ex.: 127,00)
   gramaturaLinear Decimal? @db.Decimal(8,3)  // g/ml (ex.: 0,215)
+  // RENDIMENTO da malha comprada por quilo: quantas peças 1 kg rende em média
+  // (ex.: 5). A ficha do produto sugere o consumo a partir dele (1 ÷ rendimento,
+  // mais a folga). É dado informado por quem corta — nunca calculado nem presumido.
+  pecasPorKg      Decimal? @db.Decimal(8,2)
   // Símbolos de conservação (NBR NM ISO 3758) lidos da etiqueta do fabricante: 5 códigos
   // separados por ';' — lavar;alvejar;secar;passar;limpeza (ex.: "30s;nao;baixa;110;P").
   // Vocabulário e textos em src/materiais/conservacao.ts. Origem da etiqueta de composição.

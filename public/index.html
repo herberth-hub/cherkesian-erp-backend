@@ -4168,7 +4168,7 @@ async function formProduto(id, prefill){
   try{ window.__EMBLIST=await api('/embalagens'); }catch(e){ window.__EMBLIST=window.__EMBLIST||[]; }
   window.__pesoPorTam=(p.pesoPorTamanho&&typeof p.pesoPorTamanho==='object')?Object.assign({},p.pesoPorTamanho):{};
   window.__codPorTam=(p.codigosPorTamanho&&typeof p.codigosPorTamanho==='object')?Object.assign({},p.codigosPorTamanho):{};
-  let __tecMat=null, __tecCons='', __tecUn='m'; window.__tecPorTam={}; window.__TECAD=[]; window.__TECAD_DEL=[];
+  let __tecMat=null, __tecCons='', __tecUn='m'; window.__tecPorTam={}; window.__tecAuto=false; window.__TECAD=[]; window.__TECAD_DEL=[];
   if(id){ try{ const cs=await api('/consumo?produtoId='+id); if(cs&&cs.length){
     const matDe=cid=>(window.__MATLIST||[]).find(m=>m.id===cid)||null;
     // Tecido PRINCIPAL = material (tecido/malha/matéria-prima) com maior consumo, EXCLUINDO
@@ -4246,7 +4246,7 @@ async function formProduto(id, prefill){
         <input type="hidden" id="f_tecmat" value="${__tecMat?__tecMat.id:''}">
         <div id="f_tec_hint" class="muted" style="font-size:10.5px;margin-top:3px"></div></div>
       <div class="mrow"><label class="fl">Consumo por peça <span class="muted">(p/ baixa automática)</span></label>
-        <div style="display:flex;gap:6px"><input id="f_teccons" class="inp" type="number" step="0.001" min="0" value="${__tecCons}" placeholder="ex.: 1.80" oninput="APP.tecPick()" style="flex:1"><input id="f_tecun" class="inp" value="${esc(__tecUn)}" style="width:64px" placeholder="m/kg"></div></div>
+        <div style="display:flex;gap:6px"><input id="f_teccons" class="inp" type="number" step="0.001" min="0" value="${__tecCons}" placeholder="ex.: 1.80" oninput="APP.tecManual()" style="flex:1"><input id="f_tecun" class="inp" value="${esc(__tecUn)}" style="width:64px" placeholder="m/kg"></div></div>
     </div>
     <div class="mrow" style="margin-top:2px"><button type="button" class="btn-sm" onclick="APP.tecTamToggle()" title="Consumo diferente por tamanho (uma calça G4 gasta mais que uma PP)">📏 Consumo por tamanho (PP…G8)</button><div id="f_tectam" style="display:none;margin-top:8px"></div></div>
     ${secDivisor('OUTROS TECIDOS DA PEÇA (forro, gola, punho, recorte de outra cor…)')}
@@ -4351,13 +4351,18 @@ function prodMargemLive(){
 function prodTipoToggle(){ const rev=$('p_tipo')&&val('p_tipo')==='revenda'; const h=$('f_tiporev'); if(h) h.style.display=rev?'':'none'; }
 // ----- Consumo de tecido POR TAMANHO (opcional, precisão na OP) -----
 const ESCADA_TAM=['PP','P','M','G','GG','G1','G2','G3','G4','G5','G6','G7','G8'];
-function tecTamSizes(){ const g=(val('f_grade')||'').toUpperCase(); const p=g.split(/[,;/ ]+/).map(s=>s.trim()).filter(Boolean); return p.length?p.slice(0,16):ESCADA_TAM; }
+function tecTamSizes(){ const g=(val('f_grade')||'').toUpperCase().trim();
+  // "PP ao G4", "PP a G8", "PP-G4" = intervalo da escada (antes virava os "tamanhos" PP, AO e G4).
+  const iv=g.match(/^([A-Z0-9]+)\s*(?:\s(?:AO|A|ATÉ|ATE)\s|[-–…])\s*([A-Z0-9]+)$/);
+  if(iv){ const a=ESCADA_TAM.indexOf(iv[1]), b=ESCADA_TAM.indexOf(iv[2]); if(a>=0 && b>a) return ESCADA_TAM.slice(a,b+1); }
+  const p=g.split(/[,;/ ]+/).map(s=>s.trim()).filter(Boolean); return p.length?p.slice(0,16):ESCADA_TAM; }
 function tecTamToggle(){
   const box=$('f_tectam'); if(!box) return;
   if(box.style.display!=='none'){ box.style.display='none'; return; }
   const pt=window.__tecPorTam||{};
   box.innerHTML='<div class="muted" style="font-size:11px;margin-bottom:5px">Consumo por tamanho (deixe vazio p/ usar o consumo padrão acima). Usado na OP para calcular o material com precisão.</div>'
-    +'<div style="display:flex;flex-wrap:wrap;gap:8px">'+tecTamSizes().map(t=>`<div style="display:flex;flex-direction:column;align-items:center"><label class="fl" style="font-size:10px;letter-spacing:.5px">${esc(t)}</label><input class="inp tectam" data-tam="${esc(t)}" type="number" step="0.001" min="0" value="${pt[t]!=null?pt[t]:''}" style="width:62px;text-align:center;padding:4px 3px;font-size:12px"></div>`).join('')+'</div>';
+    +(window.__tecAuto?'<div style="font-size:11px;margin-bottom:6px;color:#7a5b12;background:#faf6ea;border:1px solid #efe2b8;border-radius:6px;padding:5px 8px">Preenchido pelo rendimento do tecido: a <b>média</b> por peça + '+Math.round(FOLGA_CONSUMO*100)+'% de folga, igual em todos os tamanhos. Ajuste os tamanhos que gastam mais ou menos.</div>':'')
+    +'<div style="display:flex;flex-wrap:wrap;gap:8px">'+tecTamSizes().map(t=>`<div style="display:flex;flex-direction:column;align-items:center"><label class="fl" style="font-size:10px;letter-spacing:.5px">${esc(t)}</label><input class="inp tectam" data-tam="${esc(t)}" type="number" step="0.001" min="0" value="${pt[t]!=null?pt[t]:''}" oninput="APP.tecManual()" style="width:62px;text-align:center;padding:4px 3px;font-size:12px"></div>`).join('')+'</div>';
   box.style.display='';
 }
 function tecLerPorTam(){ const pt={};
@@ -4547,8 +4552,44 @@ function tecDDPick(id){
   const m=(window.__MATLIST||[]).find(x=>x.id===id); if(!m) return;
   const inp=$('f_tec'); if(inp) inp.value=tecMatLabel(m);
   const dd=$('f_tecdd'); if(dd) dd.style.display='none';
+  const hid=$('f_tecmat'); if(hid) hid.value=m.id;
+  tecAoEscolher(m);
   tecPick();
 }
+// ----- Consumo sugerido pelo RENDIMENTO do tecido (malha comprada por quilo) -----
+// O dono do artigo sabe quantas peças 1 kg rende em média (Material.pecasPorKg). O
+// consumo por peça sai daí — 1 ÷ rendimento — com uma folga a mais: no corte, sobra
+// de malha se resolve; falta para a OP. Arredonda PARA CIMA no grama pelo mesmo motivo.
+const FOLGA_CONSUMO = 0.05;
+function tecSugestao(m){
+  if(!m) return null;
+  const r=Number(m.pecasPorKg);
+  if(!(r>0) || !/^kg$/i.test(String(m.unidade||'').trim())) return null;
+  const base=1/r, cons=Math.ceil(base*(1+FOLGA_CONSUMO)*1000-1e-6)/1000;
+  // A mesma ponte do custo: kg por metro linear = largura × gramatura ÷ 1000.
+  const kgM=(Number(m.largura)>0 && Number(m.gramatura)>0) ? Number(m.largura)*Number(m.gramatura)/1000 : null;
+  return { pecas:r, base, cons, metros: kgM ? cons/kgM : null };
+}
+/** Põe o consumo sugerido no campo padrão e em TODOS os tamanhos da grade. */
+function tecAplicarSugestao(){
+  const m=tecAdMat(Number(val('f_tecmat'))); const s=tecSugestao(m); if(!s) return false;
+  const fc=$('f_teccons'), fu=$('f_tecun'); if(fc) fc.value=s.cons; if(fu) fu.value=m.unidade||'kg';
+  const pt={}; tecTamSizes().forEach(t=>{ pt[String(t).toUpperCase()]=s.cons; });
+  window.__tecPorTam=pt; window.__tecAuto=true;
+  const box=$('f_tectam'); if(box){ box.style.display='none'; tecTamToggle(); }   // abre a grade já preenchida
+  tecPick();
+  return true;
+}
+/** Ao ESCOLHER um tecido: preenche pelo rendimento — sem passar por cima do que foi digitado à mão. */
+function tecAoEscolher(m){
+  const vazio=!(Number(val('f_teccons'))>0) && !tecPorTamValues().length;
+  if(!vazio && !window.__tecAuto) return;            // consumo digitado à mão: fica como está (o aviso oferece o botão)
+  if(tecSugestao(m)){ tecAplicarSugestao(); return; }
+  // Trocou para um tecido sem rendimento: o número que veio do tecido anterior não vale para este.
+  if(window.__tecAuto){ const fc=$('f_teccons'); if(fc) fc.value=''; window.__tecPorTam={}; window.__tecAuto=false; const box=$('f_tectam'); if(box){ box.innerHTML=''; box.style.display='none'; } }
+  const fu=$('f_tecun'); if(fu) fu.value=m.unidade||'m';   // a unidade acompanha o tecido (antes ficava "m" numa malha em kg)
+}
+function tecManual(){ window.__tecAuto=false; tecPick(); }
 function tecPick(){
   const txt=(val('f_tec')||'').trim(); const mats=window.__MATLIST||[];
   const m=mats.find(x=>(x.descricao+' · '+x.codigo)===txt) || mats.find(x=>x.descricao===txt) || mats.find(x=>x.codigo===((txt.split('·').pop()||'').trim()));
@@ -4563,7 +4604,17 @@ function tecPick(){
     const consEstim = ptVals.length ? (ptVals.reduce((a,b)=>a+b,0)/ptVals.length) : cons;
     const rende = consEstim>0 ? Math.floor(saldo/consEstim) : null;
     const mediaTxt = ptVals.length ? (' (média '+consEstim.toLocaleString('pt-BR',{maximumFractionDigits:2})+' '+esc(m.unidade||'m')+'/peça)') : '';
-    if(hint) hint.innerHTML = '📦 Estoque: <b>'+saldo.toLocaleString('pt-BR')+' '+esc(m.unidade||'')+'</b>'+(rende!=null?(' · rende <b style="color:#1e7a44">~'+rende.toLocaleString('pt-BR')+' peças</b>'+mediaTxt):' · informe o consumo p/ calcular o rendimento');
+    const sg=tecSugestao(m); let sgTxt='';
+    if(sg){
+      const f3=n=>n.toLocaleString('pt-BR',{minimumFractionDigits:3,maximumFractionDigits:3});
+      const igual = cons===sg.cons && ptVals.length>0 && ptVals.every(v=>v===sg.cons);
+      sgTxt='<div style="margin-top:3px">📐 1 kg rende ~<b>'+sg.pecas.toLocaleString('pt-BR')+'</b> peças → '+f3(sg.base)+' kg + '+Math.round(FOLGA_CONSUMO*100)+'% de folga = <b>'+f3(sg.cons)+' kg/peça</b>'
+        +(sg.metros!=null?' (≈ '+sg.metros.toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2})+' m de malha)':'')
+        +(igual?'':' · <a href="#" onclick="APP.tecAplicarSugestao();return false" style="font-weight:700;color:#7a5b12">preencher todos os tamanhos</a>')+'</div>';
+    } else if(/^kg$/i.test(String(m.unidade||'').trim())){
+      sgTxt='<div style="margin-top:3px">Cadastre o <b>rendimento (peças por kg)</b> na ficha deste tecido para o consumo vir preenchido sozinho.</div>';
+    }
+    if(hint) hint.innerHTML = '📦 Estoque: <b>'+saldo.toLocaleString('pt-BR')+' '+esc(m.unidade||'')+'</b>'+(rende!=null?(' · rende <b style="color:#1e7a44">~'+rende.toLocaleString('pt-BR')+' peças</b>'+mediaTxt):' · informe o consumo p/ calcular o rendimento')+sgTxt;
   } else {
     if(hid) hid.value='';
     if(hint) hint.textContent = txt?'Tecido não cadastrado em Materiais — cadastre p/ vincular e ter baixa automática.':'';
@@ -5298,6 +5349,7 @@ async function formMaterial(id){
     <div class="grid2">${field('mt_artigo','Artigo','value="'+esc(m.artigo||'')+'" placeholder="ex.: ROVASOL PELETIZADO"')}${field('mt_ordem','Ordem / código do artigo','value="'+esc(m.codigoArtigo||'')+'" placeholder="ex.: 02.116.001.1"')}</div>
     ${field('mt_comp','Composição','value="'+esc(m.composicao||'')+'" placeholder="ex.: 70% ALGODÃO 30% POLIÉSTER"')}
     <div class="grid3">${field('mt_larg','Largura (m)','type="number" step="0.01" value="'+(m.largura!=null?m.largura:'')+'" placeholder="1,60"')}${field('mt_gram','Gramatura (g/m²)','type="number" step="0.01" value="'+(m.gramatura!=null?m.gramatura:'')+'" placeholder="127,00"')}${field('mt_grml','Gr/ml','type="number" step="0.001" value="'+(m.gramaturaLinear!=null?m.gramaturaLinear:'')+'" placeholder="0,215"')}</div>
+    <div class="grid2" style="align-items:end">${field('mt_rend','Rendimento — peças por kg (malha)','type="number" step="0.01" min="0" value="'+(m.pecasPorKg!=null?Number(m.pecasPorKg):'')+'" placeholder="ex.: 5"')}<div class="muted" style="font-size:11px;padding-bottom:10px">Quantas peças 1 kg rende em média. Com ele, ao escolher esta malha na ficha do produto o consumo de todos os tamanhos já vem preenchido (1 ÷ rendimento + 5% de folga).</div></div>
     ${conservaCampos(m)}
     ${id?'<div id="mat_cores"></div>':''}
     <div class="mactions"><button class="btn-sm" onclick="APP.closeModal()">Cancelar</button>
@@ -5336,6 +5388,7 @@ async function addCorArtigo(){
   if(m.largura!=null) body.largura=Number(m.largura);
   if(m.gramatura!=null) body.gramatura=Number(m.gramatura);
   if(m.gramaturaLinear!=null) body.gramaturaLinear=Number(m.gramaturaLinear);
+  if(m.pecasPorKg!=null) body.pecasPorKg=Number(m.pecasPorKg);
   if(m.fornecedorId) body.fornecedorId=m.fornecedorId;
   if(m.conservacao) body.conservacao=m.conservacao;
   try{ await api('/materiais',{method:'POST',body}); toast('Cor "'+cor+'" adicionada ao artigo.','ok'); const i=$('mat_novacor'); if(i)i.value=''; renderMatCores(); }
@@ -5363,6 +5416,7 @@ async function saveMaterial(id){
   const larg=val('mt_larg'); if(larg) base.largura=Number(larg);
   const gram=val('mt_gram'); if(gram) base.gramatura=Number(gram);
   const grml=val('mt_grml'); if(grml) base.gramaturaLinear=Number(grml);
+  if($('mt_rend')){ const rend=val('mt_rend'); base.pecasPorKg = rend ? Number(rend) : null; }   // vazio limpa
   base.conservacao=conservaDoForm();
   if(!base.categoria||!base.descricao){ toast('Categoria e descrição são obrigatórias.','err'); return; }
   let fid=null;
@@ -19377,7 +19431,7 @@ async function anomAnexo(ev,id,eventoId){
 }
 
 // ---------- API pública p/ onclick ----------
-window.APP = {
+window.APP = { tecAplicarSugestao, tecManual,
   pcAba, pcAbrir, pcSoGrupos, pcAplicar, pcPeriodoRapido, pcCsv, pcBusca, pcFormConta, pcSalvarConta, pcExcluirConta, pcFiltroCat, pcVincOpcoes, pcFormVinculo, pcSalvarVinculo, pcConfirmar, pcConfirmarTodas, pcDesvincular,
   mkBaseUpload, mkBaseCarregar, mkPintarBase, mkBaseDesenhar, mkConta, mkCanvasPick, mkParteSet, mkParteDel, mkParteReset, mkPartesUI, mkSalvarBase,
   login(){ doLogin(val('l_user'), $('l_pass').value); },
