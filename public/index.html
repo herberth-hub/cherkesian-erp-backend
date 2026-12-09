@@ -2873,6 +2873,8 @@ function pedAcoesGrupos(p){
     ]],
     ['COMUNICAÇÃO',[
       {ic:'✉',lbl:'Enviar e-mail',fn:()=>formEmailDoc(orc?'proposta':'pedido',p.id,p.clienteId)},
+      // Volumes, medidas e peso do pedido + o canal de cotação com as transportadoras homologadas.
+      {ic:'📦',lbl:'Embalagem e cotação de frete',fn:()=>pedEmbFrete(p.id), off:canc?'Pedido cancelado':null},
       // Anomalia fica OCULTA (não cinza) sem permissão: o menu não anuncia tela que a API nega.
       ...(canAccess('anomalias')?[{ic:'⚠️',lbl:'Registrar ocorrência',fn:()=>anomAbrir(p.id,p.numero,nome),
        off:orc?'Ocorrência é de pedido aprovado — em orçamento ainda não há o que registrar':null}]:[]),
@@ -4254,6 +4256,7 @@ async function formProduto(id, prefill){
     <div id="f_tecad"></div>
     </div><div class="faba" data-aba="embalagem">
     ${secDivisor('PESO E EMBALAGEM (peso líquido/bruto e volumes no pedido/NF)')}
+    <div class="muted" style="font-size:11.5px;margin:-2px 0 8px">📦 <b>Política de expedição:</b> todo produto informa o peso da peça e a embalagem em que vai (caixa e/ou fardo, com as peças que cabem). É disso que saem os volumes, o peso e a cotação de frete do pedido. <a href="#" onclick="APP.politicaExpedicao();return false" style="font-weight:700;color:#7a5b12">ver a política</a></div>
     <div class="grid3">
       ${field('f_peso','Peso unitário (kg)','type="number" step="0.001" min="0" value="'+(p.pesoUnitario!=null?p.pesoUnitario:'')+'" placeholder="ex.: 0.380"')}
       <div class="mrow"><label class="fl">Caixa <span class="muted">(embalagem)</span></label><select id="f_caixa" class="inp">${embOpt('caixa', p.caixaId)}</select></div>
@@ -4510,7 +4513,7 @@ async function formEmbalagens(){
   window.__EMBLIST=list;
   const row=e=>`<tr><td>${e.tipo==='fardo'?'📦 Fardo':'📦 Caixa'}</td><td>${esc(e.nome)}</td><td>${Number(e.pesoVazio).toLocaleString('pt-BR')} kg</td><td>${e.comprimento?(e.comprimento+'×'+e.largura+'×'+e.altura+' cm'):'—'}</td><td>${e.capacidade||'—'}</td><td><button class="btn-sm" style="color:#c14a34" onclick="APP.embDel(${e.id})">×</button></td></tr>`;
   openModal(`<h3>📦 Embalagens (caixas e fardos)</h3>
-    <div class="muted" style="font-size:12px;margin:-4px 0 8px">Cadastre uma vez; os produtos apontam qual usam. Peso vazio + dimensão saem no cálculo de peso bruto e volumes da NF.</div>
+    <div class="muted" style="font-size:12px;margin:-4px 0 8px">Cadastre uma vez; os produtos apontam qual usam. Peso vazio + dimensão saem no cálculo de peso bruto e volumes da NF. <a href="#" onclick="APP.politicaExpedicao();return false" style="font-weight:700;color:#7a5b12">Política de expedição</a></div>
     ${list.length?`<div class="panel" style="overflow-x:auto;margin-bottom:10px"><table><thead><tr><th>Tipo</th><th>Nome</th><th>Peso vazio</th><th>Dimensão C×L×A</th><th>Cap.</th><th></th></tr></thead><tbody>${list.map(row).join('')}</tbody></table></div>`:'<div class="muted" style="margin-bottom:10px">Nenhuma embalagem ainda.</div>'}
     <div class="panel" style="padding:12px"><b style="font-size:12px">Nova embalagem</b>
       <div class="grid2" style="margin-top:6px"><div class="mrow"><label class="fl">Tipo</label><select id="emb_tipo" class="inp"><option value="caixa">Caixa</option><option value="fardo">Fardo</option></select></div>${field('emb_nome','Nome','placeholder="ex.: Caixa Master"')}</div>
@@ -4692,6 +4695,15 @@ async function saveProduto(id){
   const tams = val('f_tam').split(/[,;/ ]+/).map(s=>s.trim().toUpperCase()).filter(Boolean).slice(0,16);
   const gradeStr = val('f_grade').trim() || tams.join(', ');
   body.grade = gradeStr; // string vazia limpa a grade
+  // POLÍTICA DE EXPEDIÇÃO: produto novo não nasce sem peso e embalagem. Os que já
+  // existem ainda estão sendo regularizados — avisa e deixa salvar, para não
+  // travar uma correção fiscal ou de preço por causa do peso que falta.
+  const faltaPol = $('f_peso') ? prodPoliticaFalta() : [];
+  if(faltaPol.length){
+    if(!id){ prodAba('embalagem'); toast('Política de expedição: informe '+faltaPol.join(' e ')+' (aba Embalagem).','err'); return; }
+    if(!(await uiConfirm({titulo:'Produto fora da política de expedição', ok:'Salvar assim mesmo', cancel:'Preencher agora',
+      msg:'Falta '+faltaPol.join(' e ')+'.\nSem isso o pedido não mostra os volumes nem o peso deste produto, e a cotação de frete não sai.'}))){ prodAba('embalagem'); return; }
+  }
   try{ const pr=await api(id?('/produtos/'+id):'/produtos',{method:id?'PATCH':'POST',body}); closeModal(); toast('Produto salvo.','ok');
     const pv=window.__PENDVINC; window.__PENDVINC=null;
     loadRoute();
@@ -5941,6 +5953,7 @@ async function formPedido(id, copiar){
   // COPIAR: daqui para baixo é um pedido NOVO — `ped` só serve para preencher.
   // Zerar o id faz o botão virar "Criar pedido" e o save usar POST em vez de PATCH.
   const copiadoDe = copiar ? (ped && ped.numero) : null;
+  window.__pedEmbPref = (ped && !copiar && ped.embalagemPreferida) || null;
   if(copiar) id = null;
   PITENS = ped && ped.itens && ped.itens.length
     ? ped.itens.map(it=>({produtoId:it.produtoId, descTexto:(it.produtoId?'':(it.descricao||'')), qtd:it.quantidade, val:Number(it.valorUnit), grade:it.grade||null, cor:it.cor||'', produtoCorId:it.produtoCorId||null}))
@@ -5988,6 +6001,7 @@ async function formPedido(id, copiar){
         <div id="ped_frete_box" style="display:flex;gap:22px;align-items:center"></div>
       </div>
       <div id="ped_pend"></div>
+      <div id="ped_emb"></div>
     </div>
     <div class="mrow"><label class="fl">Observações comerciais (saem na proposta e no pedido)</label>
       <textarea id="f_obscom" class="inp" rows="2" placeholder="ex.: piloto aprovado em 10/08, bordado do brasão incluso, etc.">${esc(ped&&ped.obsComercial||'')}</textarea></div>
@@ -6451,6 +6465,7 @@ function precoTamCli(p, base, tam, misto){
 // Totais do pedido (peças + valor), respeitando faixas de preço por tamanho.
 function pedTotais(){
   const box=$('ped_totpc'); if(!box) return;
+  pedEmbLive();
   const prods=window.__PROD||[];
   let pc=0, vl=0;
   for(let i=0;i<PITENS.length;i++){
@@ -10567,6 +10582,214 @@ function ocAcoes(o, telefone){
   return b;
 }
 // Monta a mensagem da OC (WhatsApp/registro).
+// ===================== POLÍTICA DE EXPEDIÇÃO · PLANO DE EMBALAGEM · COTAÇÃO DE FRETE =====================
+// O plano (volumes, medidas, peso, cubagem) é calculado no servidor — a mesma conta
+// vai para a tela, para o PDF do cliente e para a transportadora. Aqui só se mostra.
+const EMB_KG=n=>Number(n||0).toLocaleString('pt-BR',{minimumFractionDigits:1,maximumFractionDigits:1})+' kg';
+const EMB_M3=n=>n==null?'—':Number(n).toLocaleString('pt-BR',{minimumFractionDigits:3,maximumFractionDigits:3})+' m³';
+const EMB_FALTA={produto:'não é produto do catálogo',peso:'sem peso',embalagem:'sem embalagem-padrão'};
+function embLinhaTxt(l){ const n=l.volumes; const tipo=l.tipo==='fardo'?(n===1?'fardo':'fardos'):(n===1?'caixa':'caixas'); return n+' '+tipo+' '+l.nome+(l.dimensoes?' ('+l.dimensoes+' cm)':''); }
+function embResumoTxt(pl){ return (pl.linhas||[]).map(embLinhaTxt).join(' + '); }
+function embPendHtml(pl, comBotao){
+  const pd=pl.pendencias||[]; if(!pd.length) return '';
+  return '<div style="margin-top:6px;font-size:11.5px;color:#9a5a00">'+pd.slice(0,8).map(p=>`<div>⚠ ${p.codigo?'<span class="mono">'+esc(p.codigo)+'</span> ':''}${esc(p.descricao)} — ${p.falta.map(f=>EMB_FALTA[f]||f).join(' e ')} (${p.pecas} pç)${comBotao&&p.produtoId?` · <a href="#" onclick="APP.formProduto(${p.produtoId});return false" style="font-weight:700;color:#7a5b12">abrir produto</a>`:''}</div>`).join('')+(pd.length>8?`<div>… e mais ${pd.length-8}</div>`:'')+'</div>';
+}
+// ----- No formulário do orçamento/pedido: a estimativa acompanha os itens -----
+let __pedEmbT=null, __pedEmbSeq=0;
+function pedEmbItens(){
+  const itens=[];
+  for(let i=0;i<PITENS.length;i++){
+    const it=PITENS[i]; const txt=(($('it_prod_'+i)?val('it_prod_'+i):'')||it.descTexto||'').trim();
+    if(!it.produtoId && !txt) continue;
+    const g=it.grade&&Object.keys(it.grade).length?it.grade:null;
+    const qtd=g?Object.values(g).reduce((a,b)=>a+(Number(b)||0),0):(Number($('it_qtd_'+i)?val('it_qtd_'+i):it.qtd)||0);
+    if(!(qtd>0)) continue;
+    itens.push({produtoId:it.produtoId||null, descricao:txt.slice(0,200), quantidade:qtd, grade:g});
+  }
+  return itens;
+}
+function pedEmbLive(){
+  if(!$('ped_emb')) return;
+  clearTimeout(__pedEmbT);
+  __pedEmbT=setTimeout(async()=>{
+    const seq=++__pedEmbSeq; const itens=pedEmbItens();
+    if(!itens.length){ const b=$('ped_emb'); if(b) b.innerHTML=''; return; }
+    let r; try{ r=await api('/embalagens/plano',{method:'POST',body:{itens,preferencia:window.__pedEmbPref||null},silent:true}); }catch(_){ return; }
+    const box=$('ped_emb'); if(seq!==__pedEmbSeq || !box) return;
+    box.innerHTML=pedEmbLiveHtml(r);
+  }, 500);
+}
+function pedEmbLiveHtml(r){
+  const pl=r.plano||{linhas:[]};
+  let h='<div style="margin-top:8px;padding-top:8px;border-top:1px dashed #e3d5a8;font-size:12px;color:#3a2f08">';
+  if(pl.linhas.length){
+    h+=`📦 <b>Embalagem (estimativa${pl.pecasSemEmbalagem>0?' parcial':''}):</b> ${esc(embResumoTxt(pl))}`
+      + (pl.pecasSemPeso===0 ? ` · peso bruto <b>${EMB_KG(pl.pesoBruto)}</b>` : ' · peso <b>a confirmar</b>')
+      + (pl.cubagemM3!=null ? ` · ${EMB_M3(pl.cubagemM3)}` : '');
+    if(r.alternativa && r.alternativa.linhas.length) h+=`<div class="muted" style="font-size:11px;margin-top:2px">Na outra embalagem: ${esc(embResumoTxt(r.alternativa))}${r.alternativa.pecasSemPeso===0?' · '+EMB_KG(r.alternativa.pesoBruto):''} — a escolha é feita depois de salvar, em Ações › Embalagem e frete.</div>`;
+  } else {
+    h+='📦 <b>Embalagem:</b> <span style="color:#9a5a00">ainda não dá para dizer quantos volumes este pedido terá.</span>';
+  }
+  if(r.falta) h+=`<div style="margin-top:4px;color:#9a5a00;font-size:11.5px">${esc(r.falta)}</div>`+embPendHtml(pl,false);
+  return h+'</div>';
+}
+// ----- No pedido salvo: plano + cotação de frete -----
+async function pedEmbFrete(id){
+  let d; try{ d=await api('/embalagens/plano/'+id); }catch(e){ toast(e.message,'err'); return; }
+  window.__EMBF=d; pedEmbFreteRender();
+}
+function pedEmbFreteRender(){
+  const d=window.__EMBF; if(!d) return; const pl=d.plano;
+  const origem={instrucoes:'da instrução de entrega do pedido',unidade:'da unidade do cliente escolhida no pedido',cadastro:'do cadastro do cliente'}[d.origemDestino]||'';
+  const ponta=(t,p,extra)=>`<div style="flex:1;min-width:240px"><div class="muted" style="font-size:10.5px;letter-spacing:.5px;font-weight:700">${t}</div><div style="font-weight:700">${esc(p.nome)}</div><div style="font-size:12px">${esc(p.endereco||'endereço não informado')}</div><div style="font-size:12px">${esc(p.cidadeUf||'cidade não informada')} · CEP ${esc(p.cep||'—')}</div>${(!p.cep||!p.cidadeUf)?'<div style="font-size:11px;color:#c14a34;font-weight:700">⚠ falta '+(!p.cep?'o CEP':'a cidade')+' — a transportadora não cota sem isso</div>':''}${extra||''}</div>`;
+  const usado=pl.preferencia||(pl.linhas[0]&&pl.linhas[0].tipo)||'caixa';
+  const btnTipo=(tipo,lbl)=>{ const at=usado===tipo; const outro=(!at&&d.alternativa&&d.alternativa.linhas.length)?embResumoTxt(d.alternativa):''; return `<button class="btn-sm" ${at?'style="background:#242a26;color:#fff;border-color:#242a26"':''} onclick="APP.pedEmbPref('${tipo}')" title="${esc(outro)}">${lbl}${outro?' — '+esc(String(d.alternativa.volumes))+' vol.':''}</button>`; };
+  const escolha=pl.podeEscolher?`<div style="display:flex;gap:6px;align-items:center;margin:0 0 10px"><span class="muted" style="font-size:12px">Embalar em:</span>${btnTipo('caixa','Caixas')}${btnTipo('fardo','Fardos')}</div>`:'';
+  const th='style="text-align:left;padding:6px 8px;font-size:10.5px;letter-spacing:.5px;color:#6a675e;border-bottom:1px solid #e6dcc0"', thr=th.replace('left','right');
+  const td='style="padding:7px 8px;border-bottom:1px solid #f0e7d0;font-size:12.5px"', tdr=td.replace('padding','text-align:right;padding');
+  const tabela=pl.linhas.length?`<div class="panel" style="padding:0;overflow:auto"><table style="width:100%;border-collapse:collapse">
+      <tr><th ${thr}>QTD</th><th ${th}>EMBALAGEM</th><th ${th}>MEDIDAS C×L×A (cm)</th><th ${thr}>PEÇAS</th><th ${thr}>PESO / VOLUME</th><th ${thr}>PESO TOTAL</th><th ${thr}>CUBAGEM</th></tr>
+      ${pl.linhas.map(l=>`<tr><td ${tdr}><b>${l.volumes}</b></td><td ${td}>${l.tipo==='fardo'?'Fardo':'Caixa'} · ${esc(l.nome)}</td><td ${td}>${esc(l.dimensoes||'—')}</td><td ${tdr}>${l.pecas}</td><td ${tdr}>${pl.pecasSemPeso===0?EMB_KG(l.pesoBrutoPorVolume):'a confirmar'}</td><td ${tdr}>${pl.pecasSemPeso===0?EMB_KG(l.pesoBruto):'a confirmar'}</td><td ${tdr}>${EMB_M3(l.cubagemM3)}</td></tr>`).join('')}
+      <tr><td ${tdr}><b>${pl.volumes}</b></td><td ${td} colspan="2"><b>Total</b> · ${pl.pecas} peças</td><td ${tdr}></td><td ${tdr}></td><td ${tdr}><b>${pl.pecasSemPeso===0?EMB_KG(pl.pesoBruto):'a confirmar'}</b></td><td ${tdr}><b>${EMB_M3(pl.cubagemM3)}</b></td></tr>
+    </table></div><div class="muted" style="font-size:11px;margin-top:4px">Estimativa pelo cadastro do produto. Peso por volume é a média${pl.pecasSemPeso===0?` · peso líquido ${EMB_KG(pl.pesoLiquido)}`:''}.</div>`
+    :'<div class="panel" style="padding:12px;color:#9a5a00">Nenhum volume calculado: os produtos deste pedido ainda não têm embalagem-padrão.</div>';
+  const falta=d.falta?`<div style="margin-top:10px;padding:10px 12px;border:1px solid #f0c98a;background:#fff8ea;border-radius:8px"><b style="color:#9a5a00">${esc(d.falta)}</b>${embPendHtml(pl,true)}<div style="margin-top:8px"><button class="btn-sm" onclick="APP.politicaExpedicao()">📦 Política de expedição · preencher em lote</button></div></div>`:'';
+  const tps=d.transportadoras||[];
+  const cotacao=d.falta?'':`
+    <div class="secdiv" style="font-size:11px;color:#9a7d1e;margin:14px 0 4px;font-weight:700">COTAÇÃO DE FRETE</div>
+    <div class="muted" style="font-size:11.5px;margin-bottom:6px">É isto que a transportadora recebe (pode ajustar o texto). O PDF da cotação vai anexo: pedido, origem, destino, valor, volumes, medidas e peso — sem preço unitário.</div>
+    <textarea id="embf_txt" class="inp" rows="11" style="font-family:ui-monospace,Consolas,monospace;font-size:11.5px;line-height:1.45;height:auto;min-height:190px;resize:vertical">${esc(d.texto||'')}</textarea>
+    <div style="display:flex;gap:6px;flex-wrap:wrap;margin:6px 0 10px"><button class="btn-sm" onclick="APP.pedEmbCopiar()">📋 Copiar texto</button><button class="btn-sm" onclick="APP.gerarDoc('cotacao_frete',${d.pedido.id})">🖨 PDF da cotação</button></div>
+    <div class="panel" style="padding:0">${tps.length?tps.map(t=>{ const wa=String(t.whatsapp||t.telefone||'').replace(/\D/g,''); return `<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;padding:8px 10px;border-top:1px solid #f0e7d0">
+        <label style="display:flex;gap:9px;align-items:center;min-width:0;cursor:pointer"><input type="checkbox" class="embf_tp" value="${t.id}" ${t.email?'checked':'disabled'}>
+          <span style="min-width:0"><span style="font-weight:700">${esc(t.nome)}</span>${t.contato?' <span class="muted">· '+esc(t.contato)+'</span>':''}
+          <div class="muted" style="font-size:11px">${t.email?esc(t.email):'<span style="color:#c14a34">sem e-mail de cotação</span>'}${wa?' · WhatsApp '+esc(t.whatsapp||t.telefone):''}</div></span></label>
+        <button class="btn-sm" ${wa?'':'disabled title="Sem WhatsApp/telefone no cadastro"'} onclick="APP.pedEmbWhats(${t.id})">WhatsApp</button></div>`; }).join('')
+      :'<div class="muted" style="padding:12px">Nenhuma transportadora homologada. Marque as parceiras (com e-mail e WhatsApp de cotação) no cadastro.</div>'}</div>
+    <div style="display:flex;gap:6px;justify-content:space-between;flex-wrap:wrap;margin-top:8px"><button class="btn-sm" onclick="APP.gerenciarTransportadoras()">🚚 Transportadoras</button>${tps.some(t=>t.email)?'<button class="btn-primary" onclick="APP.pedEmbEmail()">✉ Enviar por e-mail às selecionadas</button>':''}</div>`;
+  openModal(`<h3>📦 Embalagem e frete — ${esc(d.pedido.numero)}</h3>
+    <div style="display:flex;gap:18px;flex-wrap:wrap;margin:-2px 0 12px">${ponta('SAI DE',d.remetente)}${ponta('VAI PARA',d.destinatario,origem?`<div class="muted" style="font-size:10.5px">endereço ${origem}</div>`:'')}</div>
+    ${escolha}${tabela}${falta}${cotacao}
+    <div class="mactions"><button class="btn-sm" onclick="APP.closeModal()">Fechar</button></div>`, {wide:true});
+}
+async function pedEmbPref(tipo){
+  const d=window.__EMBF; if(!d) return;
+  try{ window.__EMBF=await api('/embalagens/plano/'+d.pedido.id+'/preferencia',{method:'POST',body:{tipo}}); pedEmbFreteRender(); }
+  catch(e){ toast(e.message,'err'); }
+}
+async function pedEmbCopiar(){
+  const t=val('embf_txt')||((window.__EMBF||{}).texto)||'';
+  try{ await navigator.clipboard.writeText(t); toast('Texto da cotação copiado.','ok'); }catch(_){ toast('Não consegui copiar — selecione o texto e use Ctrl+C.','err'); }
+}
+/** Gera um documento e devolve o PDF como File (para anexar no compartilhamento). */
+async function docPdfFile(tipo, refId, nomeBase){
+  const d=await api('/documentos/'+tipo,{method:'POST',body:{referenciaId:refId}});
+  const sep=d.urlPdf.indexOf('?')>=0?'&':'?';
+  const r=await fetchAuth(d.urlPdf+sep+'t='+Date.now(),{cache:'no-store',headers:{Authorization:'Bearer '+S.access}});
+  if(!r.ok) throw new Error('Falha ao gerar o PDF ('+r.status+').');
+  const blob=await r.blob(); const nome=nomeBase+'.pdf';
+  return { file:new File([blob],nome,{type:'application/pdf'}), blob, nome, numero:d.numero };
+}
+// Um e-mail POR transportadora: concorrentes não ficam no mesmo "Para".
+async function pedEmbEmail(){
+  const d=window.__EMBF; if(!d) return;
+  const sel=[...document.querySelectorAll('.embf_tp:checked')].map(c=>Number(c.value));
+  const alvos=(d.transportadoras||[]).filter(t=>sel.includes(t.id)&&t.email);
+  if(!alvos.length){ toast('Selecione ao menos uma transportadora com e-mail de cotação.','err'); return; }
+  const texto=(val('embf_txt')||d.texto||'').slice(0,1990);
+  if(!(await uiConfirm({titulo:'Enviar a cotação de frete?', ok:'Enviar', cancel:'Cancelar',
+    msg:'Pedido '+d.pedido.numero+', com o PDF da cotação anexo.\nCada transportadora recebe o seu e-mail, separado:\n'+alvos.map(t=>'• '+t.nome+' — '+t.email).join('\n')}))) return;
+  let doc; try{ doc=await api('/documentos/cotacao_frete',{method:'POST',body:{referenciaId:d.pedido.id}}); }catch(e){ toast(e.message,'err'); return; }
+  const ok=[], falhou=[]; let simulado=false;
+  for(const t of alvos){
+    try{ const r=await api('/documentos/'+doc.id+'/enviar-email',{method:'POST',body:{para:t.email, assunto:('Cotação de frete — pedido '+d.pedido.numero).slice(0,150), mensagem:texto}}); if(r&&r.simulado) simulado=true; ok.push(t.nome); }
+    catch(e){ falhou.push(t.nome+': '+e.message); }
+  }
+  if(falhou.length) toast('Não enviou para '+falhou.join(' · ')+(ok.length?' — enviado para '+ok.join(', ')+'.':''),'err');
+  else if(simulado) toast('E-mail SIMULADO (SMTP não configurado) para '+ok.join(', ')+'.','err');
+  else toast('Cotação '+doc.numero+' enviada para '+ok.join(', ')+'.','ok');
+}
+async function pedEmbWhats(tid){
+  const d=window.__EMBF; if(!d) return; const t=(d.transportadoras||[]).find(x=>x.id===tid); if(!t) return;
+  const tel=String(t.whatsapp||t.telefone||'').replace(/\D/g,''); if(!tel){ toast('Transportadora sem WhatsApp/telefone cadastrado.','err'); return; }
+  const num=tel.length<=11?('55'+tel):tel;
+  const texto=val('embf_txt')||d.texto||'';
+  let pdf=null;
+  try{ toast('Gerando o PDF da cotação…','ok'); pdf=await docPdfFile('cotacao_frete', d.pedido.id, 'Cotação de frete '+d.pedido.numero); }
+  catch(e){ toast(e.message+' Vou enviar só a mensagem.','err'); }
+  let comAnexo=false;
+  if(pdf && navigator.share && navigator.canShare && navigator.canShare({files:[pdf.file]})){
+    try{ await navigator.share({ files:[pdf.file], text:texto, title:pdf.nome }); comAnexo=true; }
+    catch(e){ if((e&&e.name)==='AbortError') return; }
+  }
+  if(!comAnexo) await ocWhatsPlanoB(num, texto, pdf);
+}
+// ----- A política e o preenchimento em lote -----
+/** O que falta na aba Embalagem do produto aberto (lê o formulário). */
+function prodPoliticaFalta(){
+  const falta=[];
+  const peso=Number(val('f_peso'))>0 || Object.keys(pesoLerPorTam()).length>0 || Object.values(window.__pesoPorTam||{}).some(v=>Number(v)>0);
+  if(!peso) falta.push('o peso da peça');
+  const cap=(selId,qtdId)=>{ const id=Number(val(selId)); if(!id) return false; if(Number(val(qtdId))>0) return true; const e=(window.__EMBLIST||[]).find(x=>x.id===id); return !!(e&&Number(e.capacidade)>0); };
+  if(!cap('f_caixa','f_pcaixa') && !cap('f_fardo','f_pfardo')) falta.push('a embalagem (caixa ou fardo) com as peças que cabem');
+  return falta;
+}
+async function politicaExpedicao(){
+  let d; try{ d=await api('/embalagens/politica'); }catch(e){ toast(e.message,'err'); return; }
+  window.__POLEXP=d;
+  const cats=d.porCategoria.filter(c=>c.pendentes>0);
+  if(!cats.some(c=>c.categoria===window.__POLCAT)) window.__POLCAT=(cats[0]||{}).categoria||'';
+  politicaExpedicaoRender();
+}
+function politicaCat(c){ window.__POLCAT=c; politicaExpedicaoRender(); }
+function politicaExpedicaoRender(){
+  const d=window.__POLEXP; if(!d) return;
+  const embTxt=e=>`<b>${esc(e.nome)}</b> (${e.tipo}) — ${e.comprimento&&e.largura&&e.altura?(e.comprimento+' × '+e.largura+' × '+e.altura+' cm'):'<span style="color:#c14a34">sem medidas</span>'} · ${Number(e.pesoVazio).toLocaleString('pt-BR')} kg vazia${e.capacidade?' · '+e.capacidade+' peças':''}`;
+  const lim=d.limites||{};
+  const regras=[
+    `<b>Embalagem-padrão.</b> Toda mercadoria sai em embalagem cadastrada: ${d.embalagens.length?d.embalagens.map(embTxt).join('; '):'<span style="color:#c14a34">nenhuma cadastrada</span>'}. Volume fora desse padrão não é expedido.`,
+    `<b>Cadastro do produto.</b> Todo produto informa o peso da peça (ou por tamanho), a embalagem em que vai — caixa e/ou fardo — e quantas peças cabem. Produto novo não é salvo sem isso.`,
+    `<b>Orçamento e pedido.</b> Todo orçamento e todo pedido trazem o plano de embalagem — volumes, medidas, peso bruto e cubagem — na tela e no PDF que vai ao cliente.`,
+    `<b>Cotação de frete.</b> Só sai com o plano completo (não se cota com peso faltando) e vai às transportadoras homologadas pelo canal do pedido, por e-mail ou WhatsApp.`,
+    `<b>Conferência.</b> Cada volume montado na expedição é caixa ou fardo do padrão, dentro do limite travado na bipagem${lim.caixa?` (caixa ${lim.caixa} peças · fardo ${lim.fardo})`:''}.`,
+  ];
+  const pct=d.total?Math.round(d.conformes*100/d.total):0;
+  const cats=d.porCategoria.filter(c=>c.pendentes>0);
+  const cat=window.__POLCAT||'';
+  const pend=d.pendentes.filter(p=>p.categoria===cat);
+  const opt=(tipo)=>'<option value="">— nenhuma —</option>'+d.embalagens.filter(e=>e.tipo===tipo).map(e=>`<option value="${e.id}" data-cap="${e.capacidade||''}">${esc(e.nome)}${e.capacidade?' ('+e.capacidade+' pç)':''}</option>`).join('');
+  const lote = !cats.length ? '<div class="panel" style="padding:12px;color:#1e7a44;font-weight:700">✔ Todos os produtos estão dentro da política.</div>'
+    : `<div class="mrow"><label class="fl">Categoria</label><select id="pol_cat" class="inp" onchange="APP.politicaCat(this.value)">${cats.map(c=>`<option value="${esc(c.categoria)}"${c.categoria===cat?' selected':''}>${esc(c.categoria)} — ${c.pendentes} de ${c.total} fora</option>`).join('')}</select></div>`
+    + (canAccess('produtos') ? `<div class="grid3">${field('pol_peso','Peso médio da peça (kg)','type="number" step="0.001" min="0" placeholder="ex.: 0.180"')}
+        <div class="mrow"><label class="fl">Caixa</label><select id="pol_caixa" class="inp">${opt('caixa')}</select></div>${field('pol_pcx','Peças por caixa','type="number" min="0" placeholder="ex.: 50"')}</div>
+      <div class="grid3"><div class="mrow"><label class="fl">Fardo</label><select id="pol_fardo" class="inp" onchange="const o=this.selectedOptions[0],q=document.getElementById('pol_pfd'); if(o&&o.dataset.cap&&!q.value) q.value=o.dataset.cap">${opt('fardo')}</select></div>${field('pol_pfd','Peças por fardo','type="number" min="0" placeholder="ex.: 60"')}
+        <div class="mrow"><label class="fl">&nbsp;</label><button class="btn-primary" onclick="APP.politicaAplicar()">Aplicar aos ${pend.length} de ${esc(cat)}</button></div></div>
+      <label class="fl" style="display:flex;gap:8px;align-items:center;cursor:pointer;margin:2px 0 6px"><input type="checkbox" id="pol_sobre"> Trocar também o que esses produtos já têm preenchido</label>
+      <div class="muted" style="font-size:11px;margin-bottom:8px">Peso em quilos (180 g = 0,180) — é a média da categoria: quem foge dela (jaqueta forrada, tamanhos grandes) ajusta na ficha do produto. Sem marcar a caixa acima, só é preenchido o que está <b>vazio</b>.</div>` : '<div class="muted" style="font-size:11.5px;margin-bottom:8px">O preenchimento em lote é de quem cuida do cadastro de produtos.</div>')
+    + `<div class="panel" style="padding:0;max-height:220px;overflow:auto">${pend.slice(0,80).map(p=>`<div style="display:flex;justify-content:space-between;gap:8px;padding:6px 10px;border-top:1px solid #f0e7d0;font-size:12px"><span style="min-width:0"><span class="mono gold">${esc(p.codigo)}</span> ${esc(p.descricao)}</span><span style="white-space:nowrap;color:#9a5a00">${p.falta.map(f=>EMB_FALTA[f]||f).join(' · ')} · <a href="#" onclick="APP.formProduto(${p.id});return false" style="font-weight:700;color:#7a5b12">abrir</a></span></div>`).join('')}${pend.length>80?`<div class="muted" style="padding:6px 10px">… e mais ${pend.length-80}</div>`:''}</div>`;
+  openModal(`<h3>📦 Política de expedição <span class="pill gold" style="font-size:10px;vertical-align:middle">obrigatória</span></h3>
+    <ol style="margin:0 0 12px 18px;padding:0;font-size:12.5px;line-height:1.55">${regras.map(r=>`<li style="margin-bottom:4px">${r}</li>`).join('')}</ol>
+    <div style="margin:0 0 12px"><div style="display:flex;justify-content:space-between;font-size:12px"><b>${d.conformes} de ${d.total} produtos dentro da política</b><span>${pct}%</span></div>
+      <div style="height:8px;background:#efe7d2;border-radius:6px;overflow:hidden;margin-top:4px"><div style="height:100%;width:${pct}%;background:${pct>=100?'#1e7a44':'#c9a227'}"></div></div></div>
+    <div class="secdiv" style="font-size:11px;color:#9a7d1e;margin:8px 0 4px;font-weight:700">PREENCHER EM LOTE, POR CATEGORIA</div>
+    ${lote}
+    <div class="mactions"><button class="btn-sm" onclick="APP.formEmbalagens()">📦 Embalagens</button><button class="btn-sm" onclick="APP.gerenciarTransportadoras()">🚚 Transportadoras</button><button class="btn-sm" onclick="APP.closeModal()">Fechar</button></div>`, {wide:true});
+}
+async function politicaAplicar(){
+  const d=window.__POLEXP; if(!d) return; const cat=window.__POLCAT||'';
+  const ids=d.pendentes.filter(p=>p.categoria===cat).map(p=>p.id); if(!ids.length) return;
+  const body={ produtoIds:ids, sobrescrever:!!($('pol_sobre')&&$('pol_sobre').checked) };
+  const peso=Number(val('pol_peso')); if(peso>0) body.pesoUnitario=peso;
+  const cx=Number(val('pol_caixa')), pcx=Number(val('pol_pcx')); if(cx||pcx){ body.caixaId=cx; body.pecasPorCaixa=pcx; }
+  const fd=Number(val('pol_fardo')), pfd=Number(val('pol_pfd')); if(fd||pfd){ body.fardoId=fd; body.pecasPorFardo=pfd; }
+  if(!body.pesoUnitario && !body.caixaId && !body.fardoId){ toast('Informe o peso, a caixa ou o fardo para aplicar.','err'); return; }
+  const oq=[body.pesoUnitario?('peso '+String(peso).replace('.',',')+' kg'):'', body.caixaId?(pcx+' peças por caixa'):'', body.fardoId?(pfd+' peças por fardo'):''].filter(Boolean).join(' · ');
+  if(!(await uiConfirm({titulo:'Aplicar a '+ids.length+' produto(s) de '+cat+'?', ok:'Aplicar', cancel:'Cancelar', msg:oq+'.\n'+(body.sobrescrever?'O que já estiver preenchido nesses produtos será TROCADO.':'Só o que estiver vazio é preenchido.')}))) return;
+  try{ const r=await api('/embalagens/politica/aplicar',{method:'POST',body});
+    toast('Aplicado: '+Object.entries(r.alterados||{}).map(([k,n])=>k+' em '+n).join(' · ')+'.','ok'); politicaExpedicao(); }
+  catch(e){ toast(e.message,'err'); }
+}
+
 function ocMsgTexto(o){
   const forn=(window.__OCFORN||[]).find(f=>f.id===o.fornecedorId);
   const linhas=[`*Ordem de Compra ${o.numero}* — ${forn?forn.nome:''}`.trim(), o.descricao];
@@ -14259,7 +14482,7 @@ function renderExpedicoes(){
   const nPend=all.filter(e=>e.conferenciaStatus!=='despachado').length;
   const nDone=all.filter(e=>e.conferenciaStatus==='despachado').length;
   const toggle=`<button class="btn-sm" onclick="APP.expToggleDone()" title="Alternar entre a expedir e concluídas">${done?('📋 A expedir ('+nPend+')'):('✅ Concluídas ('+nDone+')')}</button>`;
-  c.innerHTML = toolbar('Expedições'+(done?' · concluídas':' · a expedir'), 'Nova expedição', 'APP.formExpedicao()', toggle+' '+relBtn('expedicoes'))
+  c.innerHTML = toolbar('Expedições'+(done?' · concluídas':' · a expedir'), 'Nova expedição', 'APP.formExpedicao()', toggle+' <button class="btn-sm" onclick="APP.politicaExpedicao()" title="Regras de embalagem e produtos fora do padrão">📦 Política de expedição</button> '+relBtn('expedicoes'))
     + `<div style="margin:0 0 12px"><input id="exp_q" class="inp" placeholder="🔍 Buscar por nº da expedição, pedido (PV), cliente ou NF-e…" value="${esc(window.__EXPQ||'')}" oninput="APP.expBuscar()" style="max-width:520px"></div>`
     + `<div id="exp_tbl"></div>`;
   renderExpTable();
@@ -15227,7 +15450,7 @@ function atalhosHtml(){
 }
 
 // ---------- Documentos (PDF em papel timbrado) ----------
-const DOC_NOMES = { pedido:'Pedido', pedido_relatorio:'Relatório do Pedido', proposta:'Proposta', op:'Ordem de Produção', op_pedido:'Ordem de Produção do Pedido', romaneio:'Ordem de Serviço · Romaneio', declaracao_conteudo:'Declaração de Conteúdo', ficha_tecnica:'Ficha Técnica · Cliente', ficha_producao:'Ficha de Produção', plano_corte:'Plano de Corte', etiqueta:'Etiqueta', medidas:'Ficha de Medidas', piloto:'Ficha de Peça Piloto', piloto_ficha:'Ficha Técnica · Piloto', cobranca:'Demonstrativo de Cobrança', nota_entrada:'Entrada de Mercadoria' };
+const DOC_NOMES = { cotacao_frete:'Cotação de Frete', pedido:'Pedido', pedido_relatorio:'Relatório do Pedido', proposta:'Proposta', op:'Ordem de Produção', op_pedido:'Ordem de Produção do Pedido', romaneio:'Ordem de Serviço · Romaneio', declaracao_conteudo:'Declaração de Conteúdo', ficha_tecnica:'Ficha Técnica · Cliente', ficha_producao:'Ficha de Produção', plano_corte:'Plano de Corte', etiqueta:'Etiqueta', medidas:'Ficha de Medidas', piloto:'Ficha de Peça Piloto', piloto_ficha:'Ficha Técnica · Piloto', cobranca:'Demonstrativo de Cobrança', nota_entrada:'Entrada de Mercadoria' };
 const TIPOCONTA = { corrente:'Conta corrente', poupanca:'Poupança', pagamentos:'Conta pagamentos' };
 // ----- Ordem de Serviço (OS) para oficina: recorte por produto/tamanho -----
 async function formOS(pedidoId){
@@ -17622,12 +17845,13 @@ async function gerenciarTransportadoras(){
 function renderTranspList(){
   const list=window.__TRANSP||[];
   const linhas = list.length ? list.map(t=>`<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 10px;border-top:1px solid #f0e7d0">
-      <div style="min-width:0"><div style="font-weight:700">${esc(t.nome)} ${t.ativa===false?'<span class="pill red" style="font-size:9px">inativa</span>':''}</div>
-        <div class="muted" style="font-size:11px">${[t.cnpjCpf,t.inscricaoEstadual?('IE '+t.inscricaoEstadual):'',[t.municipio,t.uf].filter(Boolean).join('/'),t.placaVeiculo?('Placa '+t.placaVeiculo):''].filter(Boolean).map(esc).join(' · ')||'sem dados fiscais'}</div></div>
+      <div style="min-width:0"><div style="font-weight:700">${esc(t.nome)} ${t.homologada?'<span class="pill gold" style="font-size:9px">homologada</span>':''} ${t.ativa===false?'<span class="pill red" style="font-size:9px">inativa</span>':''}</div>
+        <div class="muted" style="font-size:11px">${[t.cnpjCpf,t.inscricaoEstadual?('IE '+t.inscricaoEstadual):'',[t.municipio,t.uf].filter(Boolean).join('/'),t.placaVeiculo?('Placa '+t.placaVeiculo):''].filter(Boolean).map(esc).join(' · ')||'sem dados fiscais'}</div>
+        ${t.homologada?`<div style="font-size:11px;color:${t.email||t.whatsapp?'#6a675e':'#c14a34'}">Cotação: ${[t.contato,t.email,t.whatsapp?('WhatsApp '+t.whatsapp):''].filter(Boolean).map(esc).join(' · ')||'sem e-mail nem WhatsApp — não recebe cotação'}</div>`:''}</div>
       <div style="white-space:nowrap;display:flex;gap:5px"><button class="btn-sm" onclick="APP.formTransp(${t.id})">Editar</button><button class="btn-sm" style="color:#c14a34" onclick="APP.delTransp(${t.id})">Excluir</button></div>
     </div>`).join('') : '<div class="muted" style="padding:12px">Nenhuma transportadora cadastrada.</div>';
   openModal(`<h3>🚚 Transportadoras</h3>
-    <div class="muted" style="font-size:12px;margin:-4px 0 10px">Cadastre as transportadoras. Na emissão da NF você escolhe qual vai no quadro TRANSPORTADOR do DANFE.</div>
+    <div class="muted" style="font-size:12px;margin:-4px 0 10px">Cadastre as transportadoras. Na emissão da NF você escolhe qual vai no quadro TRANSPORTADOR do DANFE. As <b>homologadas</b> (parceiras), com e-mail ou WhatsApp de cotação, aparecem em <b>Ações › Embalagem e cotação de frete</b> do pedido.</div>
     <div style="text-align:right;margin-bottom:8px"><button class="btn-primary" onclick="APP.formTransp(0)">＋ Nova transportadora</button></div>
     <div class="panel">${linhas}</div>
     <div class="mactions"><button class="btn-sm" onclick="APP.closeModal()">Fechar</button></div>`, {wide:true});
@@ -17639,6 +17863,9 @@ function formTransp(id){
     <div class="grid3">${field('tp_doc','CNPJ / CPF','value="'+esc(t.cnpjCpf||'')+'"')}${field('tp_ie','Inscrição Estadual','value="'+esc(t.inscricaoEstadual||'')+'" placeholder="ou ISENTO"')}${field('tp_tel','Telefone','value="'+esc(t.telefone||'')+'"')}</div>
     <div class="grid3">${field('tp_log','Logradouro','value="'+esc(t.logradouro||'')+'"')}${field('tp_num','Número','value="'+esc(t.numeroEndereco||'')+'"')}${field('tp_bairro','Bairro','value="'+esc(t.bairro||'')+'"')}</div>
     <div class="grid3">${field('tp_mun','Município','value="'+esc(t.municipio||'')+'"')}${field('tp_uf','UF','value="'+esc(t.uf||'')+'" maxlength="2"')}${field('tp_cep','CEP','value="'+esc(t.cep||'')+'"')}</div>
+    <div class="secdiv" style="font-size:11px;color:#9a7d1e;margin:8px 0 2px;font-weight:700">COTAÇÃO DE FRETE (parceira homologada)</div>
+    <div class="grid3">${field('tp_contato','Contato (quem cota)','value="'+esc(t.contato||'')+'" placeholder="nome"')}${field('tp_email','E-mail de cotação','value="'+esc(t.email||'')+'" placeholder="cotacao@transportadora.com.br"')}${field('tp_whats','WhatsApp de cotação','value="'+esc(t.whatsapp||'')+'" placeholder="(11) 90000-0000"')}</div>
+    <label class="fl" style="display:flex;gap:8px;align-items:center;cursor:pointer;margin:2px 0 4px"><input type="checkbox" id="tp_homol" ${t.homologada?'checked':''}> Transportadora homologada — recebe nossas cotações de frete</label>
     <div class="secdiv" style="font-size:11px;color:#9a7d1e;margin:8px 0 2px;font-weight:700">VEÍCULO (opcional)</div>
     <div class="grid3">${field('tp_placa','Placa padrão','value="'+esc(t.placaVeiculo||'')+'"')}${field('tp_ufv','UF do veículo','value="'+esc(t.ufVeiculo||'')+'" maxlength="2"')}${field('tp_rntc','RNTC (ANTT)','value="'+esc(t.rntc||'')+'"')}</div>
     <label class="fl" style="display:flex;gap:8px;align-items:center;cursor:pointer;margin-top:6px"><input type="checkbox" id="tp_ativa" ${t.ativa!==false?'checked':''}> Ativa</label>
@@ -17648,7 +17875,9 @@ function formTransp(id){
 async function saveTransp(id){
   const body={ nome:val('tp_nome'), cnpjCpf:val('tp_doc'), inscricaoEstadual:val('tp_ie'), telefone:val('tp_tel'),
     logradouro:val('tp_log'), numeroEndereco:val('tp_num'), bairro:val('tp_bairro'), municipio:val('tp_mun'), uf:(val('tp_uf')||'').toUpperCase(), cep:val('tp_cep'),
-    placaVeiculo:val('tp_placa'), ufVeiculo:(val('tp_ufv')||'').toUpperCase(), rntc:val('tp_rntc'), ativa:$('tp_ativa').checked };
+    placaVeiculo:val('tp_placa'), ufVeiculo:(val('tp_ufv')||'').toUpperCase(), rntc:val('tp_rntc'), ativa:$('tp_ativa').checked,
+    contato:val('tp_contato'), email:val('tp_email'), whatsapp:val('tp_whats'), homologada:$('tp_homol').checked };
+  if(body.homologada && !body.email.trim() && !body.whatsapp.trim()){ toast('Transportadora homologada precisa de e-mail ou WhatsApp de cotação.','err'); return; }
   if(!body.nome){ toast('Informe o nome/razão social.','err'); return; }
   try{ await api(id?('/transportadoras/'+id):'/transportadoras',{method:id?'PATCH':'POST',body}); toast('Transportadora salva.','ok');
     window.__TRANSP=await api('/transportadoras').catch(()=>[]); renderTranspList();
@@ -19479,7 +19708,7 @@ window.APP = { tecAplicarSugestao, tecManual,
   formNfeAvulsa, nfAdd, nfDel, nfProd, nfCalc, nfPedSel, nfRemessaToggle, nfBonifToggle, nfAvulsoToggle, nfFornHint, saveNfeAvulsa, consultarNfe,
   cancelarNfe, cancelarEnvioNfe, reenviarNfe, nfCopiar, nfChaveCopiar, cobrancaDaNotaPrompt, cobrancaDaNota, expCobrancaForm, expCobrancaSalvar, expRastreioForm, expRastreioSalvar, expRastreioCel, devVendaForm, devVendaRascunho, devVendaEmitir, cartaCorrecaoNfe, baixarCartaCorrecao, cartaPdfNaJanela, enviarNfeEmail, enviarNfeEmailConfirmar, excluirNfe, baixarNfeArquivo, previaNfe, nfFiltrar, nfMesFiltrar, nfFaturamentoMeses, nfEhFaturamento, nfPedidosVendaFutura, nfChaveMes, nfMesLabel, sincronizarCfop,
   saveEmpresa, testarEmailConfig, empLogoSel, empLogoDel, formProdutoFiscal, saveProdutoFiscal,
-  formFilial, saveFilial, flLogoSel, flLogoDel, gerenciarContas, renderContasModal, saveConta, formContaEdit, saveContaEdit, delConta, gerenciarTransportadoras, renderTranspList, formTransp, saveTransp, delTransp, viewMercadoLivre, mlSalvarConfig, mlConectar, mlDesconectar, mlCarregarPedidos, mlImportar, mlImportarConfirmar, mlCadProd,
+  formFilial, saveFilial, flLogoSel, flLogoDel, gerenciarContas, renderContasModal, saveConta, formContaEdit, saveContaEdit, delConta, pedEmbFrete, pedEmbPref, pedEmbCopiar, pedEmbEmail, pedEmbWhats, politicaExpedicao, politicaCat, politicaAplicar, gerenciarTransportadoras, renderTranspList, formTransp, saveTransp, delTransp, viewMercadoLivre, mlSalvarConfig, mlConectar, mlDesconectar, mlCarregarPedidos, mlImportar, mlImportarConfirmar, mlCadProd,
   viewTray, trayNova, traySalvar, trayConectar, trayDesconectar, trayRemover, trayPedidos, trayImportar, trayCategorias, trayProdutos,
   viewWhatsapp, waSalvar, waSimular, waNovoSim, waAbrir, waAssumir, waDevolver, waResponder,
   fotoSel, fotoDel, arqModSel, arqModDel, anexoSel, anexoDel, pmedAdd, pmedDel, pmedApplySizes,

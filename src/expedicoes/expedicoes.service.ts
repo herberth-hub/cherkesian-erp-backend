@@ -21,7 +21,7 @@ const bwipjs = require('bwip-js') as { toBuffer: (opts: Record<string, unknown>)
 type CaixaLinha = { descricao: string; cor?: string | null; tamanho?: string | null; qtd: number };
 
 // Limite de peças por VOLUME MASTER: fardo = 100, caixa = 50.
-const LIMITE_VOLUME: Record<string, number> = { caixa: 50, fardo: 100 };
+export const LIMITE_VOLUME: Record<string, number> = { caixa: 50, fardo: 100 };
 const normTipoVolume = (t?: string | null) => (String(t ?? '').toLowerCase() === 'fardo' ? 'fardo' : 'caixa');
 const limiteDoVolume = (tipo?: string | null) => LIMITE_VOLUME[normTipoVolume(tipo)];
 

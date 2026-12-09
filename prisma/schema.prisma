@@ -609,6 +609,13 @@ model Transportadora {
   placaVeiculo      String?  // placa padrão do veículo (opcional)
   ufVeiculo         String?
   rntc              String?  // Registro Nacional de Transportador de Carga (ANTT)
+  // ===== Canal de COTAÇÃO DE FRETE =====
+  // Transportadora HOMOLOGADA = parceira para quem a cotação do pedido é enviada.
+  // E-mail e WhatsApp são os do setor de cotação dela (não os dados fiscais do DANFE).
+  contato           String?  // nome de quem cota
+  email             String?  // um ou mais, separados por vírgula
+  whatsapp          String?  // com DDD
+  homologada        Boolean  @default(false)
   ativa             Boolean  @default(true)
   criadoEm          DateTime @default(now())
 
@@ -875,6 +882,9 @@ model Pedido {
   // Instruções de ENTREGA/ETIQUETAGEM (padrão do cliente, ex.: VIVARA via transportadora ZENATUR):
   // { transportadora:{nome,cnpj}, entrega:{razaoSocial,logradouro,bairro,cidade,uf,cep,referencia}, instrucoes }
   instrucoesEntrega Json?
+  // Em que o pedido vai embalado quando o produto aceita os dois: 'caixa' | 'fardo'.
+  // null = padrão do produto. Define o plano de embalagem (volumes/medidas/peso) do pedido.
+  embalagemPreferida String?
   vendedorId     Int?         // vendedor dono (Usuario) — escopo do CRM/comissão
   // Comissão de venda do REPRESENTANTE — INTERNO: não sai na proposta/pedido do cliente.
   comissaoRepresentante String?

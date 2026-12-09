@@ -36,6 +36,8 @@ import {
   totalDestaque,
 } from './pdf.renderer';
 import { conteudoDaRemessa, ordenarTamanhos } from '../expedicoes/conteudo-remessa';
+import { carregarPlano, cotacaoDoPedido, oQueFaltaNoPlano, tipoVolume } from '../embalagens/cotacao-frete';
+import { linhaEmTexto } from '../embalagens/plano-embalagem';
 
 /** Tipos suportados nesta fase, com prefixo de numeração e área(s) RBAC exigida(s). */
 const TIPOS: Record<string, { titulo: string; prefixo: string; area: Area | Area[] }> = {
@@ -59,6 +61,8 @@ const TIPOS: Record<string, { titulo: string; prefixo: string; area: Area | Area
   // Vai JUNTO com a mercadoria quando a remessa sai sem NF-e: é por ele que o
   // cliente confere o que recebeu. Documento não fiscal — não substitui a nota.
   declaracao_conteudo: { titulo: 'Declaração de Conteúdo', prefixo: 'DEC', area: 'expedicao' },
+  // Vai para a TRANSPORTADORA: o pedido resumido + volumes, medidas, peso e cubagem.
+  cotacao_frete: { titulo: 'Cotação de Frete', prefixo: 'CTF', area: ['vendas', 'expedicao'] },
   ficha_medidas: { titulo: 'Ficha de Medidas', prefixo: 'MED', area: 'medidas' },
   // Ficha técnica do produto: pode ser emitida por produção (cadastros) e comercial (vendas).
   // Esta é a do CLIENTE — folha de aprovação, sem consumo de material.
@@ -294,7 +298,7 @@ export class DocumentosService {
     // o assunto e a assinatura, para o cliente ver de qual empresa da base veio
     // (HC QUALITY / YEREVAN / CHERKESIAN...). Cai em GRUPO CHERKESIAN se não houver.
     let filialId: number | null = null;
-    if (documento.tipo === 'pedido' || documento.tipo === 'proposta') {
+    if (documento.tipo === 'pedido' || documento.tipo === 'proposta' || documento.tipo === 'cotacao_frete') {
       const ped = await this.prisma.pedido.findUnique({ where: { id: Number(documento.referencia) }, select: { filialId: true } });
       filialId = ped?.filialId ?? null;
     }
@@ -446,6 +450,8 @@ export class DocumentosService {
         return this.pdfRomaneio(referenciaId, empresaId, numero);
       case 'declaracao_conteudo':
         return this.pdfDeclaracaoConteudo(referenciaId, empresaId, numero);
+      case 'cotacao_frete':
+        return this.pdfCotacaoFrete(referenciaId, empresaId, numero);
       case 'ficha_medidas':
         return this.pdfMedidas(referenciaId, empresaId, numero);
       case 'ficha_tecnica':
@@ -605,6 +611,31 @@ export class DocumentosService {
       totalDestaque(doc, 'Frete', money(vFrete));
       totalDestaque(doc, 'Total com frete', money(Number(pedido.valorTotal) + vFrete));
     }
+
+    // EMBALAGEM E TRANSPORTE — quantos volumes vão, de que tamanho e com que peso.
+    // É o que o cliente precisa para se programar (e o que a cotação de frete usa).
+    // Só sai quando os volumes de TODAS as peças são conhecidos: meia informação
+    // aqui faria o cliente esperar 3 fardos e receber 7. Peso faltando sai como
+    // "a confirmar" — nunca um número presumido. E uma falha nesta estimativa
+    // não pode derrubar o documento de venda.
+    try {
+      const plano = await carregarPlano(
+        this.prisma, empresaId,
+        pedido.itens.map((i) => ({ produtoId: i.produtoId, descricao: i.descricao, quantidade: i.quantidade, grade: i.grade as Record<string, number> | null })),
+        tipoVolume(pedido.embalagemPreferida),
+      );
+      if (plano.linhas.length && plano.pecasSemEmbalagem === 0) {
+        const kgTxt = (n: number) => `${n.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} kg`;
+        const temPeso = plano.pecasSemPeso === 0;
+        secao(doc, 'Embalagem e transporte (estimativa)', 60);
+        camposDuplos(doc, [
+          ['Volumes', `${plano.volumes} — ${plano.linhas.map(linhaEmTexto).join(' + ')}`],
+          ['Peso bruto total', temPeso ? kgTxt(plano.pesoBruto) : 'a confirmar'],
+          ['Peso líquido', temPeso ? kgTxt(plano.pesoLiquido) : 'a confirmar'],
+          ['Cubagem', plano.cubagemM3 != null ? `${plano.cubagemM3.toLocaleString('pt-BR', { minimumFractionDigits: 3, maximumFractionDigits: 3 })} m³` : '—'],
+        ]);
+      }
+    } catch { /* estimativa indisponível: o documento sai sem o bloco */ }
 
     // Condições comerciais (pagamento, frete, prazo, validade).
     // Mantém o bloco junto: se não couber no restante da página, começa em nova.
@@ -1982,6 +2013,105 @@ export class DocumentosService {
     // O nome do cliente já está no destinatário; repeti-lo aqui quebrava a
     // linha da data em três ("___/___/" numa linha, "____" na outra).
     assinaturas(doc, `${filial?.nomeFantasia || filial?.nome || 'Emitente'} — Expedição`, 'Recebido por (nome legível e assinatura) — ___/___/____');
+    return doc;
+  }
+
+  /**
+   * COTAÇÃO DE FRETE — o papel que vai para a transportadora.
+   *
+   * É o pedido de venda no que interessa a quem transporta: de onde sai, para
+   * onde vai, o que é, quanto vale (seguro), quantos volumes, de que tamanho e
+   * com que peso. Não leva preço unitário nem condição de pagamento — isso é
+   * conversa nossa com o cliente.
+   *
+   * Só sai COMPLETA. Com peça sem peso ou sem embalagem-padrão a transportadora
+   * cotaria um número e cobraria outro; então o documento se recusa e diz o que
+   * falta cadastrar (política de expedição).
+   */
+  private async pdfCotacaoFrete(pedidoId: number, empresaId: number, numero: string): Promise<Pdf> {
+    const c = await cotacaoDoPedido(this.prisma, empresaId, pedidoId);
+    if (!c) throw new NotFoundException(`Pedido ${pedidoId} não encontrado.`);
+    const falta = oQueFaltaNoPlano(c.plano);
+    if (falta) throw new BadRequestException(`Não dá para cotar o frete do ${c.pedido.numero}. ${falta}`);
+
+    const filial = await this.prisma.pedido.findUnique({ where: { id: pedidoId }, select: { filial: { select: { logo: true } } } });
+    if (filial?.filial?.logo) setLogoDoc(filial.filial.logo);
+
+    const doc = novoDocumento('Cotação de Frete', numero);
+    const p = c.plano;
+    const kgTxt = (n: number) => `${n.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} kg`;
+    const m3Txt = (n: number | null) => (n == null ? '—' : `${n.toLocaleString('pt-BR', { minimumFractionDigits: 3, maximumFractionDigits: 3 })} m³`);
+    const cnpjBonito = (v: string | null): string => {
+      const d = String(v ?? '').replace(/\D/g, '');
+      if (d.length === 14) return `${d.slice(0, 2)}.${d.slice(2, 5)}.${d.slice(5, 8)}/${d.slice(8, 12)}-${d.slice(12)}`;
+      return v || '—';
+    };
+
+    secao(doc, 'Remetente (coleta)');
+    camposDuplos(doc, [
+      ['Empresa', c.remetente.nome],
+      ['CNPJ', cnpjBonito(c.remetente.documento)],
+      ['Endereço', c.remetente.endereco ?? '—'],
+      ['Cidade/UF · CEP', `${c.remetente.cidadeUf ?? '—'} · ${c.remetente.cep ?? '—'}`],
+    ]);
+
+    secao(doc, 'Destinatário (entrega)');
+    camposDuplos(doc, [
+      ['Cliente', c.destinatario.nome],
+      ['CNPJ/CPF', cnpjBonito(c.destinatario.documento)],
+      ['Endereço', c.destinatario.endereco ?? '—'],
+      ['Cidade/UF · CEP', `${c.destinatario.cidadeUf ?? '—'} · ${c.destinatario.cep ?? '—'}`],
+    ]);
+
+    secao(doc, 'Carga');
+    camposDuplos(doc, [
+      ['Pedido de venda', c.pedido.numero],
+      ['Mercadoria', `Uniformes (confecção) · ${p.pecas} peça(s)`],
+      ['Valor da mercadoria', money(c.pedido.valorTotal)],
+      ['Volumes', String(p.volumes)],
+      ['Peso bruto total', kgTxt(p.pesoBruto)],
+      ['Cubagem total', m3Txt(p.cubagemM3)],
+    ]);
+
+    secao(doc, 'Volumes', 70);
+    tabela(doc, [
+      { titulo: 'Qtd.', largura: 40, alinhamento: 'right' },
+      { titulo: 'Embalagem', largura: 150 },
+      { titulo: 'Medidas C × L × A (cm)', largura: 110 },
+      { titulo: 'Peças', largura: 45, alinhamento: 'right' },
+      { titulo: 'Peso / volume', largura: 75, alinhamento: 'right' },
+      { titulo: 'Peso total', largura: 75, alinhamento: 'right' },
+    ], p.linhas.map((l) => [
+      String(l.volumes),
+      `${l.tipo === 'fardo' ? 'Fardo' : 'Caixa'} · ${l.nome}`,
+      l.dimensoes ?? '—',
+      String(l.pecas),
+      kgTxt(l.pesoBrutoPorVolume),
+      kgTxt(l.pesoBruto),
+    ]));
+    doc.moveDown(0.3);
+    doc.fillColor('#6a675e').font('Helvetica').fontSize(8).text(
+      'Peso por volume é a média: o último volume de cada embalagem pode ir mais leve. Estimativa pelo cadastro — o peso e a quantidade definitivos são os da nota fiscal.',
+      50, doc.y, { width: doc.page.width - 100 },
+    );
+
+    // O conteúdo, resumido por produto (sem preço): a transportadora confere a
+    // natureza da carga, não a grade.
+    const resumo = new Map<string, number>();
+    for (const i of c.itens) {
+      const k = [i.descricao, i.cor].filter(Boolean).join(' · ');
+      resumo.set(k, (resumo.get(k) ?? 0) + i.quantidade);
+    }
+    if (resumo.size) {
+      secao(doc, 'Conteúdo', 60);
+      tabela(doc, [
+        { titulo: 'Produto', largura: 415 },
+        { titulo: 'Peças', largura: 80, alinhamento: 'right' },
+      ], [...resumo.entries()].map(([k, q]) => [k, String(q)]));
+    }
+
+    secao(doc, 'Solicitação', 50);
+    textoBloco(doc, 'Solicitamos cotação de frete para a carga acima: valor do frete, prazo de entrega e validade da cotação.');
     return doc;
   }
 

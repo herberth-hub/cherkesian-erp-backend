@@ -19,6 +19,11 @@ class TransportadoraDto {
   @IsOptional() @IsString() @MaxLength(10) placaVeiculo?: string;
   @IsOptional() @IsString() @MaxLength(2) ufVeiculo?: string;
   @IsOptional() @IsString() @MaxLength(20) rntc?: string;
+  // Canal de cotação de frete (transportadora homologada/parceira).
+  @IsOptional() @IsString() @MaxLength(80) contato?: string;
+  @IsOptional() @IsString() @MaxLength(300) email?: string;
+  @IsOptional() @IsString() @MaxLength(20) whatsapp?: string;
+  @IsOptional() @IsBoolean() homologada?: boolean;
   @IsOptional() @IsBoolean() ativa?: boolean;
 }
 
