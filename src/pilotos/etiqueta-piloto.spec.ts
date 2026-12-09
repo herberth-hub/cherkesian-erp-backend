@@ -77,7 +77,39 @@ describe('dados da etiqueta', () => {
     const { dados } = await svc.etiqueta(211, 1);
     expect(dados.artigo).toBe('UNILEVE 2x1 - 100% ALGODÃO');
     expect(dados.produto).toBe('CALÇA VERDE MUSGO'); // com produto, quem nomeia é ele
-    expect(dados.tamanho).toBe('PP');
+  });
+
+  /**
+   * A etiqueta tirava o PRIMEIRO tamanho da grade do produto: uma piloto cortada
+   * em M saía com "Tam: PP" na caixa que o cliente abre. A grade diz em quais
+   * tamanhos a peça é vendida, não em qual a amostra foi feita — isso está no
+   * briefing.
+   */
+  describe('tamanho da amostra', () => {
+    const produto = { codigo: 'PRD-CAM-0189', descricao: 'CAMISETA SEGUNDA PELE', tecido: 'MALHA', composicao: '87/13', grade: 'PP, P, M, G, GG, XG, EXG' };
+    const briefing = (c18: string, c19: string) => ({ secoes: [{ sec: 'Comercial', campos: [{ id: 'COM-018', valor: c18 }, { id: 'COM-019', valor: c19 }] }] });
+
+    it('sem briefing não há palpite: a etiqueta sai sem tamanho, não com o primeiro da grade', async () => {
+      const { dados, zpl } = await servico({ ...BASE, produtoId: 9 }, { produto }).etiqueta(211, 1);
+      expect(dados.tamanho).toBe('—');
+      expect(zpl).not.toMatch(/Tam:/);
+    });
+
+    it('vem dos "Tamanhos da piloto" do briefing, compactado para caber na linha', async () => {
+      const { dados, zpl } = await servico({ ...BASE, produtoId: 9, briefing: briefing('M (base) + P + G + GG', 'M') }, { produto }).etiqueta(211, 1);
+      expect(dados.tamanho).toBe('M+P+G+GG');
+      expect(zpl).toContain('Tam: M+P+G+GG');
+    });
+
+    it('na falta deles, vale o tamanho base da modelagem', async () => {
+      const { dados } = await servico({ ...BASE, produtoId: 9, briefing: briefing('', 'G') }, { produto }).etiqueta(211, 1);
+      expect(dados.tamanho).toBe('G');
+    });
+
+    it('briefing aberto mas sem tamanho preenchido continua sem palpite', async () => {
+      const { dados } = await servico({ ...BASE, produtoId: 9, briefing: briefing('', '') }, { produto }).etiqueta(211, 1);
+      expect(dados.tamanho).toBe('—');
+    });
   });
 
   it('cliente vem do pedido quando o piloto nasceu de um', async () => {

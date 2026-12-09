@@ -204,7 +204,9 @@ export class PilotosService {
       composicao: produto?.composicao ?? '—',
       cor: piloto.cor ?? '—',
       setor: piloto.setor ?? '—',
-      tamanho: produto?.grade ? String(produto.grade).split(',')[0].trim() : '—',
+      // Tamanho da AMOSTRA, do briefing. Antes saía o primeiro tamanho da grade
+      // do produto — "PP" impresso numa piloto cortada em M.
+      tamanho: PilotosService.tamanhoDaPiloto(piloto.briefing) ?? '—',
       tentativa: piloto.tentativa,
       status: piloto.status,
       solicitacao: dia(piloto.solicitacao),
@@ -212,6 +214,31 @@ export class PilotosService {
       prazoRetorno: dia(piloto.prazoRetorno),
     };
     return { dados, zpl: this.zplEtiqueta(dados) };
+  }
+
+  /**
+   * TAMANHO DA AMOSTRA, como o briefing registrou: "Tamanhos da piloto"
+   * (COM-018) e, na falta, "Tamanho base da modelagem" (COM-019).
+   *
+   * Sem briefing preenchido devolve nulo e a etiqueta sai SEM tamanho. A grade
+   * do produto não serve de palpite: ela diz em quais tamanhos a peça é vendida,
+   * não em qual a amostra foi cortada — e um tamanho errado na caixa faz o
+   * cliente provar a peça achando que é outra.
+   *
+   * "M (base) + P + G + GG" vira "M+P+G+GG" para caber na linha da cor.
+   */
+  static tamanhoDaPiloto(briefing: unknown): string | null {
+    const secoes = (briefing as { secoes?: { campos?: { id?: string; valor?: unknown }[] }[] } | null)?.secoes;
+    if (!Array.isArray(secoes)) return null;
+    const valor = (id: string): string => {
+      for (const sec of secoes) {
+        const campo = (sec?.campos ?? []).find((c) => c?.id === id);
+        if (campo && campo.valor != null && String(campo.valor).trim()) return String(campo.valor).trim();
+      }
+      return '';
+    };
+    const bruto = valor('COM-018') || valor('COM-019');
+    return bruto.replace(/\(\s*base\s*\)/gi, '').replace(/\s+/g, '').toUpperCase().slice(0, 10) || null;
   }
 
   /**
@@ -245,7 +272,7 @@ export class PilotosService {
       // e não pode avançar sobre o QR, que começa em x=600.
       '^CF0,24', `^FO18,128^FD${s(d.produto, 44)}^FS`, '^CF0,26',
       `^FO18,160^FDTecido: ${s(d.artigo, 30)}^FS`,
-      `^FO18,192^FDCor: ${s(d.cor, 18)}   Tam: ${s(d.tamanho, 8)}^FS`,
+      `^FO18,192^FDCor: ${s(d.cor, 18)}${d.tamanho && d.tamanho !== '—' ? `   Tam: ${s(d.tamanho, 10)}` : ''}^FS`,
       `^FO18,224^FDEnvio: ${s(d.envio, 12)}  Retorno ate: ${s(d.prazoRetorno, 12)}^FS`,
       // QR à direita, acima do código de barras
       `^FO600,96^BQN,2,4^FDLA,${qr}^FS`,
