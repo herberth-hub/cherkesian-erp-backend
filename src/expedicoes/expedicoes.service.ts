@@ -12,6 +12,7 @@ import { ArquivosService } from '../arquivos/arquivos.service';
 import { CreateExpedicaoDto } from './dto/create-expedicao.dto';
 import { CreateExpedicaoAvulsaDto } from './dto/create-expedicao-avulsa.dto';
 import { montarOrdens, OrdemExpedicao } from './ordens-expedicao';
+import { CANAL_MOTORISTA, EntregaMotorista, HORAS_PARA_TROCAR_FOTO, ehEntregaDoMotorista, montarEntregas, podeTrocarFoto } from './entregas-motorista';
 import { proximoSequencial } from '../common/utils/codigo.util';
 import { planoCobranca } from '../common/utils/vencimentos.util';
 
@@ -507,6 +508,62 @@ export class ExpedicoesService {
         })
       : [];
     return montarOrdens(abertas, nome, new Map(pedidos.map((p) => [p.id, p])));
+  }
+
+  // ===================== ENTREGAS DO MOTORISTA =====================
+  /**
+   * O que saiu com o motorista da casa (canal "MOTORISTA DA EMPRESA"): primeiro o
+   * que ainda não tem canhoto, depois as últimas entregas concluídas. Sem valores
+   * e sem itens. Três leituras, nenhuma transação.
+   */
+  async entregasDoMotorista(empresaId: number): Promise<EntregaMotorista[]> {
+    const clientes = await this.prisma.cliente.findMany({ where: { empresaId }, select: { id: true, nome: true } });
+    const nome = new Map(clientes.map((c) => [c.id, c.nome]));
+    const saidas = await this.prisma.expedicao.findMany({
+      where: {
+        clienteId: { in: [...nome.keys()] },
+        conferenciaStatus: 'despachado',
+        transportadora: { equals: CANAL_MOTORISTA, mode: 'insensitive' },
+      },
+      orderBy: { id: 'desc' },
+      select: {
+        id: true, numero: true, pedidoId: true, clienteId: true, endereco: true, cidadeUf: true, cep: true,
+        nf: true, volumes: true, pecas: true, transportadora: true, conferenciaStatus: true,
+        dataSaida: true, canhotoEm: true,
+      },
+    });
+    const pedidoIds = [...new Set(saidas.map((e) => e.pedidoId).filter((x): x is number => !!x))];
+    const pedidos = pedidoIds.length
+      ? await this.prisma.pedido.findMany({ where: { id: { in: pedidoIds } }, select: { id: true, numero: true, instrucoesEntrega: true } })
+      : [];
+    return montarEntregas(saidas, nome, new Map(pedidos.map((p) => [p.id, p])));
+  }
+
+  /** A expedição é uma entrega do motorista? Senão responde 404 — ele não sabe que as outras existem. */
+  private async entregaDoMotorista(id: number, empresaId: number): Promise<Expedicao> {
+    const exp = await this.garantirExp(id, empresaId);
+    if (exp.conferenciaStatus !== 'despachado' || !ehEntregaDoMotorista(exp.transportadora)) {
+      throw new NotFoundException('Entrega não encontrada.');
+    }
+    return exp;
+  }
+
+  /**
+   * Canhoto enviado pelo MOTORISTA. Mesma gravação da expedição (`salvarCanhoto`),
+   * com duas travas: só entrega dele, e trocar a foto só nas primeiras
+   * 24 horas (`HORAS_PARA_TROCAR_FOTO`) — depois o canhoto é documento arquivado.
+   */
+  async canhotoDoMotorista(id: number, empresaId: number, img: string) {
+    const exp = await this.entregaDoMotorista(id, empresaId);
+    if (!podeTrocarFoto(exp.canhotoEm, new Date())) {
+      throw new ConflictException(`Esta entrega já tem canhoto há mais de ${HORAS_PARA_TROCAR_FOTO} horas. Para trocar, fale com a expedição.`);
+    }
+    return this.salvarCanhoto(id, empresaId, img);
+  }
+
+  async verCanhotoDoMotorista(id: number, empresaId: number) {
+    await this.entregaDoMotorista(id, empresaId);
+    return this.getCanhoto(id, empresaId);
   }
 
   private async garantirExp(id: number, empresaId: number): Promise<Expedicao> {

@@ -17,6 +17,9 @@ enum Acesso {
   producao
   chao
   expedicao
+  // Motorista da casa: só a tela de Entregas (expedições despachadas como
+  // "MOTORISTA DA EMPRESA") para fotografar o canhoto pelo celular.
+  motorista
   financeiro
   contabilidade
   consultoria

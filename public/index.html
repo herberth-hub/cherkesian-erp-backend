@@ -334,6 +334,9 @@ const ACCESS = {
   // Expedição: SÓ o painel das ordens do setor, o estoque e a expedição (decisão do
   // Herberth, 10/12/2026). Precisa casar com ACESSO_AREAS do backend.
   expedicao:['painelexp','estoque','expedicao'],
+  // Motorista: só as entregas dele, para fotografar o canhoto (decisão do Herberth,
+  // 10/12/2026). Precisa casar com ACESSO_AREAS do backend.
+  motorista:['entregas'],
   financeiro:['dashboard','diretoria','tv','receber','pagar','planocontas','banco','fluxo','impostos','comissoes','rh','notas','agente','sgq','anomalias'],
   contabilidade:['dashboard','diretoria','tv','receber','pagar','planocontas','banco','fluxo','impostos','comissoes','vendas','contratos','clientes','rh','notas','entrada','agente','sgq','anomalias'],
   consultoria:['dashboard','tv','bi','pcp','producao','kits','expedicao','estoque','vendas','clientes','sgq','anomalias'],
@@ -354,7 +357,7 @@ const ROTA_AREAS = {
   clientes:['clientes','cadastros'], representantes:['clientes','cadastros'], medidas:['medidas'],
   comissoes:['comissoes'], precificacao:['cadastros','vendas'],
   pcp:['pcp'], producao:['pcp','producao'], kits:['pcp','producao','expedicao','estoque'], piloto:['piloto'], compras:['compras'],
-  estoque:['estoque'], expedicao:['expedicao'], painelexp:['expedicao'], notas:['vendas','expedicao','receber'], entrada:['compras'],
+  estoque:['estoque'], expedicao:['expedicao'], painelexp:['expedicao'], entregas:['entregas'], notas:['vendas','expedicao','receber'], entrada:['compras'],
   receber:['receber'], pagar:['pagar'], planocontas:['pagar'], banco:['pagar','fluxo'], fluxo:['fluxo'], impostos:['impostos'], rh:['rh'],
   sgq:['dashboard','tv','producao','estoque','expedicao','vendas','rh','pcp','usuarios'],
   produtos:['cadastros','vendas'], engenharia:['cadastros'], materia:['cadastros','estoque','compras'],
@@ -367,7 +370,7 @@ const NAVDEF = [
   ['Visão geral', [['dashboard','Dashboard','grid'],['diretoria','Painel do Diretor','trend'],['painelvend','Painel do Vendedor','pct'],['bi','BI Produção','trend'],['tv','Painel de TV','tv'],['agente','Assistente IA','spark']]],
   ['Comercial', [['vendas','Vendas / Pedidos','cart'],['crm','CRM · Funil','trend'],['anomalias','Anomalias','shield'],['contratos','Contratos','file'],['posvenda','Pós-venda','spark'],['clientes','Clientes','users'],['representantes','Representantes','users'],['medidas','Ficha de Medidas','ruler'],['comissoes','Comissões','pct'],['precificacao','Precificação','tag']]],
   ['Produção / PCP', [['pcp','Painel de PCP','cal'],['producao','Ordens de Produção','fact'],['kits','Kits / Rastreio','box'],['piloto','Peças Piloto','clip'],['compras','Ordens de Compra','bag']]],
-  ['Estoque & Logística', [['painelexp','Painel da Expedição','truck'],['estoque','Estoque','box'],['expedicao','Expedição','truck'],['notas','Notas Fiscais','file'],['entrada','Notas de Entrada','bag']]],
+  ['Estoque & Logística', [['painelexp','Painel da Expedição','truck'],['entregas','Minhas Entregas','truck'],['estoque','Estoque','box'],['expedicao','Expedição','truck'],['notas','Notas Fiscais','file'],['entrada','Notas de Entrada','bag']]],
   ['Financeiro', [['receber','A Receber','in'],['pagar','A Pagar','out'],['banco','Conciliação Bancária','trend'],['fluxo','Fluxo de Caixa','trend'],['impostos','Impostos','file'],['planocontas','Plano de Contas / DRE','book']]],
   ['Recursos Humanos', [['rh','Funcionários / Ponto','users']]],
   ['Qualidade / SGQ', [['sgq','SGQ · Universidade','book']]],
@@ -383,7 +386,7 @@ const NAV_SIGLA = {
   'Integrações':'IN', 'Administração':'AD', 'Portal':'PT',
 };
 // telas já implementadas nesta fatia vertical
-const READY = new Set(['painelexp','dashboard','diretoria','painelvend','bi','banco','clientes','contratos','crm','rh','produtos','vendas','materia','fornecedores','receber','pagar','fluxo','comissoes','impostos','planocontas','pcp','producao','kits','piloto','compras','estoque','expedicao','usuarios','logs','medidas','precificacao','aviamentos','tv','regras','empresa','notas','entrada','agente','filiais','mercadolivre','tray','whatsapp','portal','representantes','pct','sgq','engenharia','anomalias']);
+const READY = new Set(['painelexp','entregas','dashboard','diretoria','painelvend','bi','banco','clientes','contratos','crm','rh','produtos','vendas','materia','fornecedores','receber','pagar','fluxo','comissoes','impostos','planocontas','pcp','producao','kits','piloto','compras','estoque','expedicao','usuarios','logs','medidas','precificacao','aviamentos','tv','regras','empresa','notas','entrada','agente','filiais','mercadolivre','tray','whatsapp','portal','representantes','pct','sgq','engenharia','anomalias']);
 const TITLES = {
   dashboard:['Dashboard','Visão geral · indicadores consolidados'],
   diretoria:['Painel do Diretor','Índice de acompanhamento por pilar: Clientes, Pedidos, Produção, Entrega e Faturamento'],
@@ -416,6 +419,7 @@ const TITLES = {
   estoque:['Estoque — Produto Acabado','Saldo por item e rastreio por lote'],
   expedicao:['Expedição','Envios com rastreio, NF e lote consumido'],
   painelexp:['Painel da Expedição','Ordens enviadas ao setor · conferir, bipar e despachar'],
+  entregas:['Minhas Entregas','Saídas com o motorista da empresa · fotografar o canhoto'],
   usuarios:['Usuários & Acessos','Gestão de logins e permissões · admin'],
   logs:['Auditoria / Logs','Histórico de ações no sistema · admin'],
   medidas:['Ficha de Medidas','Grade de tamanhos por colaborador do cliente'],
@@ -890,7 +894,7 @@ function abrirArquivo(url, nome){
 // esteve certo no servidor; o que faltava era a tela buscar de novo.
 // Por isso as telas operacionais recarregam sozinhas, recarregam ao voltar o
 // foco da janela, e carimbam na barra a hora em que os dados chegaram.
-const ROTAS_AO_VIVO = { producao:20000, pcp:25000, painelexp:20000, expedicao:30000, kits:30000, estoque:45000, compras:45000, entrada:45000 };
+const ROTAS_AO_VIVO = { producao:20000, pcp:25000, painelexp:20000, entregas:60000, expedicao:30000, kits:30000, estoque:45000, compras:45000, entrada:45000 };
 let _autoTimer=null, _autoEm=null, _autoOk=true;
 
 function autoRefreshParar(){ if(_autoTimer){ clearInterval(_autoTimer); _autoTimer=null; } }
@@ -1002,6 +1006,7 @@ async function despacharRota(c){
     if(S.route==='estoque') return await viewEstoque(c);
     if(S.route==='expedicao') return await viewExpedicao(c);
     if(S.route==='painelexp') return await viewPainelExpedicao(c);
+    if(S.route==='entregas') return await viewEntregas(c);
     if(S.route==='notas') return await viewNotas(c);
     if(S.route==='agente') return await viewAgente(c);
     if(S.route==='usuarios') return await viewUsuarios(c);
@@ -14685,6 +14690,85 @@ async function pexChecar(){
   let ordens; try{ ordens=await api('/expedicoes/ordens',{silent:true}); }catch(_){ return; }
   if(Array.isArray(ordens)) pexAvisar(ordens);
 }
+// ===================== MINHAS ENTREGAS (perfil motorista) =====================
+// O motorista só entrega: vê o que saiu pelo canal "MOTORISTA DA EMPRESA" e
+// fotografa o canhoto assinado. Sem valores, sem itens, sem conferência — a API
+// (`/entregas`, área `entregas`) também só entrega isso.
+function entQuando(e){
+  if(!e.saiuEm) return 'saída sem data';
+  const d=Number(e.diasNaRua)||0;
+  return 'saiu '+(d===0?'hoje':(d===1?'ontem':('há '+d+' dias')))+' · '+dfmtL(e.saiuEm);
+}
+function entCard(e){
+  const ok=!!e.entregue;
+  const cor=ok?'#3a8f4f':'#c14a34', bg=ok?'#f3faf4':'#fff6f3', bd=ok?'#bfe0c6':'#efc1b6';
+  const onde=[e.endereco, e.cidadeUf, e.cep?('CEP '+e.cep):''].filter(Boolean).map(esc).join(' · ');
+  const quandoFoto=e.canhotoEm?new Date(e.canhotoEm).toLocaleString('pt-BR',{timeZone:'America/Sao_Paulo',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}):'';
+  const botoes = ok
+    ? `<button class="btn-sm" style="padding:10px 14px;font-size:14px" onclick="APP.entVer(${e.id})">👁 Ver a foto</button>`
+      + (e.podeTrocarFoto?`<button class="btn-sm" style="padding:10px 14px;font-size:14px" onclick="APP.entFoto(${e.id},1)">📷 Tirar outra</button>`:'')
+    : `<button class="btn-primary" style="flex:1 1 220px;padding:14px 16px;font-size:16px;font-weight:800" onclick="APP.entFoto(${e.id},1)">📷 Fotografar o canhoto</button>
+       <button class="btn-sm" style="padding:12px 14px;font-size:13.5px" onclick="APP.entFoto(${e.id},0)">Escolher da galeria</button>`;
+  return `<div class="ent-card" style="background:${bg};border:1px solid ${bd};border-left:6px solid ${cor};border-radius:12px;padding:12px 14px;margin-bottom:12px">
+    <div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:center">
+      <span style="background:${cor};color:#fff;font-size:11px;font-weight:800;letter-spacing:.04em;border-radius:6px;padding:3px 9px">${ok?'✅ ENTREGUE · CANHOTO ENVIADO':'📦 FALTA O CANHOTO'}</span>
+      <span class="muted" style="font-size:11.5px">${ok?('foto enviada em '+esc(quandoFoto)):esc(entQuando(e))}</span>
+    </div>
+    <div style="margin-top:8px;font-size:17px;font-weight:800;color:#201e18">${esc(e.clienteNome||'Cliente não identificado')}</div>
+    ${e.recebedor?`<div style="font-size:12.5px;color:#5a564c">Entregar para: <b>${esc(e.recebedor)}</b></div>`:''}
+    <div style="font-size:13px;margin:4px 0 6px"><span class="mono gold">${esc(e.numero)}</span>${e.pedidoNumero?` · pedido <b class="mono">${esc(e.pedidoNumero)}</b>`:''} · ${e.nf?('NF <b>'+esc(e.nf)+'</b>'):'<span style="color:#8a5a00">sem NF</span>'}</div>
+    <div style="font-size:13px;color:#242a26"><b>${Number(e.volumes)||1}</b> volume(s) · <b>${Number(e.pecas)||0}</b> peça(s)</div>
+    ${onde?`<div style="font-size:12.5px;color:#5a564c;margin-top:4px">📍 ${onde}</div>`:''}
+    ${e.instrucoes?`<div style="font-size:12.5px;color:#5a564c;margin-top:4px;white-space:pre-wrap">📝 ${esc(e.instrucoes)}</div>`:''}
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">${botoes}</div>
+  </div>`;
+}
+async function viewEntregas(c){
+  const lista=(await api('/entregas'))||[];
+  const pend=lista.filter(e=>!e.entregue), feitas=lista.filter(e=>e.entregue);
+  c.innerHTML = toolbar('Minhas Entregas', '', '', '')
+    + `<div class="cards">
+      ${kpi('Falta o canhoto', pend.length, pend.length?'fotografe ao finalizar a entrega':'tudo em dia')}
+      ${kpi('Entregues', feitas.length, feitas.length?'últimas com o canhoto enviado':'—')}
+    </div>`
+    + `<div class="sect"><h3>📦 Para entregar <span class="muted" style="font-weight:400">(${pend.length})</span></h3>${pend.length?pend.map(entCard).join(''):'<div class="empty" style="padding:14px">Nenhuma entrega aguardando canhoto ✨<br><span class="muted" style="font-size:12.5px">Quando a expedição registrar uma saída com o motorista da empresa, ela aparece aqui.</span></div>'}</div>`
+    + (feitas.length?`<div class="sect"><h3>✅ Últimas entregues <span class="muted" style="font-weight:400">(${feitas.length})</span></h3>${feitas.map(entCard).join('')}</div>`:'');
+}
+/** Foto do canhoto: `camera` abre direto a câmera traseira do celular; sem ela,
+ *  o aparelho deixa escolher da galeria. A foto é reduzida antes de subir (1600 px)
+ *  para não depender de sinal bom na rua. */
+function entFoto(id, camera){
+  const inp=document.createElement('input'); inp.type='file'; inp.accept='image/*';
+  if(camera) inp.setAttribute('capture','environment');
+  inp.onchange=()=>{ const f=inp.files&&inp.files[0]; if(!f) return;
+    const rd=new FileReader();
+    rd.onload=()=>{ const img=new Image();
+      img.onload=async()=>{
+        const max=1600; let w=img.width,h=img.height;
+        if(w>max||h>max){ if(w>=h){h=Math.round(h*max/w);w=max;}else{w=Math.round(w*max/h);h=max;} }
+        const cv=document.createElement('canvas'); cv.width=w; cv.height=h; cv.getContext('2d').drawImage(img,0,0,w,h);
+        const data=cv.toDataURL('image/jpeg',0.82);
+        try{ await api('/entregas/'+id+'/canhoto',{method:'POST',body:{img:data},procLabel:'Enviando o canhoto…'}); toast('Canhoto enviado ✅ Entrega finalizada.','ok'); loadRoute(); }
+        catch(e){ toast('Não enviou: '+(e.message||e)+' — tente de novo.','err'); }
+      };
+      img.onerror=()=>toast('Não consegui ler a foto. Tente tirar de novo.','err');
+      img.src=rd.result;
+    };
+    rd.onerror=()=>toast('Não consegui ler a foto. Tente tirar de novo.','err');
+    rd.readAsDataURL(f);
+  };
+  inp.click();
+}
+/** Mostra a foto enviada numa janela da própria tela (no celular, janela nova atrapalha). */
+async function entVer(id){
+  try{
+    const r=await api('/entregas/'+id+'/canhoto');
+    if(r.tipo==='pdf') return abrirPdfBlob(dataUriParaBlob(r.img), { titulo:'📎 Canhoto assinado', nome:'canhoto' });
+    openModal(`<h3>📎 Canhoto enviado</h3><div style="text-align:center"><img src="${r.img}" alt="Canhoto assinado" style="max-width:100%;height:auto;border-radius:8px;border:1px solid #e3dccb"></div>
+      <div class="mactions"><button class="btn-sm" onclick="APP.closeModal()">Fechar</button></div>`);
+  }catch(e){ toast(e.message||String(e),'err'); }
+}
+
 /** Clique na ordem: vai para a Expedição e já abre a conferência dela. */
 function expAbrirOrdem(id){
   const av=(window.__wins||[]).find(w=>w.title===PEX_AVISO_T); if(av) _winClose(av.id);
@@ -14861,7 +14945,7 @@ async function saveExpedicao(){
 }
 
 // ---------- Bloco Administração ----------
-const ACESSOS = ['total','comercial','vendedor','producao','chao','expedicao','financeiro','contabilidade','consultoria','cliente'];
+const ACESSOS = ['total','comercial','vendedor','producao','chao','expedicao','motorista','financeiro','contabilidade','consultoria','cliente'];
 async function viewUsuarios(c){
   const list = await api('/usuarios');
   c.innerHTML = toolbar('Usuários & acessos', 'Novo usuário', 'APP.formUsuario()') + panelTable(
@@ -19826,7 +19910,7 @@ window.APP = { tecAplicarSugestao, tecManual,
   logout(){ logout(); },
   recarregar(){ try{ toast('Atualizando a página…','ok'); }catch(_){} setTimeout(()=>location.reload(true),120); },
   autoRefreshAgora,
-  go(r){ go(r); }, irCobranca, navGo, novaAba, expAbrirOrdem,
+  go(r){ go(r); }, irCobranca, navGo, novaAba, expAbrirOrdem, entFoto, entVer,
   toggleNav, viewPCT, pctToggle, pctAddTeste, pctDelTeste, pctDiag,
   viewEngenharia, engRender, formMockupAsset, saveMockupAsset, delMockupAsset, montarMockup,
   mkPalette, mkPickBase, mkAddCamada, mkDown, mkCtrl, mkSize, mkCor, mkFrente, mkTras, mkDel, mkLogoUpload, mkNovo, mkLoad, mkSave, mkImprimir,

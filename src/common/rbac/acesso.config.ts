@@ -34,6 +34,10 @@ export type Area =
   | 'compras'
   | 'estoque'
   | 'expedicao'
+  // Entregas do motorista da casa: o que saiu com ele + foto do canhoto. Área
+  // própria para o perfil `motorista` não precisar de `expedicao` (que lista,
+  // confere, despacha e emite nota).
+  | 'entregas'
   | 'cadastros'
   | 'rh'
   // canal de anomalias de pedido — compartilhado por quem abre, decide e executa:
@@ -94,6 +98,9 @@ export const ACESSO_AREAS: Record<Acesso, readonly Area[] | typeof ALL_AREAS> = 
   // despachar. A tela inicial dele é o Painel da Expedição (`GET /expedicoes/ordens`),
   // que lista só as ordens enviadas ao setor.
   expedicao: ['estoque', 'expedicao'],
+  // Motorista (decisão do Herberth, 10/12/2026): só as entregas despachadas pelo
+  // canal "MOTORISTA DA EMPRESA", para subir a foto do canhoto pelo celular.
+  motorista: ['entregas'],
   financeiro: ['dashboard', 'diretoria', 'tv', 'receber', 'pagar', 'fluxo', 'impostos', 'comissoes', 'rh', 'anomalias'],
   // Contabilidade: leitura de tudo que gera relatório fiscal/financeiro + NF-e + RH.
   contabilidade: [

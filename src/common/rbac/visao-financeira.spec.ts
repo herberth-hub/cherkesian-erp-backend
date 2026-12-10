@@ -34,7 +34,7 @@ const SEM_VISAO_FINANCEIRA = TODOS.filter((a) => !COM_VISAO_FINANCEIRA.includes(
 describe('visão financeira da empresa', () => {
   it('a lista de perfis não mudou sem este teste saber', () => {
     expect(TODOS.sort()).toEqual(
-      ['chao', 'cliente', 'comercial', 'consultoria', 'contabilidade', 'expedicao', 'financeiro', 'producao', 'total', 'vendedor'].sort(),
+      ['chao', 'cliente', 'comercial', 'consultoria', 'contabilidade', 'expedicao', 'financeiro', 'motorista', 'producao', 'total', 'vendedor'].sort(),
     );
   });
 
