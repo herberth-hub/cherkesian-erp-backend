@@ -71,9 +71,13 @@ describe('Painel de TV', () => {
   });
 
   it('quem já tinha continua tendo', () => {
-    for (const perfil of ['comercial', 'producao', 'chao', 'expedicao', 'financeiro'] as const) {
+    for (const perfil of ['comercial', 'producao', 'chao', 'financeiro'] as const) {
       expect(perfilPodeAcessar(perfil, 'tv')).toBe(true);
     }
+  });
+
+  it('expedição saiu da TV em 10/12/2026 — o perfil passou a ver só estoque e expedição', () => {
+    expect(perfilPodeAcessar('expedicao', 'tv')).toBe(false);
   });
 
   it('vendedor não perdeu o que é dele', () => {

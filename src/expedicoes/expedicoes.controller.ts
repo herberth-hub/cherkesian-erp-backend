@@ -17,6 +17,15 @@ export class ExpedicoesController {
     return this.expedicoesService.findAll(user.empresaId);
   }
 
+  /**
+   * Ordens de expedição ABERTAS (enviadas ao setor e ainda não despachadas) —
+   * o Painel da Expedição. Sem valores: só o que se confere e embala.
+   */
+  @Get('ordens')
+  ordens(@CurrentUser() user: AuthUser) {
+    return this.expedicoesService.ordens(user.empresaId);
+  }
+
   /** Arquiva a foto do canhoto assinado da NF. */
   @Post(':id/canhoto')
   @HttpCode(HttpStatus.OK)

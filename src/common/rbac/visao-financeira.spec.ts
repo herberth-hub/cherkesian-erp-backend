@@ -96,9 +96,16 @@ describe('visão financeira da empresa', () => {
     it('o dashboard comum continua aberto — é lá que mora o anti-atraso', () => {
       // A trava é sobre DINHEIRO, não sobre operação: tirar o dashboard da
       // produção quebraria o acompanhamento de pedido atrasado.
-      for (const acesso of ['comercial', 'producao', 'expedicao', 'consultoria'] as Acesso[]) {
+      for (const acesso of ['comercial', 'producao', 'consultoria'] as Acesso[]) {
         expect(perfilPodeAcessar(acesso, 'dashboard')).toBe(true);
       }
+    });
+
+    it('expedição não usa o dashboard comum: o anti-atraso dela é o Painel da Expedição', () => {
+      // Decisão do Herberth (10/12/2026): o perfil vê só estoque e expedição. O prazo de
+      // entrega de cada ordem aparece no painel dele (GET /expedicoes/ordens).
+      expect(perfilPodeAcessar('expedicao', 'dashboard')).toBe(false);
+      expect(perfilPodeAcessar('expedicao', 'expedicao')).toBe(true);
     });
   });
 

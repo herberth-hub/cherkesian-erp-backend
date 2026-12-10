@@ -11,6 +11,7 @@ import { BancosService } from '../bancos/bancos.service';
 import { ArquivosService } from '../arquivos/arquivos.service';
 import { CreateExpedicaoDto } from './dto/create-expedicao.dto';
 import { CreateExpedicaoAvulsaDto } from './dto/create-expedicao-avulsa.dto';
+import { montarOrdens, OrdemExpedicao } from './ordens-expedicao';
 import { proximoSequencial } from '../common/utils/codigo.util';
 import { planoCobranca } from '../common/utils/vencimentos.util';
 
@@ -474,6 +475,38 @@ export class ExpedicoesService {
         cobrancaPendente: !!r.pedidoId && conferido && !r.nf && !pi?.bonificacao && !comTitulo.has(r.pedidoId),
       };
     });
+  }
+
+  /**
+   * ORDENS DE EXPEDIÇÃO abertas — tudo o que foi enviado ao setor e ainda não saiu.
+   * Alimenta o Painel da Expedição (tela inicial do perfil `expedicao`).
+   *
+   * Sem valores: vai só o que a conferência precisa (peça, cor, tamanho, quantidade).
+   * Três idas ao banco, nenhuma transação — é uma leitura que roda a cada 20 s.
+   */
+  async ordens(empresaId: number): Promise<OrdemExpedicao[]> {
+    const clientes = await this.prisma.cliente.findMany({ where: { empresaId }, select: { id: true, nome: true } });
+    const nome = new Map(clientes.map((c) => [c.id, c.nome]));
+    const abertas = await this.prisma.expedicao.findMany({
+      where: { clienteId: { in: [...nome.keys()] }, conferenciaStatus: { not: 'despachado' } },
+      orderBy: { id: 'asc' },
+      select: {
+        id: true, numero: true, pedidoId: true, clienteId: true, cidadeUf: true,
+        pecas: true, pecasConferidas: true, volumes: true, parcial: true, motivoAvulsa: true,
+        nf: true, transportadora: true, conferenciaStatus: true, itens: true, data: true,
+      },
+    });
+    const pedidoIds = [...new Set(abertas.map((e) => e.pedidoId).filter((x): x is number => !!x))];
+    const pedidos = pedidoIds.length
+      ? await this.prisma.pedido.findMany({
+          where: { id: { in: pedidoIds } },
+          select: {
+            id: true, numero: true, prazoEntrega: true, instrucoesEntrega: true,
+            itens: { select: { descricao: true, cor: true, quantidade: true, grade: true } },
+          },
+        })
+      : [];
+    return montarOrdens(abertas, nome, new Map(pedidos.map((p) => [p.id, p])));
   }
 
   private async garantirExp(id: number, empresaId: number): Promise<Expedicao> {

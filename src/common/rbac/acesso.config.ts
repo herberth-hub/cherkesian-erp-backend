@@ -88,7 +88,12 @@ export const ACESSO_AREAS: Record<Acesso, readonly Area[] | typeof ALL_AREAS> = 
   // ser roteada, mas quem resolve é o comercial — ver observação no handoff.
   producao: ['pcp', 'producao', 'piloto', 'compras', 'estoque', 'medidas', 'cadastros', 'dashboard', 'tv'],
   chao: ['tv', 'producao', 'piloto', 'estoque'],
-  expedicao: ['dashboard', 'tv', 'estoque', 'expedicao', 'anomalias'],
+  // Expedição enxerga SÓ estoque e expedição (decisão do Herberth, 10/12/2026).
+  // Saíram `dashboard`, `tv` e `anomalias`: o painel geral mostra pedidos, OPs e
+  // compras da empresa inteira, e o setor não precisa disso para conferir e
+  // despachar. A tela inicial dele é o Painel da Expedição (`GET /expedicoes/ordens`),
+  // que lista só as ordens enviadas ao setor.
+  expedicao: ['estoque', 'expedicao'],
   financeiro: ['dashboard', 'diretoria', 'tv', 'receber', 'pagar', 'fluxo', 'impostos', 'comissoes', 'rh', 'anomalias'],
   // Contabilidade: leitura de tudo que gera relatório fiscal/financeiro + NF-e + RH.
   contabilidade: [

@@ -331,7 +331,9 @@ const ACCESS = {
   vendedor:['dashboard','painelvend','crm','vendas','clientes','comissoes','medidas','sgq','anomalias'],
   producao:['dashboard','tv','pcp','producao','kits','piloto','compras','estoque','entrada','medidas','produtos','materia','aviamentos','regras','agente','sgq','engenharia'],
   chao:['tv','producao','kits','piloto','estoque','sgq'],
-  expedicao:['dashboard','tv','estoque','expedicao','kits','notas','agente','sgq','anomalias'],
+  // Expedição: SÓ o painel das ordens do setor, o estoque e a expedição (decisão do
+  // Herberth, 10/12/2026). Precisa casar com ACESSO_AREAS do backend.
+  expedicao:['painelexp','estoque','expedicao'],
   financeiro:['dashboard','diretoria','tv','receber','pagar','planocontas','banco','fluxo','impostos','comissoes','rh','notas','agente','sgq','anomalias'],
   contabilidade:['dashboard','diretoria','tv','receber','pagar','planocontas','banco','fluxo','impostos','comissoes','vendas','contratos','clientes','rh','notas','entrada','agente','sgq','anomalias'],
   consultoria:['dashboard','tv','bi','pcp','producao','kits','expedicao','estoque','vendas','clientes','sgq','anomalias'],
@@ -352,7 +354,7 @@ const ROTA_AREAS = {
   clientes:['clientes','cadastros'], representantes:['clientes','cadastros'], medidas:['medidas'],
   comissoes:['comissoes'], precificacao:['cadastros','vendas'],
   pcp:['pcp'], producao:['pcp','producao'], kits:['pcp','producao','expedicao','estoque'], piloto:['piloto'], compras:['compras'],
-  estoque:['estoque'], expedicao:['expedicao'], notas:['vendas','expedicao','receber'], entrada:['compras'],
+  estoque:['estoque'], expedicao:['expedicao'], painelexp:['expedicao'], notas:['vendas','expedicao','receber'], entrada:['compras'],
   receber:['receber'], pagar:['pagar'], planocontas:['pagar'], banco:['pagar','fluxo'], fluxo:['fluxo'], impostos:['impostos'], rh:['rh'],
   sgq:['dashboard','tv','producao','estoque','expedicao','vendas','rh','pcp','usuarios'],
   produtos:['cadastros','vendas'], engenharia:['cadastros'], materia:['cadastros','estoque','compras'],
@@ -365,7 +367,7 @@ const NAVDEF = [
   ['Visão geral', [['dashboard','Dashboard','grid'],['diretoria','Painel do Diretor','trend'],['painelvend','Painel do Vendedor','pct'],['bi','BI Produção','trend'],['tv','Painel de TV','tv'],['agente','Assistente IA','spark']]],
   ['Comercial', [['vendas','Vendas / Pedidos','cart'],['crm','CRM · Funil','trend'],['anomalias','Anomalias','shield'],['contratos','Contratos','file'],['posvenda','Pós-venda','spark'],['clientes','Clientes','users'],['representantes','Representantes','users'],['medidas','Ficha de Medidas','ruler'],['comissoes','Comissões','pct'],['precificacao','Precificação','tag']]],
   ['Produção / PCP', [['pcp','Painel de PCP','cal'],['producao','Ordens de Produção','fact'],['kits','Kits / Rastreio','box'],['piloto','Peças Piloto','clip'],['compras','Ordens de Compra','bag']]],
-  ['Estoque & Logística', [['estoque','Estoque','box'],['expedicao','Expedição','truck'],['notas','Notas Fiscais','file'],['entrada','Notas de Entrada','bag']]],
+  ['Estoque & Logística', [['painelexp','Painel da Expedição','truck'],['estoque','Estoque','box'],['expedicao','Expedição','truck'],['notas','Notas Fiscais','file'],['entrada','Notas de Entrada','bag']]],
   ['Financeiro', [['receber','A Receber','in'],['pagar','A Pagar','out'],['banco','Conciliação Bancária','trend'],['fluxo','Fluxo de Caixa','trend'],['impostos','Impostos','file'],['planocontas','Plano de Contas / DRE','book']]],
   ['Recursos Humanos', [['rh','Funcionários / Ponto','users']]],
   ['Qualidade / SGQ', [['sgq','SGQ · Universidade','book']]],
@@ -381,7 +383,7 @@ const NAV_SIGLA = {
   'Integrações':'IN', 'Administração':'AD', 'Portal':'PT',
 };
 // telas já implementadas nesta fatia vertical
-const READY = new Set(['dashboard','diretoria','painelvend','bi','banco','clientes','contratos','crm','rh','produtos','vendas','materia','fornecedores','receber','pagar','fluxo','comissoes','impostos','planocontas','pcp','producao','kits','piloto','compras','estoque','expedicao','usuarios','logs','medidas','precificacao','aviamentos','tv','regras','empresa','notas','entrada','agente','filiais','mercadolivre','tray','whatsapp','portal','representantes','pct','sgq','engenharia','anomalias']);
+const READY = new Set(['painelexp','dashboard','diretoria','painelvend','bi','banco','clientes','contratos','crm','rh','produtos','vendas','materia','fornecedores','receber','pagar','fluxo','comissoes','impostos','planocontas','pcp','producao','kits','piloto','compras','estoque','expedicao','usuarios','logs','medidas','precificacao','aviamentos','tv','regras','empresa','notas','entrada','agente','filiais','mercadolivre','tray','whatsapp','portal','representantes','pct','sgq','engenharia','anomalias']);
 const TITLES = {
   dashboard:['Dashboard','Visão geral · indicadores consolidados'],
   diretoria:['Painel do Diretor','Índice de acompanhamento por pilar: Clientes, Pedidos, Produção, Entrega e Faturamento'],
@@ -413,6 +415,7 @@ const TITLES = {
   entrada:['Notas de Entrada','NFs de compra · estoque e contas a pagar'],
   estoque:['Estoque — Produto Acabado','Saldo por item e rastreio por lote'],
   expedicao:['Expedição','Envios com rastreio, NF e lote consumido'],
+  painelexp:['Painel da Expedição','Ordens enviadas ao setor · conferir, bipar e despachar'],
   usuarios:['Usuários & Acessos','Gestão de logins e permissões · admin'],
   logs:['Auditoria / Logs','Histórico de ações no sistema · admin'],
   medidas:['Ficha de Medidas','Grade de tamanhos por colaborador do cliente'],
@@ -887,7 +890,7 @@ function abrirArquivo(url, nome){
 // esteve certo no servidor; o que faltava era a tela buscar de novo.
 // Por isso as telas operacionais recarregam sozinhas, recarregam ao voltar o
 // foco da janela, e carimbam na barra a hora em que os dados chegaram.
-const ROTAS_AO_VIVO = { producao:20000, pcp:25000, expedicao:30000, kits:30000, estoque:45000, compras:45000, entrada:45000 };
+const ROTAS_AO_VIVO = { producao:20000, pcp:25000, painelexp:20000, expedicao:30000, kits:30000, estoque:45000, compras:45000, entrada:45000 };
 let _autoTimer=null, _autoEm=null, _autoOk=true;
 
 function autoRefreshParar(){ if(_autoTimer){ clearInterval(_autoTimer); _autoTimer=null; } }
@@ -998,6 +1001,7 @@ async function despacharRota(c){
     if(S.route==='entrada') return await viewNotasEntrada(c);
     if(S.route==='estoque') return await viewEstoque(c);
     if(S.route==='expedicao') return await viewExpedicao(c);
+    if(S.route==='painelexp') return await viewPainelExpedicao(c);
     if(S.route==='notas') return await viewNotas(c);
     if(S.route==='agente') return await viewAgente(c);
     if(S.route==='usuarios') return await viewUsuarios(c);
@@ -14502,10 +14506,16 @@ async function verCanhoto(id){
   }catch(e){ toast(e.message,'err'); }
 }
 async function viewExpedicao(c){
-  const [list, clientes] = await Promise.all([api('/expedicoes'), api('/clientes')]);
+  // /clientes é só reforço do nome: a lista já traz clienteNome, e o perfil expedição
+  // não lê o cadastro de clientes — sem o catch a tela inteira caía com 403 para ele.
+  const [list, clientes] = await Promise.all([api('/expedicoes'), api('/clientes').catch(()=>[])]);
   const nome={}; clientes.forEach(cl=>nome[cl.id]=cl.nome);
   window.__EXPS=list; window.__EXPNOME=nome; window.__EXPC=c;
+  // Veio do Painel da Expedição clicando numa ordem: cai direto na conferência dela.
+  const abrir=window.__EXP_ABRIR; window.__EXP_ABRIR=null;
+  if(abrir) window.__expDone=false;
   renderExpedicoes();
+  if(abrir) formConferencia(abrir);
 }
 function expToggleDone(){ window.__expDone=!window.__expDone; renderExpedicoes(); }
 function renderExpedicoes(){
@@ -14515,7 +14525,8 @@ function renderExpedicoes(){
   const nPend=all.filter(e=>e.conferenciaStatus!=='despachado').length;
   const nDone=all.filter(e=>e.conferenciaStatus==='despachado').length;
   const toggle=`<button class="btn-sm" onclick="APP.expToggleDone()" title="Alternar entre a expedir e concluídas">${done?('📋 A expedir ('+nPend+')'):('✅ Concluídas ('+nDone+')')}</button>`;
-  c.innerHTML = toolbar('Expedições'+(done?' · concluídas':' · a expedir'), 'Nova expedição', 'APP.formExpedicao()', toggle+' <button class="btn-sm" onclick="APP.politicaExpedicao()" title="Regras de embalagem e produtos fora do padrão">📦 Política de expedição</button> '+relBtn('expedicoes'))
+  const criar=canAccess('clientes')&&canAccess('vendas'); // 'Nova expedição' lê clientes e pedidos
+  c.innerHTML = toolbar('Expedições'+(done?' · concluídas':' · a expedir'), criar?'Nova expedição':'', 'APP.formExpedicao()', toggle+' <button class="btn-sm" onclick="APP.politicaExpedicao()" title="Regras de embalagem e produtos fora do padrão">📦 Política de expedição</button> '+relBtn('expedicoes'))
     + `<div style="margin:0 0 12px"><input id="exp_q" class="inp" placeholder="🔍 Buscar por nº da expedição, pedido (PV), cliente ou NF-e…" value="${esc(window.__EXPQ||'')}" oninput="APP.expBuscar()" style="max-width:520px"></div>`
     + `<div id="exp_tbl"></div>`;
   renderExpTable();
@@ -14568,8 +14579,119 @@ function renderExpTable(){
       `<div style="display:flex;flex-direction:column;gap:4px;align-items:flex-start">${e.nf?`<span class="mono gold">${esc(e.nf)}</span>`:`<button class="btn-sm" onclick="APP.emitirNfePrompt(${e.id},${e.pecas||1},${e.pedidoId||0})">Emitir NF-e</button><button class="btn-sm" style="color:#1e5aa8;border-color:#bcd3ef" title="NF de Remessa (entrega futura) — usa quando o pedido já foi faturado. Referencia a NF de faturamento, sem nova cobrança." onclick="APP.emitirRemessaFuturaPrompt(${e.id},${e.pecas||1})">🧾 NF Remessa (fut.)</button>`}<button class="btn-sm" style="${e.canhotoEm?'color:#1e7a44':'color:#8a5a00'}" title="${e.canhotoEm?'Ver canhoto assinado arquivado':'Anexar o canhoto assinado — foto ou PDF da transportadora'}" onclick="APP.canhotoExp(${e.id},${e.canhotoEm?1:0})">📎 ${e.canhotoEm?'Canhoto ✓':'Anexar canhoto'}</button></div>`,
       confPill(e.conferenciaStatus),
       (e.dataSaida?dfmtL(e.dataSaida):'<span class="muted">—</span>')+expRastreioCel(e),
-      `<button class="btn-sm" onclick="APP.formConferencia(${e.id})">✅ Conferir/Despachar</button> <button class="btn-sm" onclick="APP.formCaixas(${e.id})">📦 Caixas</button> <button class="btn-sm" onclick="APP.etiquetaExpedicaoPrompt(${e.id})">🏷 Etiqueta</button> <button class="btn-sm" onclick="APP.gerarDoc('romaneio',${e.id})">Romaneio 🖨</button> <button class="btn-sm"${e.nf?'':' style="color:#8a5a00;font-weight:700"'} title="${e.nf?'Declaração do conteúdo desta remessa (conferência do cliente)':'Sai sem NF — este é o papel que vai com a carga para o cliente conferir'}" onclick="APP.gerarDoc('declaracao_conteudo',${e.id})">📄 Declaração</button> <button class="btn-sm" title="Informar/corrigir o código de rastreio do transportador" onclick="APP.expRastreioForm(${e.id})">📦 ${e.rastreioTransp?'Rastreio ✓':'Rastreio'}</button>${e.cobrancaPendente?` <button class="btn-sm" style="color:#fff;background:#B3372B;border-color:#B3372B" title="Saiu sem NF e sem título em contas a receber — lance a cobrança" onclick="APP.expCobrancaForm(${e.id})">💸 Lançar cobrança</button>`:''}${e.conferenciaStatus!=='despachado'?` <button class="btn-sm" style="color:#c14a34" title="Voltar a operação pro pedido de venda (p/ reexpedir parcial)" onclick="APP.estornarExp(${e.id},'${esc(e.numero)}')">↩ Voltar p/ pedido</button>`:''}`
+      `<button class="btn-sm" onclick="APP.formConferencia(${e.id})">✅ Conferir/Despachar</button> <button class="btn-sm" onclick="APP.formCaixas(${e.id})">📦 Caixas</button> <button class="btn-sm" onclick="APP.etiquetaExpedicaoPrompt(${e.id})">🏷 Etiqueta</button> <button class="btn-sm" onclick="APP.gerarDoc('romaneio',${e.id})">Romaneio 🖨</button> <button class="btn-sm"${e.nf?'':' style="color:#8a5a00;font-weight:700"'} title="${e.nf?'Declaração do conteúdo desta remessa (conferência do cliente)':'Sai sem NF — este é o papel que vai com a carga para o cliente conferir'}" onclick="APP.gerarDoc('declaracao_conteudo',${e.id})">📄 Declaração</button> <button class="btn-sm" title="Informar/corrigir o código de rastreio do transportador" onclick="APP.expRastreioForm(${e.id})">📦 ${e.rastreioTransp?'Rastreio ✓':'Rastreio'}</button>${(e.cobrancaPendente&&canAccess('receber'))?` <button class="btn-sm" style="color:#fff;background:#B3372B;border-color:#B3372B" title="Saiu sem NF e sem título em contas a receber — lance a cobrança" onclick="APP.expCobrancaForm(${e.id})">💸 Lançar cobrança</button>`:''}${e.conferenciaStatus!=='despachado'?` <button class="btn-sm" style="color:#c14a34" title="Voltar a operação pro pedido de venda (p/ reexpedir parcial)" onclick="APP.estornarExp(${e.id},'${esc(e.numero)}')">↩ Voltar p/ pedido</button>`:''}`
     ]), arr.length?null:(done?'Nenhuma expedição concluída.':'Nada a expedir — tudo despachado ✨'));
+}
+
+// ===== Painel da Expedição — as ordens enviadas ao setor =====
+// Tela inicial do perfil `expedicao`. O setor não é mais avisado de boca: a
+// expedição gerada no pedido aparece aqui como NOVA ORDEM, e o clique leva
+// direto à conferência (bipar e despachar). Vem sem valores do servidor.
+const PEX_AVISO_T='📦 Nova ordem de expedição';
+const PEX_SIT={
+  nova:{rot:'🆕 NOVA ORDEM DE EXPEDIÇÃO', cor:'#c14a34', bg:'#fff6f3', bd:'#efc1b6', btn:'Conferir e expedir'},
+  em_conferencia:{rot:'EM CONFERÊNCIA', cor:'#2563a8', bg:'#f4f8fe', bd:'#c5d8f2', btn:'Continuar a conferência'},
+  aguardando_despacho:{rot:'CONFERIDA · FALTA REGISTRAR A SAÍDA', cor:'#8a6d00', bg:'#fdf9ea', bd:'#ead9a0', btn:'Registrar a saída'},
+};
+function pexChave(){ return 'ck_pex_vistas_'+((S.user&&S.user.usuario)||''); }
+function pexVistas(){ try{ return new Set(JSON.parse(localStorage.getItem(pexChave())||'[]')); }catch(_){ return new Set(); } }
+/** Tamanhos na ordem da escada (PP…G8); o que não é da escada vai depois, como veio. */
+function pexGradeTxt(g){
+  const ks=Object.keys(g||{}); if(!ks.length) return '';
+  const pos=t=>{ const i=ESCADA_TAM.indexOf(String(t).toUpperCase()); return i<0?999:i; };
+  return ks.map((t,i)=>[t,i]).sort((a,b)=>(pos(a[0])-pos(b[0]))||(a[1]-b[1]))
+    .map(([t])=>`<span style="display:inline-block;border:1px solid #e3dccb;border-radius:6px;padding:1px 6px;margin:2px 4px 0 0;font-size:11.5px;background:#fff"><b>${esc(t)}</b> ${Number(g[t])||0}</span>`).join('');
+}
+function pexQuando(o){ const d=Number(o.diasNoSetor)||0; return d===0?'chegou hoje':(d===1?'há 1 dia':('há '+d+' dias')); }
+function pexCard(o){
+  const s=PEX_SIT[o.situacao]||PEX_SIT.nova;
+  const itens=o.itens||[]; const MAX=6;
+  const linhas=itens.slice(0,MAX).map(it=>`<div style="padding:5px 0;border-top:1px dashed #eee6d2">
+      <div style="font-size:12.5px;color:#242a26"><b>${esc(it.descricao||'—')}</b>${it.cor?` <span class="muted">· ${esc(it.cor)}</span>`:''} <span style="float:right;font-weight:700;white-space:nowrap">${Number(it.quantidade)||0} pç</span></div>
+      ${it.grade?`<div>${pexGradeTxt(it.grade)}</div>`:''}</div>`).join('');
+  const mais=itens.length>MAX?`<div class="muted" style="font-size:11.5px;padding-top:5px">+ ${itens.length-MAX} outro(s) item(ns) — veja todos na conferência.</div>`:'';
+  const pct=o.pecas?Math.min(100,Math.round(((o.pecasConferidas||0)/o.pecas)*100)):0;
+  const barra=(o.pecasConferidas||0)>0?`<div style="margin:8px 0 2px"><div style="height:8px;background:#eee;border-radius:5px;overflow:hidden"><div style="height:100%;width:${pct}%;background:#3a8f4f"></div></div>
+      <div class="muted" style="font-size:11.5px;margin-top:2px"><b>${o.pecasConferidas}</b> de <b>${o.pecas}</b> peças conferidas · ${pct}%</div></div>`:'';
+  let prazo='';
+  if(o.prazoEntrega){ const venc=new Date(o.prazoEntrega).getTime()<Date.now()-24*3600*1000; prazo=`<span style="${venc?'color:#c14a34;font-weight:700':''}">📅 Entrega ${venc?'VENCIDA em ':'até '}${dfmtL(o.prazoEntrega)}</span>`; }
+  const rodape=[prazo, o.nf?('NF '+esc(o.nf)):'<span style="color:#8a5a00">sem NF</span>', o.transportadora?('🚚 '+esc(o.transportadora)):'', o.cidadeUf?('📍 '+esc(o.cidadeUf)):''].filter(Boolean).join(' &nbsp;·&nbsp; ');
+  return `<div class="pex-card" onclick="APP.expAbrirOrdem(${o.id})" title="Abrir a conferência desta ordem" style="cursor:pointer;background:${s.bg};border:1px solid ${s.bd};border-left:6px solid ${s.cor};border-radius:12px;padding:12px 14px;margin-bottom:12px">
+    <div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:center">
+      <span style="background:${s.cor};color:#fff;font-size:11px;font-weight:800;letter-spacing:.04em;border-radius:6px;padding:3px 9px">${s.rot}</span>
+      <span class="muted" style="font-size:11.5px">${esc(pexQuando(o))} · enviada em ${dfmtL(o.enviadaEm)}</span>
+    </div>
+    <div style="margin-top:8px;font-size:16px;font-weight:800;color:#201e18">${esc(o.clienteNome||'Cliente não identificado')}</div>
+    <div style="font-size:12.5px;margin:2px 0 8px"><span class="mono gold">${esc(o.numero)}</span>${o.pedidoNumero?` · pedido <b class="mono">${esc(o.pedidoNumero)}</b>`:''}${o.parcial?' · <span class="pill gold">parcial</span>':''}${o.motivoAvulsa?` · <span class="pill gray">saída avulsa: ${esc(o.motivoAvulsa)}</span>`:''} · <b>${o.pecas}</b> peça(s)</div>
+    ${linhas||`<div class="muted" style="font-size:12px">${o.pedidoNumero?'Itens não informados nesta ordem — confira pelo pedido.':'Saída sem pedido — o conteúdo é o que for bipado na conferência.'}</div>`}${mais}
+    ${barra}
+    <div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:center;margin-top:10px">
+      <span style="font-size:11.5px;color:#5a564c">${rodape}</span>
+      <button class="btn-primary" onclick="event.stopPropagation();APP.expAbrirOrdem(${o.id})">${s.btn} →</button>
+    </div>
+  </div>`;
+}
+async function viewPainelExpedicao(c){
+  const ordens=(await api('/expedicoes/ordens'))||[];
+  window.__PEX=ordens;
+  pexAvisar(ordens);
+  const de=sit=>ordens.filter(o=>o.situacao===sit);
+  const novas=de('nova'), conf=de('em_conferencia'), sair=de('aguardando_despacho');
+  const pcs=arr=>arr.reduce((s,o)=>s+(Number(o.pecas)||0),0);
+  const falta=conf.reduce((s,o)=>s+Math.max(0,(Number(o.pecas)||0)-(Number(o.pecasConferidas)||0)),0);
+  const grupo=(titulo,arr,vazio)=>`<div class="sect"><h3>${titulo} <span class="muted" style="font-weight:400">(${arr.length})</span></h3>${arr.length?arr.map(pexCard).join(''):`<div class="empty" style="padding:14px">${vazio}</div>`}</div>`;
+  c.innerHTML = toolbar('Painel da Expedição', '', '', '')
+    + `<div class="cards">
+      ${kpi('Novas ordens', novas.length, novas.length?(pcs(novas)+' peça(s) aguardando conferência'):'nenhuma ordem nova')}
+      ${kpi('Em conferência', conf.length, conf.length?('faltam '+falta+' peça(s) para bipar'):'—')}
+      ${kpi('Falta registrar a saída', sair.length, sair.length?(pcs(sair)+' peça(s) já conferidas'):'—')}
+    </div>`
+    + (ordens.length
+      ? grupo('🆕 Novas ordens de expedição', novas, 'Nenhuma ordem nova. Quando um pedido for enviado para expedir, ele aparece aqui.')
+        + (conf.length?grupo('Em conferência', conf, ''):'')
+        + (sair.length?grupo('Conferidas — falta registrar a saída', sair, ''):'')
+      : `<div class="empty">Nenhuma ordem de expedição no momento ✨<br><span class="muted" style="font-size:12.5px">Quando um pedido for enviado para expedir, ele aparece aqui como <b>nova ordem de expedição</b>.</span></div>`);
+}
+/**
+ * Avisa das ordens NOVAS que este usuário ainda não viu neste aparelho.
+ * "Nova" é do servidor (ninguém bipou nada); "já avisei" fica no navegador —
+ * assim o aviso não depende de tabela nova nem incomoda os outros perfis.
+ * Com janela aberta (ele pode estar bipando), só toca e mostra o recado: não se
+ * abre nada por cima de uma conferência em andamento.
+ */
+function pexAvisar(ordens){
+  const novas=(ordens||[]).filter(o=>o.situacao==='nova');
+  const vistas=pexVistas();
+  const ineditas=novas.filter(o=>!vistas.has(o.id));
+  try{ localStorage.setItem(pexChave(), JSON.stringify(novas.map(o=>o.id))); }catch(_){}
+  if(!ineditas.length) return;
+  try{ beepOk(); setTimeout(beepOk,200); }catch(_){}
+  const resumo = ineditas.length===1
+    ? ('Nova ordem de expedição: '+ineditas[0].numero+(ineditas[0].clienteNome?(' · '+ineditas[0].clienteNome):''))
+    : (ineditas.length+' novas ordens de expedição');
+  const ocupado=(window.__wins||[]).some(w=>!w.minimized);
+  if(S.route==='painelexp' || ocupado){ toast('📦 '+resumo,'ok'); return; }
+  openModal(`<h3>${PEX_AVISO_T}</h3>
+    <div class="muted" style="font-size:12px;margin:-4px 0 10px"><b>${ineditas.length}</b> ordem(ns) enviada(s) ao seu setor. Clique para abrir a conferência.</div>
+    <div style="max-height:56vh;overflow:auto">${ineditas.map(o=>`<div style="border:1px solid #efc1b6;background:#fff6f3;border-radius:8px;padding:10px 12px;margin-bottom:8px">
+      <div style="font-weight:800;font-size:13px;color:#242a26">${esc(o.clienteNome||'—')}</div>
+      <div style="font-size:12px;color:#5a564c;margin:3px 0 8px"><span class="mono gold">${esc(o.numero)}</span>${o.pedidoNumero?(' · '+esc(o.pedidoNumero)):''} · <b>${o.pecas}</b> peça(s)</div>
+      <button class="btn-primary" onclick="APP.expAbrirOrdem(${o.id})">Conferir e expedir →</button></div>`).join('')}</div>
+    <div class="mactions"><button class="btn-sm" onclick="APP.closeModal()">Depois</button><button class="btn-sm" onclick="APP.closeModal();APP.go('painelexp')">Ver o painel</button></div>`);
+}
+/** Checagem de fundo (a cada minuto, junto das notificações) — só para o perfil expedição. */
+async function pexChecar(){
+  if(!S.user || S.user.acesso!=='expedicao' || S.route==='painelexp') return; // no painel, o próprio refresh avisa
+  let ordens; try{ ordens=await api('/expedicoes/ordens',{silent:true}); }catch(_){ return; }
+  if(Array.isArray(ordens)) pexAvisar(ordens);
+}
+/** Clique na ordem: vai para a Expedição e já abre a conferência dela. */
+function expAbrirOrdem(id){
+  const av=(window.__wins||[]).find(w=>w.title===PEX_AVISO_T); if(av) _winClose(av.id);
+  if(S.route==='expedicao'){ formConferencia(id); return; }
+  if(!canAccess('expedicao')){ toast('Seu perfil não tem acesso à Expedição.','err'); return; }
+  window.__EXP_ABRIR=id;
+  go('expedicao');
 }
 
 // ===== Plano de embalagem por caixa (packing list + etiqueta de conteúdo) =====
@@ -15550,6 +15672,7 @@ function notifStop(){ if(_notifTimer){ clearInterval(_notifTimer); _notifTimer=n
 function notifAberto(){ try{ return (__wins||[]).some(w=>w.title===NOTIF_TITULO && !w.minimized); }catch(e){ return false; } }
 async function notifCheck(){
   if(!S.access||!S.user) return;
+  pexChecar(); // perfil expedição: nova ordem enviada ao setor
   let list; try{ list=await api('/notificacoes/pendentes',{silent:true}); }catch(e){ return; }
   if(!Array.isArray(list)) return;
   window.__NOTIF=list;
@@ -19703,7 +19826,7 @@ window.APP = { tecAplicarSugestao, tecManual,
   logout(){ logout(); },
   recarregar(){ try{ toast('Atualizando a página…','ok'); }catch(_){} setTimeout(()=>location.reload(true),120); },
   autoRefreshAgora,
-  go(r){ go(r); }, irCobranca, navGo, novaAba,
+  go(r){ go(r); }, irCobranca, navGo, novaAba, expAbrirOrdem,
   toggleNav, viewPCT, pctToggle, pctAddTeste, pctDelTeste, pctDiag,
   viewEngenharia, engRender, formMockupAsset, saveMockupAsset, delMockupAsset, montarMockup,
   mkPalette, mkPickBase, mkAddCamada, mkDown, mkCtrl, mkSize, mkCor, mkFrente, mkTras, mkDel, mkLogoUpload, mkNovo, mkLoad, mkSave, mkImprimir,
