@@ -1,11 +1,13 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
-import { CreateFuncionarioDto, FeriasDto, PontoBatchDto, PontoItemDto, UpdateFuncionarioDto } from './dto/rh.dto';
+import { ArquivosService } from '../arquivos/arquivos.service';
+import { ComprovanteDto, CreateFuncionarioDto, FeriasDto, PontoBatchDto, PontoItemDto, RecessoDto, UpdateFuncionarioDto } from './dto/rh.dto';
+import { diasTrabalhadosNoMes, feriadosNacionais, Periodo } from './dias-trabalhados.util';
 
 @Injectable()
 export class RhService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(private readonly prisma: PrismaService, private readonly arquivos: ArquivosService) {}
 
   private parseData(s?: string): Date | null {
     if (!s) return null;
@@ -54,7 +56,7 @@ export class RhService {
    * também é aberto a financeiro e contabilidade (ponto, férias) — para eles
    * esses campos saem nulos e não podem ser gravados.
    */
-  static readonly CAMPOS_DINHEIRO = ['salario', 'valeTransporte', 'valeRefeicao', 'adiantamento'] as const;
+  static readonly CAMPOS_DINHEIRO = ['salario', 'valeTransporte', 'valeRefeicao', 'valeTransporteDia', 'valeRefeicaoDia', 'adiantamento'] as const;
 
   private ocultarDinheiro<T extends object>(f: T, verDinheiro: boolean): T {
     if (verDinheiro) return f;
@@ -67,7 +69,7 @@ export class RhService {
     const fs = await this.prisma.funcionario.findMany({
       where: { empresaId },
       orderBy: [{ ativo: 'desc' }, { nome: 'asc' }],
-      include: { _count: { select: { pontos: true, ferias: true } } },
+      include: { _count: { select: { pontos: true, ferias: true, comprovantes: true } } },
     });
     return fs.map((f) => this.ocultarDinheiro(f, verDinheiro));
   }
@@ -110,6 +112,8 @@ export class RhService {
       diasSemana: dto.diasSemana ?? 5,
       valeTransporte: dto.valeTransporte != null ? new Prisma.Decimal(dto.valeTransporte) : null,
       valeRefeicao: dto.valeRefeicao != null ? new Prisma.Decimal(dto.valeRefeicao) : null,
+      valeTransporteDia: dto.valeTransporteDia != null ? new Prisma.Decimal(dto.valeTransporteDia) : null,
+      valeRefeicaoDia: dto.valeRefeicaoDia != null ? new Prisma.Decimal(dto.valeRefeicaoDia) : null,
       adiantamento: dto.adiantamento != null ? new Prisma.Decimal(dto.adiantamento) : null,
       banco: dto.banco?.trim() || null,
       pixChave: dto.pixChave?.trim() || null,
@@ -130,7 +134,169 @@ export class RhService {
 
   async remover(id: number, empresaId: number) {
     await this.obter(id, empresaId);
+    // Os comprovantes somem em cascata no banco; os arquivos no bucket, não.
+    const anexos = await this.prisma.funcionarioComprovante.findMany({ where: { funcionarioId: id }, select: { arquivo: true } });
     await this.prisma.funcionario.delete({ where: { id } });
+    for (const a of anexos) await this.arquivos.remover(a.arquivo);
+    return { ok: true };
+  }
+
+  // ===== VT e VR por dia trabalhado + dias sem expediente da empresa =====
+  /** Afastamentos em que o colaborador NÃO trabalha (abono é dia vendido: ele trabalha). */
+  private static readonly AFASTAMENTOS_SEM_TRABALHO = ['ferias', 'licenca', 'atestado'];
+
+  /** "AAAA-MM" pedido, ou o mês corrente no horário de Brasília. */
+  private mesOuAtual(mes?: string): { ano: number; mes0: number; chave: string } {
+    const m = /^(\d{4})-(0[1-9]|1[0-2])$/.exec(String(mes ?? '').trim());
+    if (m) return { ano: Number(m[1]), mes0: Number(m[2]) - 1, chave: `${m[1]}-${m[2]}` };
+    const agora = new Date(Date.now() - 3 * 3600 * 1000);
+    const ano = agora.getUTCFullYear(), mes0 = agora.getUTCMonth();
+    return { ano, mes0, chave: `${ano}-${String(mes0 + 1).padStart(2, '0')}` };
+  }
+
+  /**
+   * VT e VR do mês por colaborador. Quem tem valor POR DIA recebe valor × dias
+   * de expediente dele no mês; quem tem VT mensal fixo recebe o fixo. O mês curto
+   * (férias coletivas, admissão no meio do mês, férias) sai certo sem conta de cabeça.
+   */
+  async valesDoMes(empresaId: number, mes?: string) {
+    const { ano, mes0, chave } = this.mesOuAtual(mes);
+    const ini = new Date(Date.UTC(ano, mes0, 1));
+    const fim = new Date(Date.UTC(ano, mes0 + 1, 0));
+    const [funcs, recessos, afast] = await Promise.all([
+      this.prisma.funcionario.findMany({ where: { empresaId }, orderBy: { nome: 'asc' } }),
+      this.prisma.rhRecesso.findMany({ where: { empresaId, inicio: { lte: fim }, fim: { gte: ini } }, orderBy: { inicio: 'asc' } }),
+      this.prisma.ferias.findMany({
+        where: { funcionario: { empresaId }, tipo: { in: RhService.AFASTAMENTOS_SEM_TRABALHO }, inicio: { lte: fim }, fim: { gte: ini } },
+        select: { funcionarioId: true, inicio: true, fim: true },
+      }),
+    ]);
+    const daEmpresa: Periodo[] = recessos.map((r) => ({ inicio: r.inicio, fim: r.fim }));
+    const dec = (v: Prisma.Decimal | null) => (v != null ? Number(v) : null);
+    const centavos = (v: number) => Math.round(v * 100) / 100;
+    const funcionarios = funcs.map((f) => {
+      const proprios = afast.filter((a) => a.funcionarioId === f.id).map((a) => ({ inicio: a.inicio, fim: a.fim }));
+      const { dias } = diasTrabalhadosNoMes({
+        ano, mes0, diasSemana: f.diasSemana, admissao: f.admissao, demissao: f.demissao, parados: [...daEmpresa, ...proprios],
+      });
+      const vtDia = dec(f.valeTransporteDia), vrDia = dec(f.valeRefeicaoDia);
+      const vtFixo = dec(f.valeTransporte), vrFixo = dec(f.valeRefeicao);
+      return {
+        id: f.id, nome: f.nome, ativo: f.ativo, dias,
+        vtDia, vrDia,
+        vt: vtDia != null ? centavos(vtDia * dias) : (vtFixo ?? 0),
+        vr: vrDia != null ? centavos(vrDia * dias) : (vrFixo ?? 0),
+        vtModo: vtDia != null ? 'dia' : vtFixo != null ? 'fixo' : null,
+        vrModo: vrDia != null ? 'dia' : vrFixo != null ? 'fixo' : null,
+      };
+    });
+    const feriados = [...feriadosNacionais(ano)]
+      .filter(([d]) => d.startsWith(chave))
+      .map(([data, nome]) => ({ data, nome }));
+    return {
+      mes: chave,
+      // Seg–sex sem feriado nacional, antes e depois de tirar os dias em que a empresa para.
+      diasUteisCalendario: diasTrabalhadosNoMes({ ano, mes0 }).dias,
+      diasExpediente: diasTrabalhadosNoMes({ ano, mes0, parados: daEmpresa }).dias,
+      feriados,
+      recessos: recessos.map((r) => ({ id: r.id, inicio: r.inicio, fim: r.fim, descricao: r.descricao })),
+      funcionarios,
+    };
+  }
+
+  listarRecessos(empresaId: number) {
+    return this.prisma.rhRecesso.findMany({ where: { empresaId }, orderBy: { inicio: 'desc' } });
+  }
+
+  async criarRecesso(dto: RecessoDto, empresaId: number) {
+    const inicio = this.parseData(dto.inicio), fim = this.parseData(dto.fim);
+    if (!inicio || !fim || fim < inicio) throw new BadRequestException('Período inválido: o último dia não pode ser antes do primeiro.');
+    if (fim.getTime() - inicio.getTime() > 92 * 86400000) throw new BadRequestException('Período longo demais (máximo 3 meses).');
+    return this.prisma.rhRecesso.create({ data: { empresaId, inicio, fim, descricao: dto.descricao?.trim() || null } });
+  }
+
+  async removerRecesso(id: number, empresaId: number) {
+    const r = await this.prisma.rhRecesso.findUnique({ where: { id } });
+    if (!r || r.empresaId !== empresaId) throw new NotFoundException('Registro não encontrado.');
+    await this.prisma.rhRecesso.delete({ where: { id } });
+    return { ok: true };
+  }
+
+  // ===== Comprovantes de pagamento (holerite, vale, VT, VR, 13º, férias) =====
+  /** PDF ou foto; 10 MB já é uma foto de celular sem compressão. */
+  private static readonly COMPROVANTE_TIPOS_ARQUIVO = ['application/pdf', 'image/jpeg', 'image/jpg', 'image/png', 'image/webp'];
+  private static readonly COMPROVANTE_MAX_BYTES = 10 * 1024 * 1024;
+  private static readonly COMPROVANTE_CAMPOS = {
+    id: true, funcionarioId: true, tipo: true, competencia: true, valor: true, pagoEm: true,
+    arquivoNome: true, obs: true, criadoPor: true, criadoEm: true,
+  } as const;
+
+  /** Lista sem o conteúdo do arquivo — ele sai pela rota própria, um por vez. */
+  async listarComprovantes(funcionarioId: number, empresaId: number) {
+    await this.obter(funcionarioId, empresaId);
+    return this.prisma.funcionarioComprovante.findMany({
+      where: { funcionarioId },
+      orderBy: [{ competencia: 'desc' }, { criadoEm: 'desc' }],
+      select: RhService.COMPROVANTE_CAMPOS,
+    });
+  }
+
+  async anexarComprovante(funcionarioId: number, dto: ComprovanteDto, empresaId: number, usuario?: string) {
+    await this.obter(funcionarioId, empresaId);
+    const partes = ArquivosService.partesDoDataUri(dto.arquivo);
+    if (!partes) throw new BadRequestException('Arquivo inválido: envie um PDF ou uma imagem.');
+    if (!RhService.COMPROVANTE_TIPOS_ARQUIVO.includes(partes.tipo)) {
+      throw new BadRequestException('Formato não aceito: envie PDF, JPG, PNG ou WEBP.');
+    }
+    if (partes.bytes.length > RhService.COMPROVANTE_MAX_BYTES) {
+      throw new BadRequestException('Arquivo muito grande (máximo 10 MB).');
+    }
+    const pagoEm = dto.pagoEm ? this.parseData(dto.pagoEm) : null;
+    if (dto.pagoEm && !pagoEm) throw new BadRequestException('Data de pagamento inválida.');
+    // O arquivo sobe antes da linha existir: se a gravação falhar, ele é retirado.
+    const arquivo = await this.arquivos.guardar(dto.arquivo, 'rh-comprovantes');
+    try {
+      return await this.prisma.funcionarioComprovante.create({
+        data: {
+          funcionarioId,
+          tipo: dto.tipo,
+          competencia: dto.competencia,
+          valor: dto.valor != null ? new Prisma.Decimal(dto.valor) : null,
+          pagoEm,
+          arquivo,
+          arquivoNome: dto.arquivoNome?.trim() || null,
+          obs: dto.obs?.trim() || null,
+          criadoPor: usuario?.trim() || null,
+        },
+        select: RhService.COMPROVANTE_CAMPOS,
+      });
+    } catch (e) {
+      await this.arquivos.remover(arquivo);
+      throw e;
+    }
+  }
+
+  private async comprovanteDaEmpresa(id: number, empresaId: number) {
+    const c = await this.prisma.funcionarioComprovante.findUnique({
+      where: { id },
+      include: { funcionario: { select: { empresaId: true, nome: true } } },
+    });
+    if (!c || c.funcionario.empresaId !== empresaId) throw new NotFoundException('Comprovante não encontrado.');
+    return c;
+  }
+
+  async arquivoComprovante(id: number, empresaId: number): Promise<{ content: Buffer; contentType: string; filename: string }> {
+    const c = await this.comprovanteDaEmpresa(id, empresaId);
+    const a = await this.arquivos.bytes(c.arquivo);
+    if (!a) throw new NotFoundException('Arquivo do comprovante não encontrado.');
+    const nome = (c.arquivoNome || `comprovante-${c.tipo}-${c.competencia}`).replace(/[^\w.\- ]+/g, '_');
+    return { content: a.bytes, contentType: a.tipo, filename: nome };
+  }
+
+  async removerComprovante(id: number, empresaId: number) {
+    const c = await this.comprovanteDaEmpresa(id, empresaId);
+    await this.prisma.funcionarioComprovante.delete({ where: { id } });
+    await this.arquivos.remover(c.arquivo);
     return { ok: true };
   }
 

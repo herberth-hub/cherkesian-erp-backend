@@ -1767,6 +1767,11 @@ model Funcionario {
   diasSemana     Int       @default(5)
   valeTransporte Decimal?  @db.Decimal(12,2) // VT do mês
   valeRefeicao   Decimal?  @db.Decimal(12,2) // VR/VA do mês
+  // VT e VR pagos POR DIA TRABALHADO: o mês é valor do dia × dias de expediente
+  // (seg–sex sem feriado, recesso da empresa e afastamento do colaborador).
+  // Preenchido, vale no lugar do valor mensal fixo.
+  valeTransporteDia Decimal? @db.Decimal(12,2)
+  valeRefeicaoDia   Decimal? @db.Decimal(12,2)
   adiantamento   Decimal?  @db.Decimal(12,2) // vale do dia 20; vazio = 40% do salário
   banco          String?
   pixChave       String?
@@ -1775,6 +1780,7 @@ model Funcionario {
   criadoEm       DateTime  @default(now())
   pontos         PontoRegistro[]
   ferias         Ferias[]
+  comprovantes   FuncionarioComprovante[]
 
   @@index([empresaId])
 }
@@ -1810,6 +1816,39 @@ model Ferias {
   criadoEm      DateTime    @default(now())
 
   @@index([funcionarioId])
+}
+
+/// Dias em que a EMPRESA não tem expediente: férias coletivas, recesso, ponte,
+/// feriado municipal. Vale para todos e sai da conta do VT e do VR por dia.
+model RhRecesso {
+  id        Int      @id @default(autoincrement())
+  empresaId Int
+  inicio    DateTime
+  fim       DateTime
+  descricao String?
+  criadoEm  DateTime @default(now())
+
+  @@index([empresaId, inicio])
+}
+
+/// Comprovante de pagamento ao colaborador: holerite assinado, Pix do salário ou do
+/// vale, VT, VR, 13º (1ª e 2ª parcela) e férias. Mais de um arquivo por tipo e mês é
+/// normal (o holerite assinado e o Pix que o pagou). Mostra salário: só o dono enxerga.
+model FuncionarioComprovante {
+  id            Int         @id @default(autoincrement())
+  funcionarioId Int
+  funcionario   Funcionario @relation(fields: [funcionarioId], references: [id], onDelete: Cascade)
+  tipo          String      // holerite|vale|vt|vr|decimo_1|decimo_2|ferias
+  competencia   String      // "AAAA-MM" a que o pagamento se refere
+  valor         Decimal?    @db.Decimal(12,2)
+  pagoEm        DateTime?
+  arquivo       String      @db.Text // data URI ou referência arq:<chave> do bucket
+  arquivoNome   String?
+  obs           String?
+  criadoPor     String?
+  criadoEm      DateTime    @default(now())
+
+  @@index([funcionarioId, competencia])
 }
 
 // ===== Notificações com CIÊNCIA obrigatória (pedido novo, OP nova, etc.) =====

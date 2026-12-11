@@ -1,6 +1,7 @@
-import { Body, Controller, Delete, Get, Param, ParseIntPipe, Patch, Post, Query } from '@nestjs/common';
+import { Body, Controller, Delete, ForbiddenException, Get, Param, ParseIntPipe, Patch, Post, Query, Res } from '@nestjs/common';
+import type { Response } from 'express';
 import { RhService } from './rh.service';
-import { CreateFuncionarioDto, FeriasDto, PontoBatchDto, PontoItemDto, UpdateFuncionarioDto } from './dto/rh.dto';
+import { ComprovanteDto, CreateFuncionarioDto, FeriasDto, PontoBatchDto, PontoItemDto, RecessoDto, UpdateFuncionarioDto } from './dto/rh.dto';
 import { Areas } from '../common/decorators/acesso.decorator';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { AuthUser } from '../auth/auth.types';
@@ -8,6 +9,11 @@ import { ehLoginDoDono } from '../common/rbac/acesso.config';
 
 /** Salário, VT, VR e adiantamento: só o dono (admin/agente). */
 const verDinheiro = (u: AuthUser) => ehLoginDoDono(u.usuario);
+
+/** Holerite e comprovante de pagamento mostram o salário: mesma regra do dinheiro. */
+const exigirDono = (u: AuthUser) => {
+  if (!verDinheiro(u)) throw new ForbiddenException('Valores e comprovantes de pagamento são restritos ao administrador.');
+};
 
 // RH: admin (total) + financeiro + contabilidade (para baixar a folha).
 @Areas('rh')
@@ -39,6 +45,56 @@ export class RhController {
   @Delete('funcionarios/:id')
   remover(@Param('id', ParseIntPipe) id: number, @CurrentUser() user: AuthUser) {
     return this.rh.remover(id, user.empresaId);
+  }
+
+  // ---- VT e VR do mês (valor por dia × dias trabalhados) ----
+  @Get('vales')
+  vales(@Query('mes') mes: string, @CurrentUser() user: AuthUser) {
+    exigirDono(user);
+    return this.rh.valesDoMes(user.empresaId, mes);
+  }
+
+  // ---- Dias sem expediente da empresa (férias coletivas, recesso) ----
+  @Get('recessos')
+  recessos(@CurrentUser() user: AuthUser) {
+    return this.rh.listarRecessos(user.empresaId);
+  }
+
+  @Post('recessos')
+  criarRecesso(@Body() dto: RecessoDto, @CurrentUser() user: AuthUser) {
+    return this.rh.criarRecesso(dto, user.empresaId);
+  }
+
+  @Delete('recessos/:id')
+  removerRecesso(@Param('id', ParseIntPipe) id: number, @CurrentUser() user: AuthUser) {
+    return this.rh.removerRecesso(id, user.empresaId);
+  }
+
+  // ---- Comprovantes de pagamento (holerite, vale, VT, VR, 13º, férias) ----
+  @Get('funcionarios/:id/comprovantes')
+  comprovantes(@Param('id', ParseIntPipe) id: number, @CurrentUser() user: AuthUser) {
+    exigirDono(user);
+    return this.rh.listarComprovantes(id, user.empresaId);
+  }
+
+  @Post('funcionarios/:id/comprovantes')
+  anexarComprovante(@Param('id', ParseIntPipe) id: number, @Body() dto: ComprovanteDto, @CurrentUser() user: AuthUser) {
+    exigirDono(user);
+    return this.rh.anexarComprovante(id, dto, user.empresaId, user.usuario);
+  }
+
+  @Get('comprovantes/:id/arquivo')
+  async arquivoComprovante(@Param('id', ParseIntPipe) id: number, @CurrentUser() user: AuthUser, @Res() res: Response) {
+    exigirDono(user);
+    const a = await this.rh.arquivoComprovante(id, user.empresaId);
+    res.set({ 'Content-Type': a.contentType, 'Content-Disposition': `inline; filename="${a.filename}"`, 'Cache-Control': 'private, no-store' });
+    res.send(a.content);
+  }
+
+  @Delete('comprovantes/:id')
+  removerComprovante(@Param('id', ParseIntPipe) id: number, @CurrentUser() user: AuthUser) {
+    exigirDono(user);
+    return this.rh.removerComprovante(id, user.empresaId);
   }
 
   // ---- Ponto ----

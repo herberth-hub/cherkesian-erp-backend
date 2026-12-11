@@ -15163,13 +15163,24 @@ function rhBaixarCsv(nome, csv){
  */
 function rhDiaVales(){ try{ return localStorage.getItem('rh_dia_vales')==='20'?'20':'5'; }catch(e){ return '5'; } }
 function rhSetDiaVales(d){ try{ localStorage.setItem('rh_dia_vales',d); }catch(e){} loadRoute(); }
+// VT e VR do mês: valor por dia × dias trabalhados (vem de /rh/vales); sem isso, o fixo mensal.
+function rhVtMes(f){ const c=f.__vale; return c?Number(c.vt||0):Number(f.valeTransporte||0); }
+function rhVrMes(f){ const c=f.__vale; return c?Number(c.vr||0):Number(f.valeRefeicao||0); }
+function rhMesVales(){ return window.__RH_MES||rhMesAtual(); }
+function rhSetMesVales(m){ if(/^\d{4}-\d{2}$/.test(m)){ window.__RH_MES=m; loadRoute(); } }
+function rhValesResumo(){
+  const v=window.__RH_VALES; if(!v) return '';
+  const per=(v.recessos||[]).map(r=>esc((r.descricao||'Sem expediente')+' '+rhFmtD(r.inicio).slice(0,5)+'→'+rhFmtD(r.fim).slice(0,5))).join(' · ');
+  const fer=(v.feriados||[]).map(x=>esc(rhFmtD(x.data).slice(0,5)+' '+x.nome)).join(' · ');
+  return `<div class="muted" style="font-size:11.5px;margin:0 0 10px">📅 VT e VR de <input type="month" class="inp" style="width:auto;padding:1px 4px;font-size:11.5px" value="${esc(v.mes)}" onchange="APP.rhSetMesVales(this.value)">: <b>${v.diasExpediente} dia(s) de expediente</b>${v.diasExpediente!==v.diasUteisCalendario?' (de '+v.diasUteisCalendario+' úteis no calendário)':''} · valor por dia × dias trabalhados de cada um${per?' · parado: '+per:''}${fer?' · feriado: '+fer:''}. <a href="#" onclick="APP.rhFerias();return false">Férias coletivas / dias sem expediente</a></div>`;
+}
 function rhPrevisao(list){
   const ativos=(list||[]).filter(f=>f.ativo&&!f.demissao);
   const dv=rhDiaVales(); let d5=0,d20=0,sal=0,vt=0,vr=0,adt=0,semSal=0;
   for(const f of ativos){
     const s=Number(f.salario||0); if(!s) semSal++;
     const a=f.adiantamento!=null?Number(f.adiantamento):s*0.4;
-    const v=Number(f.valeTransporte||0), r=Number(f.valeRefeicao||0);
+    const v=rhVtMes(f), r=rhVrMes(f);
     sal+=s; adt+=a; vt+=v; vr+=r;
     d20+=a; d5+=s-a; if(dv==='20') d20+=v+r; else d5+=v+r;
   }
@@ -15178,12 +15189,15 @@ function rhPrevisao(list){
     + card('Dia 5 — saldo do salário'+(dv==='5'?' + VT + VR':''), d5, `Salários ${money(sal)} − adiantamento ${money(adt)}`+(dv==='5'?` + VT ${money(vt)} + VR ${money(vr)}`:''))
     + card('Dia 20 — adiantamento'+(dv==='20'?' + VT + VR':''), d20, `Adiantamento ${money(adt)}`+(dv==='20'?` + VT ${money(vt)} + VR ${money(vr)}`:''))
     + card('Total do mês', d5+d20, `${ativos.length} funcionário(s) ativo(s)`+(semSal?` · <b style="color:#c14a34">${semSal} sem salário</b>`:''))
-    + `</div><div class="muted" style="font-size:11.5px;margin:0 0 10px">🔒 Só o admin vê estes valores. VT + VR pagos no dia <select class="inp" style="width:auto;padding:1px 4px;font-size:11.5px" onchange="APP.rhSetDiaVales(this.value)"><option value="5" ${dv==='5'?'selected':''}>5</option><option value="20" ${dv==='20'?'selected':''}>20</option></select> · Valores brutos (sem INSS/IRRF, desconto do VT e horas extras). Adiantamento vazio = 40% do salário.</div>`;
+    + `</div><div class="muted" style="font-size:11.5px;margin:0 0 10px">🔒 Só o admin vê estes valores. VT + VR pagos no dia <select class="inp" style="width:auto;padding:1px 4px;font-size:11.5px" onchange="APP.rhSetDiaVales(this.value)"><option value="5" ${dv==='5'?'selected':''}>5</option><option value="20" ${dv==='20'?'selected':''}>20</option></select> · Valores brutos (sem INSS/IRRF, desconto do VT e horas extras). Adiantamento vazio = 40% do salário.</div>`
+    + rhValesResumo();
 }
 async function viewRh(c){
   const list = await api('/rh/funcionarios');
   window.__FUNCS = list||[];
   const dono = ehDonoUI();
+  window.__RH_VALES=null;
+  if(dono){ try{ const v=await api('/rh/vales?mes='+rhMesVales()); window.__RH_VALES=v; (list||[]).forEach(f=>{ f.__vale=(v.funcionarios||[]).find(x=>x.id===f.id)||null; }); }catch(e){} }
   c.innerHTML = toolbar('Funcionários', 'Novo funcionário', 'APP.formFuncionario()',
       `<button class="btn-sm" onclick="APP.rhImportar()">📤 Importar ponto</button> <button class="btn-sm" onclick="APP.rhFerias()">📅 Férias / afastamentos</button> <button class="btn-primary" style="padding:2px 10px" onclick="APP.rhFolha()">📊 Folha do mês</button>`)
     + `<div class="muted" style="font-size:12px;margin:-4px 0 10px">Cadastro, ponto (entrada/almoço/saída), horas extras e férias. A contabilidade acessa e baixa a folha aqui.</div>`
@@ -15193,20 +15207,23 @@ async function viewRh(c){
       (list||[]).map(f=>{
         const jornada=Number(f.jornadaDiaria||8)+'h/dia · '+(f.diasSemana||5)+'d';
         const reg=f._count?f._count.pontos:0;
-        const vales=Number(f.valeTransporte||0)+Number(f.valeRefeicao||0);
+        const vtM=rhVtMes(f), vrM=rhVrMes(f), vales=vtM+vrM, cv=f.__vale;
+        const det=(rot,modo,dia,tot)=>!tot&&!modo?'':rot+' '+(modo==='dia'?((cv?cv.dias:0)+' × '+money(dia)):money(tot));
+        const valesDet=[det('VT',cv&&cv.vtModo,cv&&cv.vtDia,vtM),det('VR',cv&&cv.vrModo,cv&&cv.vrDia,vrM)].filter(Boolean).join(' · ');
         return [
           `<b>${esc(f.nome)}</b>${f.cpf?'<br><span class="muted" style="font-size:11px">'+esc(f.cpf)+'</span>':''}`,
           (f.cargo?esc(f.cargo):'—')+(f.setor?'<br><span class="muted" style="font-size:11px">'+esc(f.setor)+'</span>':''),
           f.admissao?rhFmtD(f.admissao):'<span class="muted">—</span>',
           ...(dono ? [
             f.salario!=null?('<b>'+money(f.salario)+'</b>'+(f.adiantamento!=null?'<br><span class="muted" style="font-size:11px">adto '+money(f.adiantamento)+'</span>':'')):'<span class="muted">—</span>',
-            vales?(money(vales)+'<br><span class="muted" style="font-size:11px">VT '+money(f.valeTransporte||0)+' · VR '+money(f.valeRefeicao||0)+'</span>'):'<span class="muted">—</span>',
+            (vales||valesDet)?(money(vales)+'<br><span class="muted" style="font-size:11px">'+valesDet+'</span>'):'<span class="muted">—</span>',
           ] : []),
           jornada,
           `<span class="pill gray">${reg}</span>`,
           f.ativo?'<span class="pill green">Ativo</span>':'<span class="pill gray">Inativo</span>',
           `<div style="display:flex;gap:6px;justify-content:flex-end;flex-wrap:wrap">
             <button class="btn-sm" onclick="APP.rhPonto(${f.id})">🕐 Ponto</button>
+            ${dono?`<button class="btn-sm" onclick="APP.rhComprovantes(${f.id})" title="Holerite, vale, VT, VR, 13º e férias">📎 Comprovantes${f._count&&f._count.comprovantes?' ('+f._count.comprovantes+')':''}</button>`:''}
             <button class="btn-sm" onclick="APP.formFuncionario(${f.id})">Editar</button>
             <button class="btn-sm" style="color:#c14a34" onclick="APP.rhDelFunc(${f.id})">Excluir</button>
           </div>`,
@@ -15224,7 +15241,8 @@ async function formFuncionario(id){
     ${ehDonoUI()?(()=>{ const nv=k=>(f&&f[k]!=null?Number(f[k]):''); const nf=(id2,lb,k,ph)=>field(id2,lb,'type="number" step="0.01" min="0" value="'+nv(k)+'"'+(ph?' placeholder="'+ph+'"':''));
       return `<div class="panel" style="padding:8px 10px;margin:4px 0 8px;background:#faf6ea"><div class="muted" style="font-size:11.5px;margin-bottom:4px">🔒 Valores — só o admin vê</div>
       <div class="grid2">${nf('fu_sal','Salário mensal (R$)','salario')}${nf('fu_adt','Adiantamento dia 20 (R$)','adiantamento','vazio = 40% do salário')}</div>
-      <div class="grid2">${nf('fu_vt','Vale-transporte mensal (R$)','valeTransporte')}${nf('fu_vr','Vale-refeição mensal (R$)','valeRefeicao')}</div></div>`; })():''}
+      <div class="grid3">${nf('fu_vtd','VT por dia trabalhado (R$)','valeTransporteDia','ex.: 24,40')}${nf('fu_vrd','VR por dia trabalhado (R$)','valeRefeicaoDia','ex.: 18,00')}${nf('fu_vt','VT mensal fixo (R$)','valeTransporte','só se não for por dia')}</div>
+      <div class="muted" style="font-size:11px;margin-top:-2px">Por dia: o sistema multiplica pelos dias de expediente do mês (seg–sex, sem feriado, férias coletivas e afastamentos). Deixe em branco quem não recebe.</div></div>`; })():''}
     <div class="grid3">${field('fu_jor','Jornada (h/dia)','type="number" step="0.5" min="0" value="'+(f?Number(f.jornadaDiaria||8):8)+'"')}${field('fu_dias','Dias/semana','type="number" step="1" min="1" max="7" value="'+(f?(f.diasSemana||5):5)+'"')}${field('fu_dem','Demissão','type="date" value="'+(f&&f.demissao?String(f.demissao).slice(0,10):'')+'"')}</div>
     <div class="grid2">${field('fu_banco','Banco','value="'+esc(g('banco'))+'"')}${field('fu_pix','Chave PIX','value="'+esc(g('pixChave'))+'"')}</div>
     <div class="mrow"><label class="fl">Observações</label><textarea id="fu_obs" class="inp" rows="2" style="resize:vertical">${esc(g('obs'))}</textarea></div>
@@ -15242,7 +15260,8 @@ async function saveFuncionario(id){
     const sal=num('fu_sal'); if(sal!=null) body.salario=sal;
     const adt=num('fu_adt'); if(adt!=null) body.adiantamento=adt;
     const vt=num('fu_vt'); if(vt!=null) body.valeTransporte=vt;
-    const vr=num('fu_vr'); if(vr!=null) body.valeRefeicao=vr;
+    const vtd=num('fu_vtd'); if(vtd!=null) body.valeTransporteDia=vtd;
+    const vrd=num('fu_vrd'); if(vrd!=null) body.valeRefeicaoDia=vrd;
   }
   const jor=num('fu_jor'); if(jor!=null) body.jornadaDiaria=jor;
   const dias=num('fu_dias'); if(dias!=null) body.diasSemana=dias;
@@ -15253,6 +15272,92 @@ async function saveFuncionario(id){
 async function rhDelFunc(id){
   if(!(await uiConfirm({tipo:'err', titulo:'Excluir funcionário?', msg:'Remove o funcionário e todos os registros de ponto/férias dele.', ok:'Excluir'}))) return;
   try{ await api('/rh/funcionarios/'+id,{method:'DELETE'}); toast('Funcionário excluído.','ok'); loadRoute(); }
+  catch(e){ toast(e.message,'err'); }
+}
+// ---- Comprovantes de pagamento do colaborador (holerite, vale, VT, VR, 13º, férias) ----
+// Mostram salário: a API só responde ao dono, e o botão só aparece para ele.
+const RH_COMP_TIPOS=[['holerite','Holerite / salário'],['vale','Vale (adiantamento)'],['vt','Vale-transporte'],['vr','Vale-refeição'],['decimo_1','13º — 1ª parcela'],['decimo_2','13º — 2ª parcela'],['ferias','Férias']];
+const RH_COMP_MENSAIS=['holerite','vale','vt','vr'];
+function rhCompNome(t){ const x=RH_COMP_TIPOS.find(a=>a[0]===t); return x?x[1]:t; }
+function rhCompMes(c){ const p=String(c||'').split('-'); return p.length===2?p[1]+'/'+p[0]:String(c||''); }
+async function rhComprovantes(id){
+  const f=(window.__FUNCS||[]).find(x=>x.id===id)||{id,nome:''};
+  let list; try{ list=await api('/rh/funcionarios/'+id+'/comprovantes'); }catch(e){ toast(e.message,'err'); return; }
+  const ant=(window.__RH_COMP&&window.__RH_COMP.id===id)?window.__RH_COMP:{};
+  const st=window.__RH_COMP={id, tipo:ant.tipo||'holerite', comp:ant.comp||rhMesAtual()};
+  const meses=[]; (list||[]).forEach(c=>{ if(!meses.includes(c.competencia)) meses.push(c.competencia); });
+  const blocos=meses.map(m=>{
+    const doMes=list.filter(c=>c.competencia===m);
+    const falta=RH_COMP_MENSAIS.filter(t=>!doMes.some(c=>c.tipo===t)).map(rhCompNome);
+    return `<div style="margin:12px 0 4px;display:flex;gap:8px;align-items:baseline;flex-wrap:wrap"><b>${esc(rhCompMes(m))}</b>${falta.length?`<span class="muted" style="font-size:11.5px">sem comprovante de: ${esc(falta.join(', '))}</span>`:'<span class="pill green">mês completo</span>'}</div>`
+      + panelTable(['Tipo','Valor','Pago em','Arquivo',''], doMes.map(c=>[
+        `<b>${esc(rhCompNome(c.tipo))}</b>${c.obs?'<br><span class="muted" style="font-size:11px">'+esc(c.obs)+'</span>':''}`,
+        c.valor!=null?money(c.valor):'<span class="muted">—</span>',
+        c.pagoEm?rhFmtD(c.pagoEm):'<span class="muted">—</span>',
+        `<button class="btn-sm" onclick="APP.rhComprovanteVer(${c.id})">📎 Abrir</button>${c.arquivoNome?'<br><span class="muted" style="font-size:11px">'+esc(c.arquivoNome)+'</span>':''}`,
+        `<button class="btn-sm" style="color:#c14a34" onclick="APP.rhComprovanteDel(${c.id})">Excluir</button>`,
+      ]));
+  }).join('');
+  openModal(`<h3>📎 Comprovantes de pagamento${f.nome?' — '+esc(f.nome):''}</h3>
+    <div class="muted" style="font-size:12px;margin:-4px 0 8px">🔒 Só o admin vê. Anexe o holerite assinado e os comprovantes (Pix) de salário, vale, VT, VR, 13º e férias. Pode ter mais de um arquivo por tipo no mesmo mês.</div>
+    <div class="panel" style="padding:10px 12px;background:#faf6ea">
+      <div class="grid3">
+        <div class="mrow"><label class="fl">Tipo *</label><select id="rc_tipo" class="inp">${RH_COMP_TIPOS.map(t=>`<option value="${t[0]}" ${t[0]===st.tipo?'selected':''}>${esc(t[1])}</option>`).join('')}</select></div>
+        ${field('rc_comp','Mês de referência *','type="month" value="'+esc(st.comp)+'"')}
+        ${field('rc_valor','Valor pago (R$)','type="number" step="0.01" min="0"')}
+      </div>
+      <div class="grid3">
+        ${field('rc_pago','Pago em','type="date"')}
+        <div class="mrow" style="grid-column:span 2"><label class="fl">Arquivo * (PDF ou foto)</label><input id="rc_arq" class="inp" type="file" accept="application/pdf,image/*"></div>
+      </div>
+      ${field('rc_obs','Observação','maxlength="300" placeholder="ex.: holerite assinado; Pix do dia 10"')}
+      <div style="text-align:right"><button class="btn-primary" id="rc_btn" onclick="APP.rhComprovanteAnexar(${id})">📤 Anexar comprovante</button></div>
+    </div>
+    ${blocos||'<div class="muted" style="margin:14px 0;text-align:center">Nenhum comprovante anexado ainda.</div>'}
+    <div class="mactions"><button class="btn-sm" onclick="APP.closeModal()">Fechar</button></div>`, {wide:true});
+}
+async function rhComprovanteAnexar(id){
+  const tipo=val('rc_tipo'), competencia=val('rc_comp');
+  if(!/^\d{4}-\d{2}$/.test(competencia)){ toast('Informe o mês de referência.','err'); return; }
+  const inp=$('rc_arq'); const arq=inp&&inp.files&&inp.files[0];
+  if(!arq){ toast('Escolha o arquivo do comprovante.','err'); return; }
+  const btn=$('rc_btn'); if(btn){ btn.disabled=true; btn.textContent='Enviando…'; }
+  try{
+    let arquivo;
+    // Foto de celular vem com vários MB: reduz para leitura confortável. PDF vai inteiro.
+    if(/^image\//.test(arq.type)){ try{ arquivo=await fileToDataURL(arq, 2200, 0.85); }catch(e){ arquivo=await arquivoParaDataURL(arq); } }
+    else arquivo=await arquivoParaDataURL(arq);
+    if(arquivo.length>13.5*1024*1024){ toast('Arquivo muito grande (máximo 10 MB).','err'); return; }
+    const body={tipo, competencia, arquivo, arquivoNome:arq.name};
+    const v=val('rc_valor'); if(v!=='') body.valor=Number(v);
+    const p=val('rc_pago'); if(p) body.pagoEm=p;
+    const o=val('rc_obs'); if(o) body.obs=o;
+    await api('/rh/funcionarios/'+id+'/comprovantes',{method:'POST',body});
+    window.__RH_COMP={id, tipo, comp:competencia};
+    const fu=(window.__FUNCS||[]).find(x=>x.id===id); if(fu){ fu._count=fu._count||{}; fu._count.comprovantes=(fu._count.comprovantes||0)+1; }
+    toast('Comprovante anexado.','ok'); rhComprovantes(id);
+  }catch(e){ toast(e.message||'Falha ao anexar.','err'); }
+  finally{ const b=$('rc_btn'); if(b){ b.disabled=false; b.textContent='📤 Anexar comprovante'; } }
+}
+async function rhComprovanteVer(cid){
+  try{
+    const r=await fetchAuth(API+'/rh/comprovantes/'+cid+'/arquivo',{headers:{Authorization:'Bearer '+S.access}});
+    if(!r.ok){ toast('Comprovante não encontrado.','err'); return; }
+    const blob=await r.blob();
+    if(/image\//.test(blob.type)){
+      const url=URL.createObjectURL(blob);
+      openModal(`<h3>📎 Comprovante</h3><div style="margin:-2px 0 8px;display:flex;gap:8px;flex-wrap:wrap"><a class="btn-sm" href="${url}" download="comprovante-${cid}" style="text-decoration:none">⬇ Baixar</a><a class="btn-sm" href="${url}" target="_blank" rel="noopener" style="text-decoration:none">↗ Nova aba</a></div>
+        <img src="${url}" style="max-width:100%;border:1px solid #e7e3d8;border-radius:8px;background:#fff">`, {wide:true});
+      setTimeout(()=>{try{URL.revokeObjectURL(url);}catch(e){}}, 10*60*1000);
+    } else abrirPdfBlob(blob, {titulo:'📎 Comprovante', nome:'comprovante-'+cid});
+  }catch(e){ toast('Erro ao abrir o comprovante.','err'); }
+}
+async function rhComprovanteDel(cid){
+  if(!(await uiConfirm({tipo:'err', titulo:'Excluir comprovante?', msg:'O arquivo é apagado e não dá para recuperar.', ok:'Excluir'}))) return;
+  const id=(window.__RH_COMP||{}).id;
+  try{ await api('/rh/comprovantes/'+cid,{method:'DELETE'});
+    const fu=(window.__FUNCS||[]).find(x=>x.id===id); if(fu&&fu._count&&fu._count.comprovantes) fu._count.comprovantes--;
+    toast('Comprovante excluído.','ok'); if(id) rhComprovantes(id); }
   catch(e){ toast(e.message,'err'); }
 }
 async function rhPonto(id, mes){
@@ -15383,6 +15488,20 @@ function rhFolhaCsv(){
 }
 async function rhFerias(){
   let list; try{ list=await api('/rh/ferias'); }catch(e){ toast(e.message,'err'); return; }
+  const recs=await api('/rh/recessos').catch(()=>[]);
+  const recRows=(recs||[]).map(r=>`<tr><td style="padding:4px 6px">${esc(r.descricao||'Sem expediente')}</td><td style="padding:4px 6px">${rhFmtD(r.inicio)} → ${rhFmtD(r.fim)}</td>
+    <td style="padding:4px 6px;text-align:center"><button class="btn-sm" style="color:#c14a34;padding:0 7px" onclick="APP.rhDelRecesso(${r.id})">✕</button></td></tr>`).join('');
+  const blocoRec=`<div style="border:1px solid #ece5d2;border-radius:8px;padding:8px;margin-bottom:14px;background:#faf6ea">
+      <div style="font-weight:700;font-size:12.5px;margin-bottom:2px">🏖 Férias coletivas / dias sem expediente — vale para todos</div>
+      <div class="muted" style="font-size:11.5px;margin-bottom:6px">Esses dias saem da conta do VT e do VR por dia. Informe o primeiro e o último dia PARADOS (ex.: para dia 18 e volta dia 05 → de 19 a 04). Feriado nacional já é descontado sozinho.</div>
+      <div style="display:grid;grid-template-columns:1fr 1fr 1.6fr auto;gap:6px;align-items:end">
+        ${field('rr_ini','Primeiro dia parado','type="date"')}
+        ${field('rr_fim','Último dia parado','type="date"')}
+        ${field('rr_desc','Descrição','maxlength="120" placeholder="Férias coletivas"')}
+        <button class="btn-primary" style="height:38px" onclick="APP.rhAddRecesso()">Adicionar</button>
+      </div>
+      ${recRows?`<table style="width:100%;border-collapse:collapse;font-size:12px;margin-top:6px"><tbody>${recRows}</tbody></table>`:''}
+    </div>`;
   const funcs=window.__FUNCS||(await api('/rh/funcionarios').catch(()=>[]));
   window.__FUNCS=funcs;
   const fopts=(funcs||[]).map(f=>`<option value="${f.id}">${esc(f.nome)}</option>`).join('');
@@ -15394,6 +15513,8 @@ async function rhFerias(){
     <td style="padding:4px 6px"><span class="pill ${fe.status==='gozada'?'green':'gold'}">${esc(fe.status)}</span></td>
     <td style="padding:4px 6px;text-align:center"><button class="btn-sm" style="color:#c14a34;padding:0 7px" onclick="APP.rhDelFerias(${fe.id})">✕</button></td></tr>`).join('');
   openModal(`<h3>📅 Férias / afastamentos</h3>
+    ${blocoRec}
+    <div style="font-weight:700;font-size:12.5px;margin-bottom:4px">Por funcionário</div>
     <div style="border:1px solid #ece5d2;border-radius:8px;padding:8px;margin-bottom:10px">
       <div style="display:grid;grid-template-columns:1.4fr 1fr 1fr 1fr auto;gap:6px;align-items:end">
         <div class="mrow"><label class="fl">Funcionário</label><select id="fe_func" class="inp">${fopts||'<option>—</option>'}</select></div>
@@ -15410,6 +15531,17 @@ async function rhAddFerias(){
   const funcionarioId=Number(val('fe_func')); const inicio=val('fe_ini'), fim=val('fe_fim');
   if(!funcionarioId||!inicio||!fim){ toast('Preencha funcionário, início e fim.','err'); return; }
   try{ await api('/rh/ferias',{method:'POST',body:{funcionarioId,inicio,fim,tipo:val('fe_tipo')}}); toast('Registro adicionado.','ok'); rhFerias(); }
+  catch(e){ toast(e.message,'err'); }
+}
+async function rhAddRecesso(){
+  const inicio=val('rr_ini'), fim=val('rr_fim');
+  if(!inicio||!fim){ toast('Informe o primeiro e o último dia parados.','err'); return; }
+  try{ await api('/rh/recessos',{method:'POST',body:{inicio,fim,descricao:val('rr_desc')||'Férias coletivas'}}); toast('Período sem expediente registrado.','ok'); await rhFerias(); if(S.route==='rh') loadRoute(); }
+  catch(e){ toast(e.message,'err'); }
+}
+async function rhDelRecesso(id){
+  if(!(await uiConfirm({tipo:'err', titulo:'Remover o período sem expediente?', msg:'Os dias voltam a contar no VT e no VR.', ok:'Remover'}))) return;
+  try{ await api('/rh/recessos/'+id,{method:'DELETE'}); toast('Período removido.','ok'); await rhFerias(); if(S.route==='rh') loadRoute(); }
   catch(e){ toast(e.message,'err'); }
 }
 async function rhDelFerias(id){
@@ -19939,7 +20071,7 @@ window.APP = { tecAplicarSugestao, tecManual,
   formEntradaEstoque, enTipo, enItemFilter, enItemBlur, enItemPick, enDest, enPedidoAviso, enCol, enAndar, saveEntradaEstoque, verRetalhos, formEntradaEstoqueRetalho, reciclarRetalhos, delRetalho, etiquetaRetalho, imprimirEtqRetalho, formEnderecar, edCol, edAndar, enderecarBip, edDestino, edMarcarTodas, enderecarSelecionados, movPrever, formConsultaEtiqueta, consultarEtiqueta, consFechar, consReimprimir, consQuarentena, consResolver, consExcluir, consultarCaixa, verCaixa, etiquetasCaixasMaster, cxmCol, gerarCaixasMaster, reimprimirUnidade, reimprimirVisiveis, excluirUnidade, unSel, unSelAll, unBulkReimprimir, unBulkExcluir, renderUnidades, estSugestao, estMais, estMaisFecha, estSet, estToggleSemMetragem, estVisao, estLightbox, fotoQuebrada, estBusca, estBuscaNoBanco, estRecarregar, estBip, estLimparBip, estLimpar, estRender, estBuscaAplica, estRenderChips, estRenderLista, estChips, dwTodas, dwConta, dwExcluir, estDestinoTxt, estVincPill, estMultiAbrir, estMultiBip, estMultiRender, estMultiTirar, estMultiLimpar, estMultiMover, estMultiReimprimir, estMultiExcluir, segPill, estSegFiltro, estSegundaForm, estSegundaOutro, estSegundaSalvar, estSegundaVoltar, estSegundaEnviar, enSeg, enSegOutro, enSegDefeito, enCarregarDefeitos, dwMover, dmCx, dwMoverAcao, dwMoverConfirmar, comodatoPreencher, comodatoVenda, comodatoVendaRecalc, comodatoVendaConfirmar, estMultiComodatoVenda, estLocCampo, estEnderecosOpc, estMostrarMais, estDrawer, estDrawerMaterial, estDrawerFechar, unLimparSel, unBulkQuarentena, unBulkReimprimirCods, consultarCaixaCodigo, formExpAvulsa, avMotivo, avAddItem, avDelItem, avSync, avRender, avResumo, avBorda, avSalvar,  enviarQuarentena, resolverQuarentena, formQuarentena, saveQuarentena,
   formUsuario, saveUsuario, usuAcessoToggle, removeUsuario, desbloquearUsuario, enviarAcessoPortal, enviarAcessoPortalConfirmar,
   logsFiltrar, logsLimpar, logsPdf,
-  viewRh, rhSetDiaVales, formFuncionario, saveFuncionario, rhDelFunc, rhPonto, rhAddPonto, rhDelPonto, rhImportar, rhFileToTxt, rhImportarGo, rhFolha, rhFolhaCsv, rhFerias, rhAddFerias, rhDelFerias,
+  viewRh, rhSetDiaVales, rhSetMesVales, rhAddRecesso, rhDelRecesso, formFuncionario, saveFuncionario, rhDelFunc, rhComprovantes, rhComprovanteAnexar, rhComprovanteVer, rhComprovanteDel, rhPonto, rhAddPonto, rhDelPonto, rhImportar, rhFileToTxt, rhImportarGo, rhFolha, rhFolhaCsv, rhFerias, rhAddFerias, rhDelFerias,
   formMedida, saveMedida, removeMedida, loadCusto, calcPreco,
   formAviamento, saveAviamento, matAtivo, aviRender, matRender, gerarDoc,
   notifCiente, notifCienteTodas, notifImprimir,

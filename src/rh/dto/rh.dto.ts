@@ -1,5 +1,5 @@
 import { Type } from 'class-transformer';
-import { IsArray, IsBoolean, IsInt, IsIn, IsNotEmpty, IsNumber, IsOptional, IsString, MaxLength, Min, ValidateNested } from 'class-validator';
+import { IsArray, IsBoolean, IsInt, IsIn, IsNotEmpty, IsNumber, IsOptional, IsString, Matches, MaxLength, Min, ValidateNested } from 'class-validator';
 
 export class CreateFuncionarioDto {
   @IsString() @IsNotEmpty({ message: 'Informe o nome do funcionário.' }) @MaxLength(160) nome!: string;
@@ -13,6 +13,9 @@ export class CreateFuncionarioDto {
   @IsOptional() @IsInt() @Min(1) diasSemana?: number;
   @IsOptional() @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) valeTransporte?: number;
   @IsOptional() @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) valeRefeicao?: number;
+  /** VT e VR por dia trabalhado (o mês sai de valor × dias de expediente). */
+  @IsOptional() @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) valeTransporteDia?: number;
+  @IsOptional() @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) valeRefeicaoDia?: number;
   @IsOptional() @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) adiantamento?: number;
   @IsOptional() @IsString() @MaxLength(120) banco?: string;
   @IsOptional() @IsString() @MaxLength(140) pixChave?: string;
@@ -52,4 +55,25 @@ export class FeriasDto {
   @IsOptional() @IsIn(['ferias', 'abono', 'licenca', 'atestado']) tipo?: string;
   @IsOptional() @IsIn(['agendada', 'gozada']) status?: string;
   @IsOptional() @IsString() @MaxLength(400) obs?: string;
+}
+
+/** Tipos de comprovante de pagamento ao colaborador. */
+export const TIPOS_COMPROVANTE = ['holerite', 'vale', 'vt', 'vr', 'decimo_1', 'decimo_2', 'ferias'] as const;
+
+export class ComprovanteDto {
+  @IsIn(TIPOS_COMPROVANTE as unknown as string[], { message: 'Tipo de comprovante inválido.' }) tipo!: string;
+  @Matches(/^\d{4}-(0[1-9]|1[0-2])$/, { message: 'Informe a competência (mês/ano).' }) competencia!: string;
+  @IsOptional() @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) valor?: number;
+  @IsOptional() @IsString() @MaxLength(30) pagoEm?: string;
+  /** Arquivo (PDF ou imagem) em data URI base64. */
+  @IsString() @IsNotEmpty({ message: 'Anexe o arquivo do comprovante.' }) arquivo!: string;
+  @IsOptional() @IsString() @MaxLength(160) arquivoNome?: string;
+  @IsOptional() @IsString() @MaxLength(300) obs?: string;
+}
+
+/** Dias sem expediente da empresa (férias coletivas, recesso, ponte, feriado local). */
+export class RecessoDto {
+  @IsString() @IsNotEmpty({ message: 'Informe o primeiro dia parado.' }) @MaxLength(30) inicio!: string;
+  @IsString() @IsNotEmpty({ message: 'Informe o último dia parado.' }) @MaxLength(30) fim!: string;
+  @IsOptional() @IsString() @MaxLength(120) descricao?: string;
 }
