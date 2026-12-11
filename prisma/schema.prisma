@@ -1763,7 +1763,8 @@ model Funcionario {
   admissao       DateTime?
   demissao       DateTime?
   salario        Decimal?  @db.Decimal(12,2)
-  jornadaDiaria  Decimal   @default(8) @db.Decimal(5,2) // horas/dia
+  jornadaDiaria  Decimal   @default(8) @db.Decimal(5,2) // horas/dia (segunda a quinta)
+  jornadaSexta   Decimal?  @db.Decimal(5,2) // horas na sexta; vazio = igual aos outros dias
   diasSemana     Int       @default(5)
   valeTransporte Decimal?  @db.Decimal(12,2) // VT do mês
   valeRefeicao   Decimal?  @db.Decimal(12,2) // VR/VA do mês

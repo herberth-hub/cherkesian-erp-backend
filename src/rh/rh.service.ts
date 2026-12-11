@@ -5,6 +5,7 @@ import { ArquivosService } from '../arquivos/arquivos.service';
 import { ComprovanteDto, CreateFuncionarioDto, FeriasDto, FeriasPeriodoDto, PontoBatchDto, PontoItemDto, RecessoDto, UpdateFuncionarioDto } from './dto/rh.dto';
 import { DIAS_AVISO_FERIAS, periodoAPartirDe, periodosCalculados, situacaoDoPeriodo } from './ferias-controle.util';
 import { diasTrabalhadosNoMes, feriadosNacionais, Periodo } from './dias-trabalhados.util';
+import { ADICIONAL_HE, ADICIONAL_HE_DOMINGO_FERIADO, adicionalDaData, cargaSemanal, divisorMensal, jornadaDoDia } from './jornada.util';
 
 @Injectable()
 export class RhService {
@@ -34,7 +35,12 @@ export class RhService {
     return h * 60 + mi;
   }
 
-  /** Calcula horas trabalhadas e extras a partir dos batimentos e da jornada diária. */
+  /** A data é feriado nacional? (feriado municipal não está na lista) */
+  private ehFeriado(data: Date): boolean {
+    return feriadosNacionais(data.getUTCFullYear()).has(data.toISOString().slice(0, 10));
+  }
+
+  /** Calcula horas trabalhadas e extras a partir dos batimentos e da jornada DAQUELE dia. */
   private calcularHoras(
     p: { entrada?: string | null; saidaAlmoco?: string | null; voltaAlmoco?: string | null; saida?: string | null },
     jornadaDiaria: number,
@@ -110,6 +116,7 @@ export class RhService {
       demissao: this.parseData(dto.demissao),
       salario: dto.salario != null ? new Prisma.Decimal(dto.salario) : null,
       jornadaDiaria: dto.jornadaDiaria != null ? new Prisma.Decimal(dto.jornadaDiaria) : new Prisma.Decimal(8),
+      jornadaSexta: dto.jornadaSexta != null ? new Prisma.Decimal(dto.jornadaSexta) : null,
       diasSemana: dto.diasSemana ?? 5,
       valeTransporte: dto.valeTransporte != null ? new Prisma.Decimal(dto.valeTransporte) : null,
       valeRefeicao: dto.valeRefeicao != null ? new Prisma.Decimal(dto.valeRefeicao) : null,
@@ -124,6 +131,7 @@ export class RhService {
     if (parcial) {
       // Em update, não sobrescreve jornada/dias/ativo com default quando não vieram.
       if (dto.jornadaDiaria == null) delete (d as Record<string, unknown>).jornadaDiaria;
+      if (dto.jornadaSexta === undefined) delete (d as Record<string, unknown>).jornadaSexta; // null explícito limpa
       if (dto.diasSemana == null) delete (d as Record<string, unknown>).diasSemana;
       if (dto.ativo == null) delete (d as Record<string, unknown>).ativo;
       delete (d as Record<string, unknown>).empresaId;
@@ -418,7 +426,8 @@ export class RhService {
     const func = await this.resolverFuncionario(item, empresaId);
     const data = this.parseData(item.data);
     if (!data) throw new BadRequestException(`Data inválida: ${item.data}`);
-    const jornada = Number(func.jornadaDiaria ?? 8);
+    // Sexta tem jornada própria; em feriado e fim de semana tudo o que for trabalhado é extra.
+    const jornada = jornadaDoDia(data, func, this.ehFeriado(data));
     const horas = item.falta ? { horasTrabalhadas: 0, horasExtras: 0 } : this.calcularHoras(item, jornada);
     const existente = await this.prisma.pontoRegistro.findFirst({ where: { funcionarioId: func.id, data } });
     const payload = {
@@ -480,34 +489,43 @@ export class RhService {
     const pontos = await this.prisma.pontoRegistro.findMany({
       where: { funcionarioId: { in: funcs.map((f) => f.id) }, data: { gte: range.ini, lt: range.fim } },
     });
-    const porFunc = new Map<number, { horas: number; extras: number; dias: number; faltas: number }>();
+    // Extras separadas pelo adicional: 100 % em domingo e feriado, 60 % nos outros dias.
+    type Acum = { horas: number; extras: number; extras100: number; dias: number; faltas: number };
+    const zero = (): Acum => ({ horas: 0, extras: 0, extras100: 0, dias: 0, faltas: 0 });
+    const porFunc = new Map<number, Acum>();
     for (const p of pontos) {
-      const a = porFunc.get(p.funcionarioId) ?? { horas: 0, extras: 0, dias: 0, faltas: 0 };
+      const a = porFunc.get(p.funcionarioId) ?? zero();
       a.horas += Number(p.horasTrabalhadas ?? 0);
-      a.extras += Number(p.horasExtras ?? 0);
+      const he = Number(p.horasExtras ?? 0);
+      if (adicionalDaData(p.data, this.ehFeriado(p.data)) === ADICIONAL_HE_DOMINGO_FERIADO) a.extras100 += he; else a.extras += he;
       if (p.falta) a.faltas += 1; else a.dias += 1;
       porFunc.set(p.funcionarioId, a);
     }
     const linhas = funcs.map((f) => {
-      const a = porFunc.get(f.id) ?? { horas: 0, extras: 0, dias: 0, faltas: 0 };
-      const jornada = Number(f.jornadaDiaria ?? 8);
-      const cargaMensal = Math.round(jornada * (f.diasSemana ?? 5) * (52 / 12)); // ~horas/mês
+      const a = porFunc.get(f.id) ?? zero();
+      const cargaMensal = divisorMensal(f); // 44 h semanais → 220, como na folha da contabilidade
       const salario = Number(f.salario ?? 0);
       const valorHora = cargaMensal > 0 ? salario / cargaMensal : 0;
-      const valorExtras = valorHora * 1.5 * a.extras; // hora extra a 50%
+      const valorHoraExtra = valorHora * (1 + ADICIONAL_HE);
+      const valorHoraExtra100 = valorHora * (1 + ADICIONAL_HE_DOMINGO_FERIADO);
+      const valorExtras = valorHoraExtra * a.extras + valorHoraExtra100 * a.extras100;
       return {
         funcionarioId: f.id,
         nome: f.nome,
         cpf: f.cpf,
         cargo: f.cargo,
         salario: Number(salario.toFixed(2)),
+        cargaSemanal: cargaSemanal(f),
         cargaMensal,
         diasTrabalhados: a.dias,
         faltas: a.faltas,
         horasTrabalhadas: Number(a.horas.toFixed(2)),
-        horasExtras: Number(a.extras.toFixed(2)),
+        horasExtras: Number((a.extras + a.extras100).toFixed(2)),
+        horasExtras60: Number(a.extras.toFixed(2)),
+        horasExtras100: Number(a.extras100.toFixed(2)),
         valorHora: Number(valorHora.toFixed(2)),
-        valorHoraExtra: Number((valorHora * 1.5).toFixed(2)),
+        valorHoraExtra: Number(valorHoraExtra.toFixed(2)),
+        valorHoraExtra100: Number(valorHoraExtra100.toFixed(2)),
         valorExtras: Number(valorExtras.toFixed(2)),
         totalComExtras: Number((salario + valorExtras).toFixed(2)),
       };
@@ -521,10 +539,10 @@ export class RhService {
     };
     if (!verDinheiro) {
       // Horas e faltas ficam; o que deriva do salário sai nulo.
-      for (const l of linhas as Record<string, unknown>[]) for (const k of ['salario', 'valorHora', 'valorHoraExtra', 'valorExtras', 'totalComExtras']) l[k] = null;
+      for (const l of linhas as Record<string, unknown>[]) for (const k of ['salario', 'valorHora', 'valorHoraExtra', 'valorHoraExtra100', 'valorExtras', 'totalComExtras']) l[k] = null;
       return { mes, linhas, totais: { ...totais, valorExtras: null, folha: null }, semValores: true };
     }
-    return { mes, linhas, totais };
+    return { mes, linhas, totais, adicionalHE: ADICIONAL_HE * 100, adicionalHE100: ADICIONAL_HE_DOMINGO_FERIADO * 100 };
   }
 
   // ===== Férias / afastamentos =====

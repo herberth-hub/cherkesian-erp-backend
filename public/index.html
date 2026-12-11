@@ -15241,7 +15241,7 @@ async function viewRh(c){
     + panelTable(
       dono ? ['Nome','Cargo / Setor','Admissão','Salário','VT + VR','Jornada','Registros','Situação','Ações'] : ['Nome','Cargo / Setor','Admissão','Jornada','Registros','Situação','Ações'],
       (list||[]).map(f=>{
-        const jornada=Number(f.jornadaDiaria||8)+'h/dia · '+(f.diasSemana||5)+'d';
+        const jornada=Number(f.jornadaDiaria||8)+'h/dia'+(f.jornadaSexta!=null&&Number(f.jornadaSexta)!==Number(f.jornadaDiaria||8)?' · sexta '+Number(f.jornadaSexta)+'h':'')+' · '+(f.diasSemana||5)+'d';
         const reg=f._count?f._count.pontos:0;
         const vtM=rhVtMes(f), vrM=rhVrMes(f), vales=vtM+vrM, cv=f.__vale;
         const det=(rot,modo,dia,tot)=>!tot&&!modo?'':rot+' '+(modo==='dia'?((cv?cv.dias:0)+' × '+money(dia)):money(tot));
@@ -15279,7 +15279,9 @@ async function formFuncionario(id){
       <div class="grid2">${nf('fu_sal','Salário mensal (R$)','salario')}${nf('fu_adt','Adiantamento dia 20 (R$)','adiantamento','vazio = 40% do salário')}</div>
       <div class="grid3">${nf('fu_vtd','VT por dia trabalhado (R$)','valeTransporteDia','ex.: 24,40')}${nf('fu_vrd','VR por dia trabalhado (R$)','valeRefeicaoDia','ex.: 18,00')}${nf('fu_vt','VT mensal fixo (R$)','valeTransporte','só se não for por dia')}</div>
       <div class="muted" style="font-size:11px;margin-top:-2px">Por dia: o sistema multiplica pelos dias de expediente do mês (seg–sex, sem feriado, férias coletivas e afastamentos). Deixe em branco quem não recebe.</div></div>`; })():''}
-    <div class="grid3">${field('fu_jor','Jornada (h/dia)','type="number" step="0.5" min="0" value="'+(f?Number(f.jornadaDiaria||8):8)+'"')}${field('fu_dias','Dias/semana','type="number" step="1" min="1" max="7" value="'+(f?(f.diasSemana||5):5)+'"')}${field('fu_dem','Demissão','type="date" value="'+(f&&f.demissao?String(f.demissao).slice(0,10):'')+'"')}</div>
+    <div class="grid3">${field('fu_jor','Jornada seg–qui (h/dia)','type="number" step="0.5" min="0" value="'+(f?Number(f.jornadaDiaria||8):9)+'"')}${field('fu_sex','Jornada na sexta (h)','type="number" step="0.5" min="0" placeholder="igual aos outros dias" value="'+(f?(f.jornadaSexta!=null?Number(f.jornadaSexta):''):8)+'"')}${field('fu_dias','Dias/semana','type="number" step="1" min="1" max="7" value="'+(f?(f.diasSemana||5):5)+'"')}</div>
+    <div class="muted" style="font-size:11.5px;margin:-4px 0 8px">Expediente da empresa: 9 h de segunda a quinta e 8 h na sexta (44 h semanais). Hora extra a 60 %; domingo e feriado a 100 %.</div>
+    <div class="grid3">${field('fu_dem','Demissão','type="date" value="'+(f&&f.demissao?String(f.demissao).slice(0,10):'')+'"')}</div>
     <div class="grid2">${field('fu_banco','Banco','value="'+esc(g('banco'))+'"')}${field('fu_pix','Chave PIX','value="'+esc(g('pixChave'))+'"')}</div>
     <div class="mrow"><label class="fl">Observações</label><textarea id="fu_obs" class="inp" rows="2" style="resize:vertical">${esc(g('obs'))}</textarea></div>
     <label style="font-size:12.5px;cursor:pointer;display:block;margin-top:4px"><input type="checkbox" id="fu_ativo" ${(!f||f.ativo)?'checked':''}> Funcionário ativo</label>
@@ -15300,6 +15302,7 @@ async function saveFuncionario(id){
     const vrd=num('fu_vrd'); if(vrd!=null) body.valeRefeicaoDia=vrd;
   }
   const jor=num('fu_jor'); if(jor!=null) body.jornadaDiaria=jor;
+  const sex=num('fu_sex'); body.jornadaSexta=sex!=null?sex:null;
   const dias=num('fu_dias'); if(dias!=null) body.diasSemana=dias;
   Object.keys(body).forEach(k=>{ if(body[k]==='') delete body[k]; });
   try{ await api(id?('/rh/funcionarios/'+id):'/rh/funcionarios',{method:id?'PATCH':'POST',body}); closeModal(); toast('Funcionário salvo.','ok'); loadRoute(); }
@@ -15500,7 +15503,7 @@ async function rhFolha(mes){
     <td style="padding:4px 6px;text-align:center">${l.diasTrabalhados}</td>
     <td style="padding:4px 6px;text-align:center">${l.faltas||0}</td>
     <td style="padding:4px 6px;text-align:right">${l.horasTrabalhadas.toFixed(2)}h</td>
-    <td style="padding:4px 6px;text-align:right;color:#b5731a;font-weight:700">${l.horasExtras.toFixed(2)}h</td>
+    <td style="padding:4px 6px;text-align:right;color:#b5731a;font-weight:700">${l.horasExtras.toFixed(2)}h${l.horasExtras100>0?'<br><span class="muted" style="font-size:10.5px;font-weight:400">'+l.horasExtras100.toFixed(2)+'h a 100%</span>':''}</td>
     ${sv?'':`<td style="padding:4px 6px;text-align:right">${money(l.valorExtras)}</td>
     <td style="padding:4px 6px;text-align:right;font-weight:700">${money(l.totalComExtras)}</td>`}</tr>`).join('');
   openModal(`<h3>📊 Folha do mês</h3>
@@ -15509,6 +15512,7 @@ async function rhFolha(mes){
       <span class="muted" style="font-size:12px">${d.linhas?d.linhas.length:0} funcionário(s) · Extras: <b style="color:#b5731a">${(t.horasExtras||0).toFixed(2)}h</b>${sv?'':` (${money(t.valorExtras||0)}) · Folha: <b>${money(t.folha||0)}</b>`}</span>
       <button class="btn-sm" onclick="APP.rhFolhaCsv()">⬇ Baixar CSV (contabilidade)</button>
     </div>
+    <div class="muted" style="font-size:11.5px;margin:-4px 0 8px">Hora extra a ${d.adicionalHE||60}% (domingo e feriado a ${d.adicionalHE100||100}%)${sv?'':' · salário-hora = salário ÷ horas do mês (220 para 44 h semanais)'}.</div>
     <div class="panel" style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:12px"><thead><tr style="background:#faf6ea;color:#8a6d1e">
       <th style="padding:5px 6px;text-align:left">Funcionário</th>${sv?'':'<th style="padding:5px 6px;text-align:right">Salário</th>'}<th style="padding:5px 6px;text-align:center">Dias</th><th style="padding:5px 6px;text-align:center">Faltas</th><th style="padding:5px 6px;text-align:right">Horas</th><th style="padding:5px 6px;text-align:right">Extras</th>${sv?'':'<th style="padding:5px 6px;text-align:right">R$ Extras</th><th style="padding:5px 6px;text-align:right">Total</th>'}</tr></thead>
       <tbody>${rows||'<tr><td colspan=8 class="muted" style="padding:10px">Sem funcionários.</td></tr>'}</tbody></table></div>`, {wide:true});
@@ -15516,8 +15520,8 @@ async function rhFolha(mes){
 function rhFolhaCsv(){
   const d=window.__RH_FOLHA; if(!d){ return; }
   const sv=!!d.semValores;
-  const head=sv?['Funcionario','CPF','Cargo','Dias trabalhados','Faltas','Horas trabalhadas','Horas extras']:['Funcionario','CPF','Cargo','Salario','Dias trabalhados','Faltas','Horas trabalhadas','Horas extras','Valor hora','Valor hora extra','Valor extras','Total com extras'];
-  const linhas=(d.linhas||[]).map(l=>sv?[l.nome,l.cpf||'',l.cargo||'',l.diasTrabalhados,l.faltas||0,l.horasTrabalhadas,l.horasExtras]:[l.nome,l.cpf||'',l.cargo||'',l.salario,l.diasTrabalhados,l.faltas||0,l.horasTrabalhadas,l.horasExtras,l.valorHora,l.valorHoraExtra,l.valorExtras,l.totalComExtras]);
+  const head=sv?['Funcionario','CPF','Cargo','Dias trabalhados','Faltas','Horas trabalhadas','Horas extras','Horas extras 60%','Horas extras 100%']:['Funcionario','CPF','Cargo','Salario','Dias trabalhados','Faltas','Horas trabalhadas','Horas extras','Horas extras 60%','Horas extras 100%','Valor hora','Valor hora extra 60%','Valor hora extra 100%','Valor extras','Total com extras'];
+  const linhas=(d.linhas||[]).map(l=>sv?[l.nome,l.cpf||'',l.cargo||'',l.diasTrabalhados,l.faltas||0,l.horasTrabalhadas,l.horasExtras,l.horasExtras60,l.horasExtras100]:[l.nome,l.cpf||'',l.cargo||'',l.salario,l.diasTrabalhados,l.faltas||0,l.horasTrabalhadas,l.horasExtras,l.horasExtras60,l.horasExtras100,l.valorHora,l.valorHoraExtra,l.valorHoraExtra100,l.valorExtras,l.totalComExtras]);
   const esc2=v=>{ const s=String(v==null?'':v); return /[";\n]/.test(s)?('"'+s.replace(/"/g,'""')+'"'):s; };
   const csv=[head.join(';')].concat(linhas.map(r=>r.map(esc2).join(';'))).join('\n');
   rhBaixarCsv('folha_ponto_'+(d.mes||'mes')+'.csv', csv);

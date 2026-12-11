@@ -10,6 +10,8 @@ export class CreateFuncionarioDto {
   @IsOptional() @IsString() @MaxLength(30) demissao?: string;
   @IsOptional() @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) salario?: number;
   @IsOptional() @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) jornadaDiaria?: number;
+  /** Horas na sexta-feira quando diferem de segunda a quinta; null limpa (volta a ser igual). */
+  @IsOptional() @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) jornadaSexta?: number | null;
   @IsOptional() @IsInt() @Min(1) diasSemana?: number;
   @IsOptional() @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) valeTransporte?: number;
   @IsOptional() @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) valeRefeicao?: number;
