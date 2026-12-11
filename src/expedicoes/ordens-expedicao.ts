@@ -46,6 +46,8 @@ export type OrdemExpedicao = {
   /** Padrão de entrega/etiquetagem do pedido (mesmo JSON que a conferência mostra). */
   instrucoesEntrega: unknown;
   itens: ItemOrdem[];
+  /** Peças que faltam no ESTOQUE para terminar a conferência (ver falta-estoque.ts). */
+  faltaEstoque?: import('./falta-estoque').FaltaEstoque | null;
 };
 
 type LinhaExpedicao = {

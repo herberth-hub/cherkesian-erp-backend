@@ -1,0 +1,662 @@
+import Anthropic from '@anthropic-ai/sdk';
+import { randomInt } from 'crypto';
+import { BadRequestException, Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { PrismaService } from '../prisma/prisma.service';
+import { AuthUser } from '../auth/auth.types';
+import { AgenteService, AnexoIn, Ferramenta } from '../agente/agente.service';
+import { ExpedicoesService } from '../expedicoes/expedicoes.service';
+import { perfilPodeAcessar, podeVerFinanceiro } from '../common/rbac/acesso.config';
+import { ACOES_ERP, ORDEM_PERSONAS, PERSONAS, PersonaId, agoraSP, partirMensagem, personaChamada, rotinasDaVez, textoTelegram } from './personas';
+import { TelegramBot, TgMessage, TgUpdate, segredoWebhook } from './telegram';
+import { VozEquipe } from './voz';
+
+/** Ferramentas que nunca rodam num GRUPO: o que aparece ali todo mundo do grupo lê. */
+const SO_NO_PRIVADO = new Set([
+  'listar_titulos_receber', 'listar_titulos_pagar', 'consultar_contas_bancarias', 'consultar_comissoes', 'consultar_rh', 'consultar_dashboard',
+]);
+
+const MAX_VOLTAS = 10;
+
+interface Contexto {
+  persona: PersonaId;
+  user: AuthUser;
+  chatId: string;
+  grupo: boolean;
+  /** Ações e cobranças feitas nesta rodada (vão para o histórico/auditoria). */
+  registro: string[];
+  /** Pedido chegou por áudio: a resposta sai falada (e também em texto). */
+  porVoz?: boolean;
+}
+
+/**
+ * EQUIPE VIRTUAL — agentes de IA trabalhando no grupo do Telegram.
+ *
+ * - Cada agente (personas.ts) tem seu robô no Telegram. Sem o robô dele, fala pelo
+ *   robô do Diretor com o nome na frente — dá para começar com um robô só.
+ * - Mensagens do GRUPO chegam pelo robô do Diretor (que precisa ver o grupo todo:
+ *   admin do grupo ou modo privacidade desligado). Quem responde é o agente
+ *   chamado pelo nome; sem nome, o Diretor — mas só se quem escreveu é o dono.
+ *   Conversa entre funcionários fica no histórico e não é respondida.
+ * - Quem fala precisa estar VINCULADO a um login do ERP (/vincular CÓDIGO). O agente
+ *   trabalha com as permissões desse login: nada além do que a pessoa faria no ERP.
+ * - Ações rodam na hora (autonomia dada pelo Herberth em 11/12/2026).
+ * - Rotinas de seg a sex: cobrança da PCP às 8h30 e 14h, resumo do Diretor às 17h30.
+ */
+@Injectable()
+export class EquipeService implements OnModuleInit, OnModuleDestroy {
+  private readonly logger = new Logger(EquipeService.name);
+  private readonly bots = new Map<PersonaId, TelegramBot>();
+  private readonly usernames: Partial<Record<PersonaId, string>> = {};
+  private readonly client: Anthropic | null;
+  private readonly model: string;
+  private readonly empresaId: number;
+  private readonly codigos = new Map<string, { usuarioId: number; expira: number }>();
+  private readonly vistos = new Set<string>();
+  private timer: NodeJS.Timeout | null = null;
+  private readonly voz = new VozEquipe();
+  /** Tarefas delegadas a partir de um áudio: quem executa também responde falando. */
+  private readonly tarefasPorVoz = new Set<number>();
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly config: ConfigService,
+    private readonly agente: AgenteService,
+    private readonly expedicoes: ExpedicoesService,
+  ) {
+    for (const id of ORDEM_PERSONAS) {
+      const tk = this.config.get<string>(PERSONAS[id].envToken);
+      if (tk) this.bots.set(id, new TelegramBot(tk.trim()));
+    }
+    const key = this.config.get<string>('ANTHROPIC_API_KEY');
+    this.client = key ? new Anthropic({ apiKey: key }) : null;
+    this.model = this.config.get<string>('EQUIPE_MODEL') || this.config.get<string>('AGENT_MODEL') || 'claude-opus-4-8';
+    this.empresaId = Number(this.config.get<string>('EQUIPE_EMPRESA_ID') || 1);
+  }
+
+  onModuleInit() {
+    if (!this.bots.has('diretor') || !this.client || this.config.get<string>('EQUIPE_ROTINAS') === 'off') return;
+    this.timer = setInterval(() => void this.rodarRotinas().catch((e) => this.logger.warn(`rotinas: ${(e as Error).message}`)), 60_000);
+    this.timer.unref?.();
+    void this.carregarUsernames();
+  }
+
+  onModuleDestroy() {
+    if (this.timer) clearInterval(this.timer);
+  }
+
+  // ===================== Configuração / status =====================
+
+  private async carregarUsernames() {
+    for (const [id, bot] of this.bots) {
+      if (this.usernames[id]) continue;
+      try { this.usernames[id] = (await bot.eu()).username; } catch (e) { this.logger.warn(`getMe ${id}: ${(e as Error).message}`); }
+    }
+  }
+
+  /** Robô que fala por um agente: o dele, ou o do Diretor com o nome na frente. */
+  private falaPor(persona: PersonaId): { bot: TelegramBot; prefixo: string } | null {
+    const proprio = this.bots.get(persona);
+    if (proprio) return { bot: proprio, prefixo: '' };
+    const dir = this.bots.get('diretor');
+    return dir ? { bot: dir, prefixo: `[${PERSONAS[persona].apelido} · ${PERSONAS[persona].cargo.split(' — ')[0]}]\n` } : null;
+  }
+
+  async status(user: AuthUser) {
+    await this.carregarUsernames();
+    const grupo = await this.prisma.equipeVinculo.findFirst({ where: { empresaId: this.empresaId, tipo: 'grupo', ativo: true } });
+    const meu = await this.prisma.equipeVinculo.findFirst({ where: { empresaId: this.empresaId, tipo: 'usuario', usuarioId: Number(user.sub), ativo: true } });
+    const vinculados = user.acesso === 'total'
+      ? await this.prisma.equipeVinculo.findMany({ where: { empresaId: this.empresaId, tipo: 'usuario', ativo: true }, orderBy: { id: 'asc' } })
+      : [];
+    const usuarios = vinculados.length
+      ? new Map((await this.prisma.usuario.findMany({ where: { id: { in: vinculados.map((v) => v.usuarioId!).filter(Boolean) } }, select: { id: true, nome: true, usuario: true, acesso: true } })).map((u) => [u.id, u]))
+      : new Map();
+    return {
+      iaConfigurada: !!this.client,
+      vozConfigurada: this.voz.configurada,
+      agentes: ORDEM_PERSONAS.map((id) => ({
+        id, nome: PERSONAS[id].nome, apelido: PERSONAS[id].apelido, cargo: PERSONAS[id].cargo,
+        robo: this.bots.has(id), username: this.usernames[id] ?? null, envToken: PERSONAS[id].envToken,
+      })),
+      grupo: grupo ? { nome: grupo.nome, desde: grupo.criadoEm } : null,
+      meuVinculo: meu ? { username: meu.username, nome: meu.nome, desde: meu.criadoEm } : null,
+      vinculados: vinculados.map((v) => {
+        const u = usuarios.get(v.usuarioId);
+        return { id: v.id, telegram: v.username ? '@' + v.username : v.nome, nome: u?.nome ?? '—', login: u?.usuario ?? '—', perfil: u?.acesso ?? '—' };
+      }),
+      rotinas: this.timer ? 'ligadas' : 'desligadas',
+    };
+  }
+
+  /** Código de 6 dígitos (15 min) para a pessoa mandar ao robô: /vincular 123456. */
+  gerarCodigo(user: AuthUser) {
+    for (const [c, v] of this.codigos) if (v.expira < Date.now() || v.usuarioId === Number(user.sub)) this.codigos.delete(c);
+    let codigo = '';
+    do codigo = String(randomInt(100000, 1000000)); while (this.codigos.has(codigo));
+    this.codigos.set(codigo, { usuarioId: Number(user.sub), expira: Date.now() + 15 * 60_000 });
+    return { codigo, validoAte: new Date(Date.now() + 15 * 60_000), robo: this.usernames.diretor ?? null };
+  }
+
+  /** Aponta o webhook de cada robô para este servidor. */
+  async configurarWebhooks() {
+    const base = (this.config.get<string>('EQUIPE_URL_PUBLICA') || this.config.get<string>('RENDER_EXTERNAL_URL') || '').replace(/\/+$/, '');
+    if (!base) throw new BadRequestException('Defina EQUIPE_URL_PUBLICA (ou rode no Render, que informa RENDER_EXTERNAL_URL).');
+    if (!this.bots.size) throw new BadRequestException('Nenhum robô configurado. Cadastre ao menos TELEGRAM_BOT_DIRETOR no Render.');
+    const out: Array<{ agente: string; ok: boolean; username?: string; erro?: string }> = [];
+    for (const [id, bot] of this.bots) {
+      try {
+        await bot.configurarWebhook(`${base}/api/v1/equipe/telegram/${id}`);
+        this.usernames[id] = (await bot.eu()).username;
+        out.push({ agente: id, ok: true, username: this.usernames[id] });
+      } catch (e) {
+        out.push({ agente: id, ok: false, erro: (e as Error).message });
+      }
+    }
+    return out;
+  }
+
+  async tarefas(user: AuthUser, status?: string) {
+    const where: Record<string, unknown> = { empresaId: this.empresaId };
+    if (status) where.status = status;
+    if (user.acesso !== 'total') where.responsavelId = Number(user.sub);
+    const ts = await this.prisma.equipeTarefa.findMany({ where, orderBy: [{ status: 'asc' }, { id: 'desc' }], take: 200 });
+    return this.comNomes(ts);
+  }
+
+  private async comNomes<T extends { responsavelId: number | null; solicitanteId: number | null }>(ts: T[]) {
+    const ids = [...new Set(ts.flatMap((t) => [t.responsavelId, t.solicitanteId]).filter((x): x is number => !!x))];
+    const us = ids.length ? await this.prisma.usuario.findMany({ where: { id: { in: ids } }, select: { id: true, nome: true } }) : [];
+    const nome = new Map(us.map((u) => [u.id, u.nome]));
+    return ts.map((t) => ({
+      ...t,
+      agenteNome: (t as unknown as { agente?: PersonaId }).agente ? PERSONAS[(t as unknown as { agente: PersonaId }).agente]?.apelido ?? null : null,
+      responsavelNome: t.responsavelId ? nome.get(t.responsavelId) ?? null : null,
+      solicitanteNome: t.solicitanteId ? nome.get(t.solicitanteId) ?? null : null,
+    }));
+  }
+
+  // ===================== Webhook =====================
+
+  segredoValido(persona: string, segredo: string | undefined): boolean {
+    const bot = this.bots.get(persona as PersonaId);
+    const tk = bot ? this.config.get<string>(PERSONAS[persona as PersonaId].envToken)?.trim() : null;
+    return !!tk && !!segredo && segredo === segredoWebhook(tk);
+  }
+
+  /** Recebe a atualização e responde ao Telegram na hora; o trabalho segue em segundo plano. */
+  receber(persona: PersonaId, upd: TgUpdate) {
+    const chave = `${persona}:${upd.update_id}`;
+    if (this.vistos.has(chave)) return;
+    this.vistos.add(chave);
+    if (this.vistos.size > 2000) this.vistos.delete(this.vistos.values().next().value as string);
+    void this.processar(persona, upd).catch((e) => this.logger.error(`equipe: ${(e as Error).message}`));
+  }
+
+  private async processar(roboQueRecebeu: PersonaId, upd: TgUpdate) {
+    const msg = upd.message;
+    if (!msg || !msg.from || msg.from.is_bot) return;
+    const bot = this.bots.get(roboQueRecebeu)!;
+    const grupo = msg.chat.type === 'group' || msg.chat.type === 'supergroup';
+    const chatId = String(msg.chat.id);
+    let texto = (msg.text ?? msg.caption ?? '').trim();
+    const audioId = msg.voice?.file_id ?? msg.audio?.file_id ?? null;
+
+    // No grupo, só o robô do Diretor lê (ele vê tudo); os outros recebem só menções/respostas e repetiriam.
+    if (grupo && roboQueRecebeu !== 'diretor' && this.bots.has('diretor')) return;
+
+    // ----- comandos -----
+    const cmd = /^\/(\w+)(?:@\w+)?\s*(.*)$/s.exec(texto);
+    if (cmd) {
+      const nome = cmd[1].toLowerCase();
+      if (nome === 'vincular') return this.cmdVincular(bot, msg, cmd[2].trim());
+      if (nome === 'start' || nome === 'ajuda') return void bot.enviar(chatId, this.textoAjuda(grupo), msg.message_id);
+      if (nome === 'grupo') return this.cmdGrupo(bot, msg);
+    }
+
+    const pessoa = await this.pessoa(String(msg.from.id));
+    const grupoOk = grupo ? !!(await this.prisma.equipeVinculo.findFirst({ where: { empresaId: this.empresaId, tipo: 'grupo', telegramId: chatId, ativo: true } })) : true;
+    if (!grupoOk) return; // grupo que não é o da equipe: silêncio
+
+    // Áudio: transcreve ANTES de decidir quem responde ("Paty, ..." falado também chama a Paty).
+    let porVoz = false;
+    if (audioId && pessoa) {
+      if (!this.voz.configurada) {
+        const f = this.falaPor(grupo ? 'diretor' : roboQueRecebeu);
+        await f?.bot.enviar(chatId, f.prefixo + 'Ainda não consigo ouvir áudio: falta a chave da OpenAI (OPENAI_API_KEY) no servidor. Por enquanto, me escreva 🙏', msg.message_id);
+        return;
+      }
+      try {
+        const a = await bot.baixar(audioId);
+        const ouvido = await this.voz.transcrever(Buffer.from(a.base64, 'base64'), a.caminho.split('/').pop() || 'audio.ogg');
+        if (!ouvido) return;
+        texto = [ouvido, texto].filter(Boolean).join('\n');
+        porVoz = true;
+      } catch (e) {
+        this.logger.warn(`transcrição: ${(e as Error).message}`);
+        await bot.enviar(chatId, 'Não consegui ouvir esse áudio agora. Pode mandar de novo ou escrever?', msg.message_id);
+        return;
+      }
+    }
+
+    const chamada = personaChamada(texto, this.usernames)
+      ?? (msg.reply_to_message?.from?.is_bot ? this.personaDoRobo(msg.reply_to_message) : null);
+    const autorNome = pessoa?.nome ?? [msg.from.first_name, msg.from.last_name].filter(Boolean).join(' ');
+
+    if (!pessoa) {
+      if (!grupo || chamada) {
+        await bot.enviar(chatId, `Oi, ${msg.from.first_name ?? ''}! Ainda não sei quem você é no ERP. Abra o ERP › Equipe virtual, gere o seu código e me mande aqui: /vincular 123456`, msg.message_id);
+      }
+      return;
+    }
+
+    // Guarda a fala no histórico (contexto do grupo), respondida ou não.
+    if (texto) await this.guardar(chatId, autorNome, null, (porVoz ? '🎙️ ' : '') + texto);
+
+    let persona: PersonaId | null = grupo ? chamada : roboQueRecebeu;
+    if (grupo && !persona && pessoa.user.acesso === 'total') persona = 'diretor';
+    if (!persona) return; // conversa entre funcionários: só fica no histórico
+
+    const anexos = await this.anexosDaMensagem(bot, msg);
+    if (!texto && !anexos.length) return;
+    await this.responder(persona, pessoa.user, chatId, grupo, texto || 'Veja o arquivo anexo.', anexos, msg.message_id, porVoz);
+  }
+
+  private personaDoRobo(m: TgMessage): PersonaId | null {
+    const u = m.from?.username?.toLowerCase();
+    for (const id of ORDEM_PERSONAS) if (u && this.usernames[id]?.toLowerCase() === u) {
+      // Mensagem do robô do Diretor falando por outro agente: o prefixo diz quem era.
+      if (id === 'diretor') {
+        const p = /^\[(\S+)/.exec(m.text ?? '');
+        const alvo = p ? ORDEM_PERSONAS.find((x) => PERSONAS[x].apelido === p[1]) : null;
+        return alvo ?? 'diretor';
+      }
+      return id;
+    }
+    return null;
+  }
+
+  private textoAjuda(grupo: boolean) {
+    const nomes = ORDEM_PERSONAS.map((id) => `• ${PERSONAS[id].apelido} — ${PERSONAS[id].cargo}`).join('\n');
+    return [
+      'Equipe virtual do Grupo Cherkesian (assistentes de IA ligados ao ERP).',
+      nomes,
+      '',
+      'Para falar com alguém, comece pelo nome: "Paty, como está a expedição do PV116?"',
+      'Primeiro acesso: no ERP › Equipe virtual, gere o código e mande aqui /vincular 123456.',
+      grupo ? 'O dono registra este grupo como o da equipe com /grupo.' : '',
+    ].filter(Boolean).join('\n');
+  }
+
+  private async cmdVincular(bot: TelegramBot, msg: TgMessage, codigo: string) {
+    const chatId = String(msg.chat.id);
+    const c = this.codigos.get(codigo);
+    if (!c || c.expira < Date.now()) return void bot.enviar(chatId, 'Código inválido ou vencido. Gere outro no ERP › Equipe virtual (vale 15 minutos).', msg.message_id);
+    this.codigos.delete(codigo);
+    const u = await this.prisma.usuario.findUnique({ where: { id: c.usuarioId }, select: { id: true, nome: true, ativo: true } });
+    if (!u?.ativo) return void bot.enviar(chatId, 'Esse login está inativo no ERP.', msg.message_id);
+    const tid = String(msg.from!.id);
+    await this.prisma.equipeVinculo.upsert({
+      where: { empresaId_tipo_telegramId: { empresaId: this.empresaId, tipo: 'usuario', telegramId: tid } },
+      create: { empresaId: this.empresaId, tipo: 'usuario', telegramId: tid, usuarioId: u.id, username: msg.from!.username ?? null, nome: u.nome },
+      update: { usuarioId: u.id, username: msg.from!.username ?? null, nome: u.nome, ativo: true },
+    });
+    // Um login = um Telegram: vínculo antigo da mesma pessoa em outro aparelho sai.
+    await this.prisma.equipeVinculo.updateMany({ where: { empresaId: this.empresaId, tipo: 'usuario', usuarioId: u.id, telegramId: { not: tid } }, data: { ativo: false } });
+    await bot.enviar(chatId, `Pronto, ${u.nome.split(' ')[0]}! Agora a equipe sabe quem você é. ✅`, msg.message_id);
+  }
+
+  private async cmdGrupo(bot: TelegramBot, msg: TgMessage) {
+    const chatId = String(msg.chat.id);
+    if (msg.chat.type !== 'group' && msg.chat.type !== 'supergroup') return void bot.enviar(chatId, 'Mande /grupo dentro do grupo da equipe.', msg.message_id);
+    const p = await this.pessoa(String(msg.from!.id));
+    if (!p || p.user.acesso !== 'total') return void bot.enviar(chatId, 'Só o administrador do ERP (vinculado) pode registrar o grupo da equipe.', msg.message_id);
+    await this.prisma.equipeVinculo.updateMany({ where: { empresaId: this.empresaId, tipo: 'grupo', telegramId: { not: chatId } }, data: { ativo: false } });
+    await this.prisma.equipeVinculo.upsert({
+      where: { empresaId_tipo_telegramId: { empresaId: this.empresaId, tipo: 'grupo', telegramId: chatId } },
+      create: { empresaId: this.empresaId, tipo: 'grupo', telegramId: chatId, nome: msg.chat.title ?? null },
+      update: { ativo: true, nome: msg.chat.title ?? null },
+    });
+    const f = this.falaPor('diretor')!;
+    await f.bot.enviar(chatId, 'Grupo registrado. Daqui em diante a equipe trabalha e cobra por aqui. Bom trabalho a todos! — Ricardo');
+  }
+
+  private async pessoa(telegramId: string): Promise<{ user: AuthUser; nome: string; username: string | null } | null> {
+    const v = await this.prisma.equipeVinculo.findFirst({ where: { empresaId: this.empresaId, tipo: 'usuario', telegramId, ativo: true } });
+    if (!v?.usuarioId) return null;
+    const u = await this.prisma.usuario.findUnique({ where: { id: v.usuarioId }, select: { id: true, usuario: true, nome: true, acesso: true, empresaId: true, ativo: true } });
+    if (!u || !u.ativo) return null;
+    return { user: { sub: u.id, usuario: u.usuario, nome: u.nome, acesso: u.acesso, empresaId: u.empresaId }, nome: u.nome, username: v.username };
+  }
+
+  private async anexosDaMensagem(bot: TelegramBot, msg: TgMessage): Promise<AnexoIn[]> {
+    try {
+      if (msg.photo?.length) {
+        const maior = msg.photo[msg.photo.length - 1];
+        const f = await bot.baixar(maior.file_id);
+        return [{ nome: 'foto.jpg', mediaType: 'image/jpeg', data: f.base64 }];
+      }
+      if (msg.document) {
+        const f = await bot.baixar(msg.document.file_id);
+        return [{ nome: msg.document.file_name ?? f.caminho.split('/').pop() ?? 'arquivo', mediaType: msg.document.mime_type ?? 'application/octet-stream', data: f.base64 }];
+      }
+    } catch (e) {
+      this.logger.warn(`anexo: ${(e as Error).message}`);
+    }
+    return [];
+  }
+
+  private async guardar(chatId: string, autor: string, agente: PersonaId | null, texto: string, chave?: string) {
+    await this.prisma.equipeMensagem.create({ data: { empresaId: this.empresaId, chatId, autor, agente, texto: texto.slice(0, 8000), chave } });
+  }
+
+  // ===================== O agente trabalhando =====================
+
+  private async responder(persona: PersonaId, user: AuthUser, chatId: string, grupo: boolean, texto: string, anexos: AnexoIn[], responderA?: number, porVoz = false) {
+    const f = this.falaPor(persona);
+    if (!f) return;
+    if (!this.client) return void f.bot.enviar(chatId, 'A IA da equipe está sem chave (ANTHROPIC_API_KEY). Avise o administrador.', responderA);
+    await (porVoz ? f.bot.gravando(chatId) : f.bot.digitando(chatId));
+    const resposta = await this.rodarAgente({ persona, user, chatId, grupo, registro: [], porVoz }, texto, anexos);
+    await this.postar(persona, chatId, resposta, responderA, porVoz);
+  }
+
+  /** Manda a fala do agente ao chat (em pedaços se for longa) e guarda no histórico. */
+  async postar(persona: PersonaId, chatId: string, texto: string, responderA?: number, porVoz = false) {
+    const f = this.falaPor(persona);
+    if (!f || !texto.trim()) return;
+    const limpo = textoTelegram(texto);
+    if (porVoz && this.voz.configurada) {
+      try {
+        const audio = await this.voz.falar(limpo, persona);
+        const cabe = (f.prefixo + limpo).length <= 1000;
+        await f.bot.enviarVoz(chatId, audio, cabe ? f.prefixo + limpo : f.prefixo.trim() || undefined, responderA);
+        if (!cabe) for (const p of partirMensagem(limpo)) await f.bot.enviar(chatId, p);
+        await this.guardar(chatId, PERSONAS[persona].apelido, persona, '🔊 ' + limpo);
+        return;
+      } catch (e) {
+        this.logger.warn(`voz (${persona}): ${(e as Error).message}`); // cai para o texto
+      }
+    }
+    const partes = partirMensagem(f.prefixo + limpo);
+    for (let i = 0; i < partes.length; i++) await f.bot.enviar(chatId, partes[i], i === 0 ? responderA : undefined);
+    await this.guardar(chatId, PERSONAS[persona].apelido, persona, limpo);
+  }
+
+  /** Ciclo de ferramentas do Claude para um agente. Devolve o texto final. */
+  async rodarAgente(ctx: Contexto, entrada: string, anexos: AnexoIn[] = []): Promise<string> {
+    if (!this.client) return 'IA sem chave configurada.';
+    const ferramentas = this.ferramentasDo(ctx);
+    const blocos = anexos.length ? await this.agente.blocosAnexos(anexos) : [];
+    const messages: Anthropic.MessageParam[] = [
+      { role: 'user', content: blocos.length ? [{ type: 'text', text: entrada }, ...blocos] : entrada },
+    ];
+    const system = await this.systemPrompt(ctx, ferramentas);
+    try {
+      for (let i = 0; i < MAX_VOLTAS; i++) {
+        const resp = await this.client.messages.create({
+          model: this.model,
+          max_tokens: 3000,
+          system,
+          tools: ferramentas.map((x) => x.def),
+          messages,
+        });
+        if (resp.stop_reason !== 'tool_use') {
+          const txt = resp.content.filter((b): b is Anthropic.TextBlock => b.type === 'text').map((b) => b.text).join('\n').trim();
+          if (ctx.registro.length) await this.guardar(ctx.chatId, `${PERSONAS[ctx.persona].apelido} (ações)`, ctx.persona, ctx.registro.join('\n'));
+          return txt || 'Feito.';
+        }
+        messages.push({ role: 'assistant', content: resp.content });
+        const resultados: Anthropic.ToolResultBlockParam[] = [];
+        for (const b of resp.content) {
+          if (b.type !== 'tool_use') continue;
+          const fer = ferramentas.find((x) => x.def.name === b.name);
+          let saida: unknown;
+          try {
+            saida = fer ? await fer.run(ctx.user.empresaId, (b.input ?? {}) as Record<string, unknown>) : { erro: 'Ferramenta indisponível.' };
+            const s = saida as { executado?: boolean; acao?: string; resumo?: string };
+            if (s?.executado) ctx.registro.push(`✔ ${s.acao ?? b.name}: ${s.resumo ?? ''}`);
+          } catch (e) {
+            saida = { erro: e instanceof Error ? e.message : 'Falha.' };
+          }
+          resultados.push({ type: 'tool_result', tool_use_id: b.id, content: JSON.stringify(saida).slice(0, 14000) });
+        }
+        messages.push({ role: 'user', content: resultados });
+      }
+      return 'Essa ficou grande demais para eu resolver de uma vez. Pode quebrar em partes?';
+    } catch (e) {
+      this.logger.error(`IA (${ctx.persona}): ${(e as Error).message}`);
+      return 'Tive um problema para falar com a IA agora. Tenta de novo em instantes, por favor.';
+    }
+  }
+
+  private ferramentasDo(ctx: Contexto): Ferramenta[] {
+    const p = PERSONAS[ctx.persona];
+    const verFin = podeVerFinanceiro(ctx.user);
+    const doErp = this.agente.ferramentasAutonomas(ctx.user)
+      .filter((f) => f.areas.some((a) => p.areas.includes(a)))
+      .filter((f) => verFin || !f.areas.every((a) => a === 'receber' || a === 'pagar'))
+      .filter((f) => !ACOES_ERP.has(f.def.name) || p.acoes.includes(f.def.name))
+      .filter((f) => !ctx.grupo || !SO_NO_PRIVADO.has(f.def.name))
+      .map((f) => ({ ...f, def: { ...f.def, description: String(f.def.description ?? '').replace(/^PROPÕE /, 'EXECUTA NA HORA (definitivo): ') } }));
+    return [...doErp, ...this.ferramentasDaEquipe(ctx)];
+  }
+
+  private ferramentasDaEquipe(ctx: Contexto): Ferramenta[] {
+    const lista: Ferramenta[] = [];
+    const sempre = ['dashboard'] as Ferramenta['areas'];
+    if (ctx.persona === 'diretor') {
+      lista.push({
+        areas: sempre,
+        def: {
+          name: 'delegar',
+          description: 'Delega uma tarefa a um agente da equipe (pcp = Paty, engenharia = Eduardo, atendente = Júlia). Ele executa em seguida e responde no chat com o resultado. Use para trabalho da área dele ou que leve mais de uma consulta.',
+          input_schema: { type: 'object', properties: {
+            agente: { type: 'string', enum: ['pcp', 'engenharia', 'atendente'] },
+            titulo: { type: 'string', description: 'Resumo curto da tarefa.' },
+            instrucao: { type: 'string', description: 'O que exatamente fazer, com números de pedido/OP e o que devolver.' },
+            prazo: { type: 'string', description: 'AAAA-MM-DD (opcional).' },
+          }, required: ['agente', 'titulo', 'instrucao'] },
+        },
+        run: async (_e, input) => {
+          const agente = String(input.agente) as PersonaId;
+          if (!['pcp', 'engenharia', 'atendente'].includes(agente)) return { erro: 'Agente inválido.' };
+          const t = await this.prisma.equipeTarefa.create({ data: {
+            empresaId: this.empresaId, titulo: String(input.titulo).slice(0, 200), descricao: String(input.instrucao).slice(0, 4000), agente,
+            criadaPor: 'diretor', solicitanteId: Number(ctx.user.sub), chatId: ctx.chatId, prazo: this.data(input.prazo),
+          } });
+          ctx.registro.push(`➜ Tarefa #${t.id} para ${PERSONAS[agente].apelido}: ${t.titulo}`);
+          if (ctx.porVoz) this.tarefasPorVoz.add(t.id);
+          setTimeout(() => void this.executarTarefa(t.id).catch((e) => this.logger.error(`tarefa ${t.id}: ${(e as Error).message}`)), 1500);
+          return { ok: true, tarefa: t.id, agente: PERSONAS[agente].apelido, obs: 'Ela/ele já vai começar e responde no chat. Não repita o trabalho.' };
+        },
+      });
+    }
+    lista.push(
+      {
+        areas: sempre,
+        def: {
+          name: 'listar_tarefas',
+          description: 'Tarefas da equipe e cobranças a funcionários: número, título, agente ou funcionário responsável, status, prazo e resultado. Padrão: as abertas.',
+          input_schema: { type: 'object', properties: { status: { type: 'string', enum: ['aberta', 'em_andamento', 'concluida', 'cancelada', 'todas'] } } },
+        },
+        run: async (_e, input) => {
+          const st = String(input.status || '');
+          const ts = await this.prisma.equipeTarefa.findMany({
+            where: { empresaId: this.empresaId, ...(st === 'todas' ? {} : st ? { status: st } : { status: { in: ['aberta', 'em_andamento'] } }) },
+            orderBy: { id: 'desc' }, take: 60,
+          });
+          return (await this.comNomes(ts)).map((t) => ({
+            id: t.id, titulo: t.titulo, agente: t.agenteNome, funcionario: t.responsavelNome, status: t.status,
+            prazo: t.prazo?.toISOString().slice(0, 10) ?? null, vencida: !!t.prazo && t.prazo < new Date() && t.status !== 'concluida',
+            criada: t.criadoEm.toISOString().slice(0, 16), ultimaCobranca: t.ultimaCobranca?.toISOString().slice(0, 16) ?? null,
+            resultado: t.resultado?.slice(0, 300) ?? null,
+          }));
+        },
+      },
+      {
+        areas: sempre,
+        def: {
+          name: 'atualizar_tarefa',
+          description: 'Muda o status de uma tarefa (ex.: funcionário avisou que fez → concluida) e registra o resultado.',
+          input_schema: { type: 'object', properties: { id: { type: 'integer' }, status: { type: 'string', enum: ['aberta', 'em_andamento', 'concluida', 'cancelada'] }, resultado: { type: 'string' } }, required: ['id', 'status'] },
+        },
+        run: async (_e, input) => {
+          const t = await this.prisma.equipeTarefa.findFirst({ where: { id: Number(input.id), empresaId: this.empresaId } });
+          if (!t) return { erro: 'Tarefa não encontrada.' };
+          const status = String(input.status);
+          await this.prisma.equipeTarefa.update({ where: { id: t.id }, data: { status, resultado: input.resultado ? String(input.resultado).slice(0, 4000) : t.resultado, concluidaEm: status === 'concluida' ? new Date() : null } });
+          ctx.registro.push(`✎ Tarefa #${t.id} → ${status}`);
+          return { ok: true };
+        },
+      },
+      {
+        areas: sempre,
+        def: {
+          name: 'cobrar_funcionario',
+          description: 'Cobra um FUNCIONÁRIO da empresa no grupo da equipe (marca a pessoa) e registra a cobrança como tarefa dele. Use só para pendência concreta: o que falta, de qual pedido/OP/OC e até quando. Se já houver tarefa aberta igual, ela é recobrada (não duplica).',
+          input_schema: { type: 'object', properties: {
+            funcionario: { type: 'string', description: 'Nome ou login do ERP.' },
+            titulo: { type: 'string', description: 'Resumo curto (ex.: "Separar PV116 parcial").' },
+            mensagem: { type: 'string', description: 'O texto da cobrança, educado e direto.' },
+            prazo: { type: 'string', description: 'AAAA-MM-DD (opcional).' },
+          }, required: ['funcionario', 'titulo', 'mensagem'] },
+        },
+        run: async (_e, input) => this.cobrar(ctx, String(input.funcionario), String(input.titulo), String(input.mensagem), this.data(input.prazo)),
+      },
+    );
+    if (perfilPodeAcessar(ctx.user.acesso, 'expedicao') && PERSONAS[ctx.persona].areas.includes('expedicao')) {
+      lista.push({
+        areas: ['expedicao'],
+        def: {
+          name: 'ordens_expedicao',
+          description: 'Ordens de expedição ABERTAS (o que foi mandado para a expedição e ainda não saiu): situação (nova / em conferência / falta registrar a saída), peças conferidas, dias no setor e o que FALTA NO ESTOQUE para terminar.',
+          input_schema: { type: 'object', properties: {} },
+        },
+        run: async (empresaId) => (await this.expedicoes.ordens(empresaId)).map((o) => ({
+          ordem: o.numero, pedido: o.pedidoNumero, cliente: o.clienteNome, situacao: o.situacao, pecas: o.pecas, conferidas: o.pecasConferidas,
+          diasNoSetor: o.diasNoSetor, prazoEntrega: o.prazoEntrega ? new Date(o.prazoEntrega).toISOString().slice(0, 10) : null, nf: o.nf,
+          faltaNoEstoque: o.faltaEstoque?.pecas ?? null,
+          faltas: o.faltaEstoque?.linhas?.slice(0, 6).map((l) => `${l.falta} ${l.descricao}${l.cor ? ' ' + l.cor : ''}${l.tamanho ? ' ' + l.tamanho : ''}`) ?? [],
+        })),
+      });
+    }
+    return lista;
+  }
+
+  private data(v: unknown): Date | null {
+    const s = String(v ?? '').trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return null;
+    return new Date(s + 'T20:00:00-03:00');
+  }
+
+  private async cobrar(ctx: Contexto, quem: string, titulo: string, mensagem: string, prazo: Date | null) {
+    const grupo = await this.prisma.equipeVinculo.findFirst({ where: { empresaId: this.empresaId, tipo: 'grupo', ativo: true } });
+    if (!grupo) return { erro: 'Ainda não há grupo da equipe registrado (/grupo).' };
+    const q = quem.trim();
+    const us = await this.prisma.usuario.findMany({
+      where: { empresaId: this.empresaId, ativo: true, OR: [{ usuario: { equals: q, mode: 'insensitive' } }, { nome: { contains: q, mode: 'insensitive' } }] },
+      select: { id: true, nome: true }, take: 3,
+    });
+    if (!us.length) return { erro: `Não achei o funcionário "${q}" entre os usuários ativos do ERP.` };
+    if (us.length > 1) return { erro: `"${q}" é ambíguo: ${us.map((u) => u.nome).join(', ')}. Diga qual.` };
+    const u = us[0];
+    const v = await this.prisma.equipeVinculo.findFirst({ where: { empresaId: this.empresaId, tipo: 'usuario', usuarioId: u.id, ativo: true } });
+    const existente = await this.prisma.equipeTarefa.findFirst({ where: { empresaId: this.empresaId, responsavelId: u.id, status: { in: ['aberta', 'em_andamento'] }, titulo: { equals: titulo, mode: 'insensitive' } } });
+    const t = existente
+      ? await this.prisma.equipeTarefa.update({ where: { id: existente.id }, data: { ultimaCobranca: new Date(), descricao: mensagem.slice(0, 4000), prazo: prazo ?? existente.prazo } })
+      : await this.prisma.equipeTarefa.create({ data: {
+          empresaId: this.empresaId, titulo: titulo.slice(0, 200), descricao: mensagem.slice(0, 4000), responsavelId: u.id,
+          criadaPor: ctx.persona, solicitanteId: Number(ctx.user.sub), chatId: grupo.telegramId, prazo, ultimaCobranca: new Date(),
+        } });
+    const marca = v?.username ? '@' + v.username : u.nome.split(' ')[0];
+    await this.postar(ctx.persona, grupo.telegramId, `${marca}, ${mensagem}${prazo ? `\nPrazo: ${prazo.toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' })}` : ''}\n(tarefa #${t.id} — me avise aqui quando fizer)`);
+    ctx.registro.push(`📣 Cobrou ${u.nome}: ${titulo} (#${t.id})`);
+    return { ok: true, tarefa: t.id, recobranca: !!existente, funcionarioVinculadoNoTelegram: !!v };
+  }
+
+  /** Executa uma tarefa delegada pelo Diretor e responde no chat de origem. */
+  async executarTarefa(id: number) {
+    const t = await this.prisma.equipeTarefa.findUnique({ where: { id } });
+    if (!t || !t.agente || t.status !== 'aberta' || !t.chatId) return;
+    const u = t.solicitanteId ? await this.prisma.usuario.findUnique({ where: { id: t.solicitanteId }, select: { id: true, usuario: true, nome: true, acesso: true, empresaId: true, ativo: true } }) : null;
+    if (!u) return;
+    await this.prisma.equipeTarefa.update({ where: { id }, data: { status: 'em_andamento' } });
+    const persona = t.agente as PersonaId;
+    const grupo = !t.chatId.startsWith('-') ? false : true;
+    const porVoz = this.tarefasPorVoz.delete(id);
+    const ctx: Contexto = { persona, user: { sub: u.id, usuario: u.usuario, nome: u.nome, acesso: u.acesso, empresaId: u.empresaId }, chatId: t.chatId, grupo, registro: [], porVoz };
+    const f = this.falaPor(persona);
+    await f?.bot.digitando(t.chatId);
+    const resposta = await this.rodarAgente(ctx,
+      `TAREFA #${t.id} delegada pelo Ricardo (Diretor), a pedido de ${u.nome}:\n${t.titulo}\n\n${t.descricao ?? ''}${t.prazo ? `\nPrazo: ${t.prazo.toISOString().slice(0, 10)}` : ''}\n\nFaça o trabalho agora com as ferramentas e responda no chat com o resultado (curto, com números). Se depender de alguém da fábrica, use cobrar_funcionario.`);
+    await this.prisma.equipeTarefa.update({ where: { id }, data: { status: 'concluida', resultado: resposta.slice(0, 4000), concluidaEm: new Date() } });
+    await this.postar(persona, t.chatId, resposta, undefined, porVoz);
+  }
+
+  // ===================== Rotinas =====================
+
+  async rodarRotinas(agora = new Date()) {
+    const devidas = rotinasDaVez(agora);
+    if (!devidas.length) return;
+    const grupo = await this.prisma.equipeVinculo.findFirst({ where: { empresaId: this.empresaId, tipo: 'grupo', ativo: true } });
+    if (!grupo) return;
+    const login = this.config.get<string>('EQUIPE_USUARIO_ROTINA') || 'agente';
+    const u = await this.prisma.usuario.findFirst({ where: { usuario: login, ativo: true }, select: { id: true, usuario: true, nome: true, acesso: true, empresaId: true, ativo: true } });
+    if (!u) return;
+    const hoje = agoraSP(agora).data;
+    for (const r of devidas) {
+      const chave = `rotina:${r.chave}:${hoje}`;
+      try {
+        await this.guardar(grupo.telegramId, 'rotina', r.persona, `(rotina ${r.chave})`, chave);
+      } catch {
+        continue; // já rodou hoje (chave única)
+      }
+      const ctx: Contexto = { persona: r.persona, user: { sub: u.id, usuario: u.usuario, nome: u.nome, acesso: u.acesso, empresaId: u.empresaId }, chatId: grupo.telegramId, grupo: true, registro: [] };
+      const resposta = await this.rodarAgente(ctx, r.prompt);
+      await this.postar(r.persona, grupo.telegramId, resposta);
+    }
+  }
+
+  // ===================== Instruções do agente =====================
+
+  private async systemPrompt(ctx: Contexto, ferramentas: Ferramenta[]): Promise<string> {
+    const p = PERSONAS[ctx.persona];
+    const a = agoraSP();
+    const colegas = ORDEM_PERSONAS.filter((id) => id !== ctx.persona).map((id) => `- ${PERSONAS[id].apelido} (${PERSONAS[id].nome}), ${PERSONAS[id].cargo}: ${PERSONAS[id].cuida}`).join('\n');
+    const vinc = await this.prisma.equipeVinculo.findMany({ where: { empresaId: this.empresaId, tipo: 'usuario', ativo: true } });
+    const us = vinc.length ? await this.prisma.usuario.findMany({ where: { id: { in: vinc.map((v) => v.usuarioId!).filter(Boolean) } }, select: { id: true, nome: true, usuario: true, acesso: true, cargo: true, setor: true } }) : [];
+    const pessoas = us.map((u) => `- ${u.nome} (login ${u.usuario}, perfil ${u.acesso}${u.cargo ? ', ' + u.cargo : ''}${u.setor ? ', ' + u.setor : ''})`).join('\n');
+    const hist = await this.prisma.equipeMensagem.findMany({ where: { chatId: ctx.chatId, chave: null }, orderBy: { id: 'desc' }, take: 18 });
+    const conversa = hist.reverse().map((m) => `[${new Date(m.criadoEm.getTime() - 3 * 3600_000).toISOString().slice(11, 16)}] ${m.autor}: ${m.texto.slice(0, 600)}`).join('\n');
+    return [
+      `Você é ${p.nome} ("${p.apelido}"), ${p.cargo} do Grupo Cherkesian — fábrica de uniformes profissionais (empresas: Cherkesian Têxtil, HC Quality e Yerevan Confecções). O dono é o Herberth Cherkesian.`,
+      `Você faz parte da EQUIPE VIRTUAL do Herberth: assistentes de IA ligados ao ERP que trabalham por ele num grupo do Telegram. Fale como uma pessoa de verdade da empresa, com naturalidade — mas se alguém perguntar, diga com tranquilidade que é um assistente virtual.`,
+      `Seu jeito: ${p.jeito}`,
+      `Você cuida de: ${p.cuida}`,
+      '',
+      'Colegas da equipe virtual:', colegas,
+      '',
+      'Pessoas da empresa que estão no Telegram:', pessoas || '(ninguém vinculado ainda)',
+      '',
+      `Agora: ${a.data.split('-').reverse().join('/')} ${String(a.hora).padStart(2, '0')}:${String(a.minuto).padStart(2, '0')} (horário de Brasília).`,
+      `Quem está falando com você: ${ctx.user.nome} (login ${ctx.user.usuario}, perfil ${ctx.user.acesso}). Você trabalha com as permissões DESTA pessoa.`,
+      ctx.grupo
+        ? 'Você está no GRUPO da equipe: todos leem. Nunca traga aqui valores a receber/pagar, saldo, comissões, salários, custo de peça ou dados bancários — diga que manda no privado.'
+        : 'Você está numa conversa PRIVADA.',
+      '',
+      'Regras de trabalho:',
+      '- Português do Brasil. Mensagens curtas, como no WhatsApp: sem tabelas, sem markdown, sem títulos. Listas só com • quando ajudar.',
+      ctx.porVoz ? '- O pedido veio por ÁUDIO e a sua resposta vai ser FALADA (o texto vai junto). Escreva como quem fala: frases curtas e naturais, sem listas e sem símbolos, no máximo uns 40 segundos de fala.' : '',
+      '- NUNCA invente números, prazos, preços, pesos, nomes ou status: consulte as ferramentas. Se o ERP não tem o dado, diga que não tem.',
+      '- AUTONOMIA: suas ferramentas de ação EXECUTAM NA HORA e são definitivas. Execute quando o pedido estiver claro e os dados completos; se faltar algo essencial (cliente, item, quantidade, preço), faça UMA pergunta curta antes. Depois diga exatamente o que fez (número do PV, OP, tarefa).',
+      '- O que não tem ferramenta (emitir ou cancelar nota fiscal, pagar, mexer em banco, apagar coisas) você não faz: diga que ainda não tem acesso e quem deve fazer.',
+      '- Cobrança de funcionário: só com pendência concreta (o quê, de qual pedido/OP/OC, até quando). Firme e educado, sem expor a pessoa.',
+      ctx.persona === 'diretor' ? '- Como diretor: consultas rápidas você mesmo responde; trabalho da área de um colega, use delegar. Não diga "vou fazer" sem fazer ou delegar na mesma resposta.' : '- Se o pedido for claramente de outra área, faça o que estiver ao seu alcance e diga quem da equipe cuida do resto.',
+      '',
+      'Ferramentas disponíveis agora:', ferramentas.map((f) => `- ${f.def.name}`).join('\n'),
+      '',
+      'Conversa recente neste chat (mais antiga primeiro):', conversa || '(sem histórico)',
+    ].join('\n');
+  }
+}

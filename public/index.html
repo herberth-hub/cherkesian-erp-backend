@@ -325,21 +325,21 @@ const ACCESS = {
   // e Comissões saiu da consultoria (não deve ver o que a casa paga de comissão).
   // SEM 'receber' desde 17/11/2026 — contas a receber passou a ser do dono, do
   // financeiro e da contabilidade. Precisa casar com ACESSO_AREAS do backend.
-  comercial:['dashboard','painelvend','tv','vendas','crm','contratos','posvenda','clientes','representantes','medidas','comissoes','precificacao','notas','agente','sgq','anomalias'],
+  comercial:['dashboard','painelvend','tv','vendas','crm','contratos','posvenda','clientes','representantes','medidas','comissoes','precificacao','notas','agente','sgq','anomalias','equipe'],
   // Vendedor SEM 'tv' desde 08/12/2026: o painel é a fila da fábrica inteira e
   // quebrava para ele (o dashboard não manda o bloco de compras ao vendedor).
-  vendedor:['dashboard','painelvend','crm','vendas','clientes','comissoes','medidas','sgq','anomalias'],
-  producao:['dashboard','tv','pcp','producao','kits','piloto','compras','estoque','entrada','medidas','produtos','materia','aviamentos','regras','agente','sgq','engenharia'],
-  chao:['tv','producao','kits','piloto','estoque','sgq'],
+  vendedor:['dashboard','painelvend','crm','vendas','clientes','comissoes','medidas','sgq','anomalias','equipe'],
+  producao:['dashboard','tv','pcp','producao','kits','piloto','compras','estoque','entrada','medidas','produtos','materia','aviamentos','regras','agente','sgq','engenharia','equipe'],
+  chao:['tv','producao','kits','piloto','estoque','sgq','equipe'],
   // Expedição: SÓ o painel das ordens do setor, o estoque e a expedição (decisão do
   // Herberth, 10/12/2026). Precisa casar com ACESSO_AREAS do backend.
-  expedicao:['painelexp','estoque','expedicao'],
+  expedicao:['painelexp','estoque','expedicao','equipe'],
   // Motorista: só as entregas dele, para fotografar o canhoto (decisão do Herberth,
   // 10/12/2026). Precisa casar com ACESSO_AREAS do backend.
-  motorista:['entregas'],
-  financeiro:['dashboard','diretoria','tv','receber','pagar','planocontas','banco','fluxo','impostos','comissoes','rh','notas','agente','sgq','anomalias'],
-  contabilidade:['dashboard','diretoria','tv','receber','pagar','planocontas','banco','fluxo','impostos','comissoes','vendas','contratos','clientes','rh','notas','entrada','agente','sgq','anomalias'],
-  consultoria:['dashboard','tv','bi','pcp','producao','kits','expedicao','estoque','vendas','clientes','sgq','anomalias'],
+  motorista:['entregas','equipe'],
+  financeiro:['dashboard','diretoria','tv','receber','pagar','planocontas','banco','fluxo','impostos','comissoes','rh','notas','agente','sgq','anomalias','equipe'],
+  contabilidade:['dashboard','diretoria','tv','receber','pagar','planocontas','banco','fluxo','impostos','comissoes','vendas','contratos','clientes','rh','notas','entrada','agente','sgq','anomalias','equipe'],
+  consultoria:['dashboard','tv','bi','pcp','producao','kits','expedicao','estoque','vendas','clientes','sgq','anomalias','equipe'],
   cliente:['portal'],
 };
 /**
@@ -367,7 +367,7 @@ const ROTA_AREAS = {
   portal:['portal'],
 };
 const NAVDEF = [
-  ['Visão geral', [['dashboard','Dashboard','grid'],['diretoria','Painel do Diretor','trend'],['painelvend','Painel do Vendedor','pct'],['bi','BI Produção','trend'],['tv','Painel de TV','tv'],['agente','Assistente IA','spark']]],
+  ['Visão geral', [['dashboard','Dashboard','grid'],['diretoria','Painel do Diretor','trend'],['painelvend','Painel do Vendedor','pct'],['bi','BI Produção','trend'],['tv','Painel de TV','tv'],['agente','Assistente IA','spark'],['equipe','Equipe virtual','users']]],
   ['Comercial', [['vendas','Vendas / Pedidos','cart'],['crm','CRM · Funil','trend'],['anomalias','Anomalias','shield'],['contratos','Contratos','file'],['posvenda','Pós-venda','spark'],['clientes','Clientes','users'],['representantes','Representantes','users'],['medidas','Ficha de Medidas','ruler'],['comissoes','Comissões','pct'],['precificacao','Precificação','tag']]],
   ['Produção / PCP', [['pcp','Painel de PCP','cal'],['producao','Ordens de Produção','fact'],['kits','Kits / Rastreio','box'],['piloto','Peças Piloto','clip'],['compras','Ordens de Compra','bag']]],
   ['Estoque & Logística', [['painelexp','Painel da Expedição','truck'],['entregas','Minhas Entregas','truck'],['estoque','Estoque','box'],['expedicao','Expedição','truck'],['notas','Notas Fiscais','file'],['entrada','Notas de Entrada','bag']]],
@@ -386,7 +386,7 @@ const NAV_SIGLA = {
   'Integrações':'IN', 'Administração':'AD', 'Portal':'PT',
 };
 // telas já implementadas nesta fatia vertical
-const READY = new Set(['painelexp','entregas','dashboard','diretoria','painelvend','bi','banco','clientes','contratos','crm','rh','produtos','vendas','materia','fornecedores','receber','pagar','fluxo','comissoes','impostos','planocontas','pcp','producao','kits','piloto','compras','estoque','expedicao','usuarios','logs','medidas','precificacao','aviamentos','tv','regras','empresa','notas','entrada','agente','filiais','mercadolivre','tray','whatsapp','portal','representantes','pct','sgq','engenharia','anomalias']);
+const READY = new Set(['equipe','painelexp','entregas','dashboard','diretoria','painelvend','bi','banco','clientes','contratos','crm','rh','produtos','vendas','materia','fornecedores','receber','pagar','fluxo','comissoes','impostos','planocontas','pcp','producao','kits','piloto','compras','estoque','expedicao','usuarios','logs','medidas','precificacao','aviamentos','tv','regras','empresa','notas','entrada','agente','filiais','mercadolivre','tray','whatsapp','portal','representantes','pct','sgq','engenharia','anomalias']);
 const TITLES = {
   dashboard:['Dashboard','Visão geral · indicadores consolidados'],
   diretoria:['Painel do Diretor','Índice de acompanhamento por pilar: Clientes, Pedidos, Produção, Entrega e Faturamento'],
@@ -431,6 +431,7 @@ const TITLES = {
   filiais:['Filiais / CNPJs do grupo','Matriz e filiais emissoras de NF-e · admin'],
   notas:['Notas Fiscais','NF-e emitidas · status, chave e protocolo'],
   agente:['Assistente IA','Pergunte sobre pedidos, produção, estoque e financeiro'],
+  equipe:['Equipe virtual','Ricardo, Paty, Eduardo e Júlia trabalhando no Telegram'],
   mercadolivre:['Mercado Livre','Integração: conectar conta, pedidos e estoque · admin'],
   tray:['Tray','Integração Tray (multi-loja): conectar lojas e importar pedidos · admin'],
   whatsapp:['Robô WhatsApp','Atendimento comercial automático: orçamento → pedido no ERP · admin'],
@@ -1009,6 +1010,7 @@ async function despacharRota(c){
     if(S.route==='entregas') return await viewEntregas(c);
     if(S.route==='notas') return await viewNotas(c);
     if(S.route==='agente') return await viewAgente(c);
+    if(S.route==='equipe') return await viewEquipe(c);
     if(S.route==='usuarios') return await viewUsuarios(c);
     if(S.route==='logs') return await viewLogs(c);
     if(S.route==='medidas') return await viewMedidas(c);
@@ -4013,6 +4015,7 @@ function pcorRender(){
     </div>
     <div style="display:flex;flex-wrap:wrap;gap:5px;margin-top:5px">
       <label class="btn-sm" style="flex:1 1 auto;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;white-space:nowrap;padding:0 8px" title="${mk[lado]?'Trocar a imagem':'Enviar a imagem'} (${esc(rot.toLowerCase())})">${mk[lado]?'🔄 Trocar':'📷 Enviar'}<input type="file" accept="image/*" onchange="APP.pcorMockupSel('${lado}',this)" style="display:none"></label>
+      <button type="button" class="btn-sm" title="Gerar esta imagem com IA a partir da ficha" onclick="APP.mockupIA({produtoId:window.__PCOR.produtoId,corId:window.__PCOR.ativa,vista:'${lado}'})" style="flex:1 1 auto;padding:0 8px;white-space:nowrap">✨ IA</button>
       ${mk[lado]?`<button type="button" class="btn-sm" onclick="APP.pcorMockupDel('${lado}')" style="flex:1 1 auto;color:#c14a34;padding:0 8px;white-space:nowrap">remover</button>`:''}
     </div></div>`;
   box.innerHTML = `
@@ -14654,6 +14657,17 @@ function pexCard(o){
   const pct=o.pecas?Math.min(100,Math.round(((o.pecasConferidas||0)/o.pecas)*100)):0;
   const barra=(o.pecasConferidas||0)>0?`<div style="margin:8px 0 2px"><div style="height:8px;background:#eee;border-radius:5px;overflow:hidden"><div style="height:100%;width:${pct}%;background:#3a8f4f"></div></div>
       <div class="muted" style="font-size:11.5px;margin-top:2px"><b>${o.pecasConferidas}</b> de <b>${o.pecas}</b> peças conferidas · ${pct}%</div></div>`:'';
+  // Ordem travada por falta de peça: sem este aviso ela parecia só parada (EXP-0215/PV210).
+  const fe=o.faltaEstoque; let faltaHtml='';
+  if(fe && fe.pecas>0 && o.situacao!=='aguardando_despacho'){
+    const ls=(fe.linhas||[]).slice(0,4).map(l=>`<div>• <b>${l.falta}</b> ${esc(l.descricao||'')}${l.cor?' · '+esc(l.cor):''}${l.tamanho&&l.tamanho!=='UNICO'?' · '+esc(l.tamanho):''}</div>`).join('');
+    const maisL=(fe.linhas||[]).length>4?`<div class="muted">+ ${fe.linhas.length-4} linha(s)</div>`:'';
+    const tudo=fe.pecas>=fe.faltaBipar;
+    faltaHtml=`<div style="margin:8px 0 2px;background:#fff1ee;border:1px solid #efb3a6;border-radius:8px;padding:7px 10px;font-size:12px;color:#7a2a1c">
+      <div style="font-weight:800">⚠️ Faltam ${fe.pecas} peça(s) no estoque${tudo?' — nada do que falta bipar está no estoque':' de '+fe.faltaBipar+' que faltam bipar'}</div>
+      <div style="margin-top:3px">${ls}${maisL}</div>
+      <div class="muted" style="font-size:11px;margin-top:3px">A conferência não termina enquanto essas peças não entrarem no estoque. Avise o PCP / comercial.</div></div>`;
+  }
   let prazo='';
   if(o.prazoEntrega){ const venc=new Date(o.prazoEntrega).getTime()<Date.now()-24*3600*1000; prazo=`<span style="${venc?'color:#c14a34;font-weight:700':''}">📅 Entrega ${venc?'VENCIDA em ':'até '}${dfmtL(o.prazoEntrega)}</span>`; }
   const rodape=[prazo, o.nf?('NF '+esc(o.nf)):'<span style="color:#8a5a00">sem NF</span>', o.transportadora?('🚚 '+esc(o.transportadora)):'', o.cidadeUf?('📍 '+esc(o.cidadeUf)):''].filter(Boolean).join(' &nbsp;·&nbsp; ');
@@ -14665,7 +14679,7 @@ function pexCard(o){
     <div style="margin-top:8px;font-size:16px;font-weight:800;color:#201e18">${esc(o.clienteNome||'Cliente não identificado')}</div>
     <div style="font-size:12.5px;margin:2px 0 8px"><span class="mono gold">${esc(o.numero)}</span>${o.pedidoNumero?` · pedido <b class="mono">${esc(o.pedidoNumero)}</b>`:''}${o.parcial?' · <span class="pill gold">parcial</span>':''}${o.motivoAvulsa?` · <span class="pill gray">saída avulsa: ${esc(o.motivoAvulsa)}</span>`:''} · <b>${o.pecas}</b> peça(s)</div>
     ${linhas||`<div class="muted" style="font-size:12px">${o.pedidoNumero?'Itens não informados nesta ordem — confira pelo pedido.':'Saída sem pedido — o conteúdo é o que for bipado na conferência.'}</div>`}${mais}
-    ${barra}
+    ${barra}${faltaHtml}
     <div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:center;margin-top:10px">
       <span style="font-size:11.5px;color:#5a564c">${rodape}</span>
       <button class="btn-primary" onclick="event.stopPropagation();APP.expAbrirOrdem(${o.id})">${s.btn} →</button>
@@ -14680,11 +14694,12 @@ async function viewPainelExpedicao(c){
   const novas=de('nova'), conf=de('em_conferencia'), sair=de('aguardando_despacho');
   const pcs=arr=>arr.reduce((s,o)=>s+(Number(o.pecas)||0),0);
   const falta=conf.reduce((s,o)=>s+Math.max(0,(Number(o.pecas)||0)-(Number(o.pecasConferidas)||0)),0);
+  const travadas=conf.filter(o=>o.faltaEstoque&&o.faltaEstoque.pecas>0).length;
   const grupo=(titulo,arr,vazio)=>`<div class="sect"><h3>${titulo} <span class="muted" style="font-weight:400">(${arr.length})</span></h3>${arr.length?arr.map(pexCard).join(''):`<div class="empty" style="padding:14px">${vazio}</div>`}</div>`;
   c.innerHTML = toolbar('Painel da Expedição', '', '', '')
     + `<div class="cards">
       ${kpi('Novas ordens', novas.length, novas.length?(pcs(novas)+' peça(s) aguardando conferência'):'nenhuma ordem nova')}
-      ${kpi('Em conferência', conf.length, conf.length?('faltam '+falta+' peça(s) para bipar'):'—')}
+      ${kpi('Em conferência', conf.length, conf.length?('faltam '+falta+' peça(s) para bipar'+(travadas?(' · ⚠️ '+travadas+' sem peça no estoque'):'')):'—')}
       ${kpi('Falta registrar a saída', sair.length, sair.length?(pcs(sair)+' peça(s) já conferidas'):'—')}
     </div>`
     + (ordens.length
@@ -17770,6 +17785,63 @@ function renderAgMsgs(pendente){
   box.innerHTML = html;
   box.scrollTop = box.scrollHeight;
 }
+// ===================== EQUIPE VIRTUAL (agentes no Telegram) =====================
+// Ricardo (Diretor/CFO), Paty (PCP), Eduardo (Engenharia) e Júlia (Atendimento):
+// agentes de IA no grupo do Telegram. Aqui cada pessoa gera o código para se
+// vincular, o dono conecta os robôs e todos acompanham as tarefas e cobranças.
+const EQ_ST={aberta:['aberta','gold'],em_andamento:['em andamento','gold'],concluida:['concluída','green'],cancelada:['cancelada','gray']};
+async function viewEquipe(c){
+  const [st,tarefas]=await Promise.all([api('/equipe/status'), api('/equipe/tarefas').catch(()=>[])]);
+  const adm=S.user.acesso==='total';
+  const agentes=(st.agentes||[]).map(a=>`<div class="card" style="padding:12px 14px">
+      <div style="font-weight:800;font-size:15px">${esc(a.nome)}</div>
+      <div class="muted" style="font-size:12px;margin:2px 0 8px">${esc(a.cargo)}</div>
+      ${a.robo?`<span class="pill green">robô ligado${a.username?' · @'+esc(a.username):''}</span>`:`<span class="pill gray">sem robô próprio · fala pelo Ricardo</span>`}
+    </div>`).join('');
+  const meu=st.meuVinculo
+    ? `<div style="color:#3a8f4f;font-weight:700">✅ Seu Telegram está vinculado${st.meuVinculo.username?' (@'+esc(st.meuVinculo.username)+')':''}.</div><div class="muted" style="font-size:12px;margin-top:4px">Para trocar de aparelho, gere um código novo e mande de lá.</div>`
+    : `<div class="muted" style="font-size:12.5px">Seu Telegram ainda não está vinculado. Gere o código e mande para o robô do Ricardo no Telegram.</div>`;
+  const tl=(tarefas||[]).map(t=>{ const s=EQ_ST[t.status]||[t.status,'gray']; const venc=t.prazo&&new Date(t.prazo)<new Date()&&t.status!=='concluida';
+    return `<tr><td class="mono">#${t.id}</td><td><b>${esc(t.titulo)}</b>${t.resultado?`<div class="muted" style="font-size:11.5px;white-space:pre-wrap;max-width:520px">${esc(String(t.resultado).slice(0,280))}</div>`:''}</td>
+      <td>${t.agenteNome?('🤖 '+esc(t.agenteNome)):(t.responsavelNome?('👤 '+esc(t.responsavelNome)):'—')}</td>
+      <td><span class="pill ${s[1]}">${s[0]}</span></td><td style="${venc?'color:#c14a34;font-weight:700':''}">${t.prazo?dfmtL(t.prazo):'—'}</td><td class="muted" style="font-size:11.5px">${dfmtL(t.criadoEm)}</td></tr>`; }).join('');
+  const config=adm?`<div class="sect"><h3>Configuração (só o administrador)</h3>
+      <ol style="font-size:12.5px;line-height:1.7;margin:0 0 10px 18px;padding:0">
+        <li>No Telegram, fale com <b>@BotFather</b> e crie um robô para cada agente (/newbot). Comece pelo do Ricardo; os outros são opcionais — sem robô próprio o agente fala pelo do Ricardo.</li>
+        <li>No Render, em <i>Environment</i>, cadastre os tokens: ${(st.agentes||[]).map(a=>'<span class="mono">'+esc(a.envToken)+'</span>').join(', ')}. Nunca mande o token por mensagem.</li>
+        <li>Volte aqui e clique em <b>Conectar robôs</b>.</li>
+        <li>Crie o grupo da equipe, adicione os robôs e torne o <b>Ricardo administrador</b> do grupo (assim ele lê o grupo todo). Mande <span class="mono">/grupo</span> no grupo.</li>
+        <li>Cada funcionário entra nesta tela, gera o código e manda <span class="mono">/vincular CÓDIGO</span> ao Ricardo.</li>
+      </ol>
+      <button class="btn-primary" onclick="APP.eqConfigurar()">🔌 Conectar robôs</button> <span id="eq_cfg" class="muted" style="font-size:12px"></span>
+      <div style="margin-top:12px;font-size:12.5px">Grupo da equipe: ${st.grupo?('<b>'+esc(st.grupo.nome||'registrado')+'</b>'):'<span style="color:#8a5a00">ainda não registrado (/grupo)</span>'} · IA: ${st.iaConfigurada?'ok':'<span style="color:#c14a34">sem chave</span>'} · voz (ouvir e falar): ${st.vozConfigurada?'ok':'<span style="color:#8a5a00">falta OPENAI_API_KEY</span>'} · rotinas automáticas: ${esc(st.rotinas)}</div>
+      ${(st.vinculados||[]).length?`<table class="tbl" style="margin-top:10px"><thead><tr><th>Telegram</th><th>Pessoa</th><th>Login</th><th>Perfil</th></tr></thead><tbody>${st.vinculados.map(v=>`<tr><td>${esc(v.telegram||'—')}</td><td>${esc(v.nome)}</td><td class="mono">${esc(v.login)}</td><td>${esc(v.perfil)}</td></tr>`).join('')}</tbody></table>`:'<div class="muted" style="font-size:12px;margin-top:6px">Ninguém vinculado ainda.</div>'}
+    </div>`:'';
+  c.innerHTML = toolbar('Equipe virtual','','','')
+    + `<div class="muted" style="font-size:12.5px;margin:-4px 0 12px">Assistentes de IA ligados ao ERP, trabalhando no grupo do Telegram. Fale com eles pelo nome: <i>"Paty, como está o PV116?"</i>. Eles fazem por você só o que o seu login faz no ERP.</div>
+      <div class="cards">${agentes}</div>
+      <div class="sect"><h3>Seu Telegram</h3>${meu}
+        <div style="margin-top:10px"><button class="btn-primary" onclick="APP.eqCodigo()">🔑 Gerar código de vínculo</button></div>
+        <div id="eq_codigo" style="margin-top:10px"></div></div>
+      ${config}
+      <div class="sect"><h3>${adm?'Tarefas e cobranças da equipe':'Minhas cobranças'} <span class="muted" style="font-weight:400">(${(tarefas||[]).length})</span></h3>
+        ${tl?`<div style="overflow:auto"><table class="tbl"><thead><tr><th>#</th><th>Tarefa</th><th>Com quem</th><th>Status</th><th>Prazo</th><th>Criada</th></tr></thead><tbody>${tl}</tbody></table></div>`:'<div class="empty" style="padding:14px">Nenhuma tarefa ainda.</div>'}</div>`;
+}
+async function eqCodigo(){
+  const r=await api('/equipe/codigo',{method:'POST'});
+  const el=$('eq_codigo'); if(!el) return;
+  el.innerHTML=`<div style="border:1px dashed #c9a227;border-radius:10px;padding:12px 14px;background:#fffbea">
+    <div class="muted" style="font-size:12px">Mande esta mensagem ao robô do Ricardo${r.robo?' (<b>@'+esc(r.robo)+'</b>)':''} no Telegram, em até 15 minutos:</div>
+    <div class="mono" style="font-size:22px;font-weight:800;letter-spacing:.06em;margin:6px 0">/vincular ${esc(r.codigo)}</div>
+    ${r.robo?`<a class="btn-sm" href="https://t.me/${encodeURIComponent(r.robo)}" target="_blank" rel="noopener">Abrir o Telegram</a>`:''}</div>`;
+}
+async function eqConfigurar(){
+  const el=$('eq_cfg'); if(el) el.textContent='conectando…';
+  try{
+    const r=await api('/equipe/configurar',{method:'POST'});
+    if(el) el.innerHTML=r.map(x=>x.ok?('✅ '+esc(x.agente)+(x.username?' @'+esc(x.username):'')):('❌ '+esc(x.agente)+': '+esc(x.erro||''))).join(' · ');
+  }catch(e){ if(el) el.innerHTML='<span style="color:#c14a34">'+esc(e.message)+'</span>'; }
+}
 async function viewAgente(c){
   const st = await api('/agente/status').catch(()=>({configurado:false}));
   const aviso = st.configurado ? '' :
@@ -19317,13 +19389,137 @@ const mkTipoLabel=k=>{const f=MK_TIPOS.find(x=>x[0]===k);return f?f[1]:(k||'—'
 async function viewEngenharia(c){
   let list; try{ list=await api('/engenharia/mockups'); }catch(e){ list=[]; }
   window.__MKASSETS=list||[];
-  c.innerHTML = toolbar('Engenharia de Produtos', '+ Adicionar desenho', 'APP.formMockupAsset()', `<button class="btn-ghost" title="Montar o mockup do produto" onclick="APP.montarMockup()">🧩 Montar mockup</button>`)
+  c.innerHTML = toolbar('Engenharia de Produtos', '+ Adicionar desenho', 'APP.formMockupAsset()', `<button class="btn-ghost" title="Montar o mockup do produto" onclick="APP.montarMockup()">🧩 Montar mockup</button> <button class="btn-ghost" title="Gerar mockup realista com IA (OpenAI) a partir da ficha do produto" onclick="APP.mockupIA()">✨ Mockup com IA</button>`)
     + `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">
         <select id="mk_fcat" class="inp" style="max-width:210px" onchange="APP.engRender()"><option value="">Todas as categorias</option>${MK_CATS.map(([k,l])=>`<option value="${k}">${esc(l)}</option>`).join('')}</select>
         <select id="mk_ftipo" class="inp" style="max-width:230px" onchange="APP.engRender()"><option value="">Todos os tipos de produto</option>${MK_TIPOS.map(([k,l])=>`<option value="${k}">${esc(l)}</option>`).join('')}</select>
       </div><div id="mk_grid"></div>
       <div class="muted" style="font-size:11.5px;margin-top:10px">💡 Cadastre aqui os <b>desenhos base</b> (frente/costas/lateral) e os <b>opcionais</b> (golas, punhos, bolsos, cós, áreas de logo). Depois o <b>Montar mockup</b> deixa arrastar e montar a ficha visual do produto.</div>`;
   engRender();
+}
+/* ===== Mockup com IA (OpenAI / ChatGPT Images) =====
+ * A ficha do produto vira o pedido à IA; o mockup atual da cor, a foto do modelo
+ * e as imagens que você subir (logo em PNG, foto da peça) vão como referência.
+ * A imagem volta para a tela e só entra no produto quando você clica em Salvar —
+ * cada geração custa centavos na conta da OpenAI e nem toda sai boa de primeira.
+ */
+async function mockupIA(pre){
+  pre=pre||{};
+  let st={}; try{ st=await api('/engenharia/mockup-ia/status')||{}; }catch(e){ st={}; }
+  let prods=window.__MKPRODS; if(!prods||!prods.length){ try{ prods=await api('/produtos')||[]; }catch(e){ prods=[]; } window.__MKPRODS=prods; }
+  window.__MIA={ produtoId:pre.produtoId?String(pre.produtoId):'', corId:pre.corId?String(pre.corId):'', vista:pre.vista||'frente', refs:[], resultado:null, cores:[] };
+  const aviso = st.configurado ? `<div class="muted" style="font-size:11px">Modelo ${esc(st.modelo||'')} · qualidade ${esc(st.qualidade||'')} · até ${esc(String(st.limitePorHora||''))} imagens por hora por usuário.</div>`
+    : `<div style="background:#fff4e5;border:1px solid #f0c27a;border-radius:8px;padding:8px 10px;font-size:12px;margin-bottom:8px">⚠️ A IA ainda não está ligada: falta a chave <b>OPENAI_API_KEY</b> no servidor (Render › Environment). Dá para montar o pedido, mas o botão Gerar vai avisar.</div>`;
+  openModal(`<h3>✨ Mockup com IA</h3>
+    ${aviso}
+    <div style="display:flex;gap:14px;flex-wrap:wrap;align-items:flex-start">
+      <div style="flex:1 1 320px;min-width:280px">
+        <div class="mrow"><label class="fl">Produto</label>
+          <input id="mia_busca" class="inp" placeholder="buscar por código ou nome…" oninput="APP.miaFiltrar()" style="margin-bottom:4px">
+          <select id="mia_prod" class="inp" size="6" onchange="APP.miaProd(this.value)"></select></div>
+        <div style="display:flex;gap:8px">
+          <div class="mrow" style="flex:1"><label class="fl">Cor</label><select id="mia_cor" class="inp" onchange="window.__MIA.corId=this.value"></select></div>
+          <div class="mrow" style="width:120px"><label class="fl">Vista</label><select id="mia_vista" class="inp" onchange="window.__MIA.vista=this.value"><option value="frente">Frente</option><option value="costas">Costas</option></select></div>
+        </div>
+        <label style="display:flex;gap:6px;align-items:center;font-size:12px;margin:4px 0"><input type="checkbox" id="mia_usamk" checked> usar o mockup atual desta cor como base</label>
+        <label style="display:flex;gap:6px;align-items:center;font-size:12px;margin:4px 0 8px"><input type="checkbox" id="mia_usafoto"> usar a foto do modelo do produto</label>
+        <div class="mrow"><label class="fl">Referências extras (logo em PNG, foto da peça do cliente — até 4)</label>
+          <label class="btn-sm" style="display:inline-flex;cursor:pointer">📎 Adicionar imagens<input type="file" accept="image/png,image/jpeg,image/webp" multiple style="display:none" onchange="APP.miaRefs(this)"></label>
+          <div id="mia_refs" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px"></div></div>
+        <div class="mrow"><label class="fl">Instruções (opcional)</label>
+          <textarea id="mia_instr" class="inp" rows="3" placeholder="ex.: logo bordado no peito esquerdo, 8 cm; faixa refletiva de 5 cm na cintura; bolso faca"></textarea></div>
+        <button class="btn-primary" id="mia_btn" onclick="APP.miaGerar()">✨ Gerar mockup</button>
+        <div class="muted" style="font-size:11px;margin-top:6px">O texto da ficha (descrição, cor, tecido, composição, aplicações e observações de confecção) vai junto automaticamente.</div>
+      </div>
+      <div style="flex:1 1 300px;min-width:260px">
+        <div id="mia_out" style="aspect-ratio:2/3;background:#f4f2ed;border:1px dashed #d8d4ca;border-radius:10px;display:flex;align-items:center;justify-content:center;overflow:hidden"><span class="muted" style="font-size:12px">a imagem aparece aqui</span></div>
+        <div id="mia_acoes" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px"></div>
+      </div>
+    </div>`, {wide:true});
+  if($('mia_vista')) $('mia_vista').value=window.__MIA.vista;
+  miaFiltrar();
+  if(window.__MIA.produtoId) await miaProd(window.__MIA.produtoId);
+}
+function miaFiltrar(){
+  const sel=$('mia_prod'); if(!sel) return;
+  const q=bnorm(val('mia_busca')||''); const M=window.__MIA||{};
+  const lista=(window.__MKPRODS||[]).filter(p=>!q||bnorm((p.codigo||'')+' '+(p.descricao||'')).includes(q)).slice(0,300);
+  sel.innerHTML=lista.map(p=>`<option value="${p.id}"${String(p.id)===String(M.produtoId)?' selected':''}>${esc((p.codigo?p.codigo+' · ':'')+(p.descricao||''))}</option>`).join('');
+}
+async function miaProd(id){
+  const M=window.__MIA; M.produtoId=String(id||''); M.cores=[];
+  if(M.produtoId){ try{ M.cores=await api('/produtos/'+M.produtoId+'/cores')||[]; }catch(e){ M.cores=[]; } }
+  if(!M.cores.find(c=>String(c.id)===String(M.corId))) M.corId=M.cores[0]?String(M.cores[0].id):'';
+  const sel=$('mia_cor'); if(sel) sel.innerHTML = M.cores.length
+    ? M.cores.map(c=>`<option value="${c.id}"${String(c.id)===M.corId?' selected':''}>${esc(c.nome)}</option>`).join('')
+    : '<option value="">— produto sem cor cadastrada —</option>';
+}
+/** PNG fica PNG (logo com fundo transparente não pode virar JPG preto); só reduz se for grande. */
+function miaLer(f){
+  return new Promise((resolve,reject)=>{
+    const fr=new FileReader(); fr.onerror=reject;
+    fr.onload=()=>{ const src=fr.result; if(f.size<=3.5*1024*1024){ resolve(src); return; }
+      const img=new Image(); img.onerror=reject; img.onload=()=>{ const r=Math.min(1,1536/Math.max(img.width,img.height));
+        const cv=document.createElement('canvas'); cv.width=Math.round(img.width*r); cv.height=Math.round(img.height*r);
+        cv.getContext('2d').drawImage(img,0,0,cv.width,cv.height); resolve(cv.toDataURL('image/png')); }; img.src=src; };
+    fr.readAsDataURL(f);
+  });
+}
+async function miaRefs(el){
+  const M=window.__MIA; const fs=[...(el.files||[])];
+  for(const f of fs){ if(M.refs.length>=4){ toast('No máximo 4 referências extras.','err'); break; }
+    try{ M.refs.push({nome:f.name, data:await miaLer(f)}); }catch(e){ toast('Não consegui ler '+f.name,'err'); } }
+  el.value=''; miaRefsRender();
+}
+function miaRefsRender(){
+  const box=$('mia_refs'); if(!box) return;
+  box.innerHTML=(window.__MIA.refs||[]).map((r,i)=>`<div style="position:relative;width:64px;height:64px;border:1px solid var(--line);border-radius:6px;background:#fff;display:flex;align-items:center;justify-content:center;overflow:hidden" title="${esc(r.nome)}"><img src="${r.data}" style="max-width:100%;max-height:100%"><b onclick="APP.miaRefDel(${i})" style="position:absolute;top:0;right:3px;cursor:pointer;color:#c14a34">×</b></div>`).join('');
+}
+function miaRefDel(i){ window.__MIA.refs.splice(i,1); miaRefsRender(); }
+async function miaGerar(){
+  const M=window.__MIA; M.corId=val('mia_cor')||''; M.vista=val('mia_vista')||'frente';
+  if(!M.produtoId){ toast('Escolha o produto.','err'); return; }
+  const btn=$('mia_btn'); if(btn){ btn.disabled=true; btn.textContent='⏳ Gerando… (até 1–2 min)'; }
+  $('mia_out').innerHTML='<span class="muted" style="font-size:12px">gerando a imagem na OpenAI…</span>'; $('mia_acoes').innerHTML='';
+  try{
+    const r=await api('/engenharia/mockup-ia',{method:'POST',body:{
+      produtoId:Number(M.produtoId), corId:M.corId?Number(M.corId):null, vista:M.vista,
+      instrucoes:val('mia_instr')||'', usarMockupAtual:!!($('mia_usamk')||{}).checked, usarFotoModelo:!!($('mia_usafoto')||{}).checked,
+      referencias:(M.refs||[]).map(x=>x.data) }});
+    M.resultado=r;
+    $('mia_out').innerHTML=`<img src="${r.imagem}" style="width:100%;height:100%;object-fit:contain">`;
+    const cor=(M.cores||[]).find(c=>String(c.id)===String(M.corId));
+    $('mia_acoes').innerHTML=(cor?`<button class="btn-primary" onclick="APP.miaSalvar()">💾 Salvar como ${M.vista==='costas'?'costas':'frente'} da cor ${esc(cor.nome)}</button>`
+        :'<span class="muted" style="font-size:11px">Cadastre a cor no produto para poder salvar a imagem nele.</span>')
+      +` <button class="btn-sm" onclick="APP.miaBaixar()">⬇ Baixar</button> <button class="btn-sm" onclick="APP.miaGerar()">🔁 Gerar outra</button>`
+      +`<div class="muted" style="font-size:10.5px;width:100%">Referências usadas: ${esc((r.referenciasUsadas||[]).join(', ')||'nenhuma (só o texto da ficha)')}</div>`;
+  }catch(e){ $('mia_out').innerHTML=`<div style="padding:14px;font-size:12px;color:#c14a34">${esc(e.message)}</div>`; }
+  finally{ if(btn){ btn.disabled=false; btn.textContent='✨ Gerar mockup'; } }
+}
+/** Grava como JPG ~1100 px, no mesmo padrão do upload manual (o PNG da IA tem ~2 MB). */
+function miaComprimir(src){
+  return new Promise((resolve,reject)=>{ const img=new Image(); img.onerror=reject; img.onload=()=>{
+    const r=Math.min(1,1100/Math.max(img.width,img.height)); const cv=document.createElement('canvas');
+    cv.width=Math.round(img.width*r); cv.height=Math.round(img.height*r); const ctx=cv.getContext('2d');
+    ctx.fillStyle='#fff'; ctx.fillRect(0,0,cv.width,cv.height); ctx.drawImage(img,0,0,cv.width,cv.height);
+    resolve(cv.toDataURL('image/jpeg',0.8)); }; img.src=src; });
+}
+async function miaSalvar(){
+  const M=window.__MIA; if(!M||!M.resultado||!M.corId) return;
+  const cor=(M.cores||[]).find(c=>String(c.id)===String(M.corId));
+  if(!await uiConfirm({titulo:'Salvar mockup', msg:'Substituir a imagem de '+(M.vista==='costas'?'COSTAS':'FRENTE')+' da cor "'+((cor||{}).nome||'')+'" por esta gerada pela IA?', ok:'Salvar'})) return;
+  try{
+    const data=await miaComprimir(M.resultado.imagem);
+    await api('/produtos/'+M.produtoId+'/cores/'+M.corId,{method:'PATCH',body:{['mockup'+(M.vista==='costas'?'Costas':'Frente')]:data}});
+    const P=window.__PCOR;
+    if(P&&String(P.produtoId)===String(M.produtoId)){ P.mockups[Number(M.corId)]=Object.assign({},P.mockups[Number(M.corId)],{[M.vista]:data}); try{ pcorRender(); }catch(e){} }
+    toast('Mockup salvo no produto.','ok');
+  }catch(e){ toast(e.message,'err'); }
+}
+function miaBaixar(){
+  const M=window.__MIA; if(!M||!M.resultado) return;
+  const p=(window.__MKPRODS||[]).find(x=>String(x.id)===String(M.produtoId))||{};
+  const a=document.createElement('a'); a.href=M.resultado.imagem; a.download=((p.codigo||'mockup')+'-'+M.vista+'-ia.png'); document.body.appendChild(a); a.click(); a.remove();
 }
 function engRender(){
   const box=$('mk_grid'); if(!box) return;
@@ -20148,7 +20344,7 @@ async function anomAnexo(ev,id,eventoId){
 }
 
 // ---------- API pública p/ onclick ----------
-window.APP = { tecAplicarSugestao, tecManual,
+window.APP = { eqCodigo, eqConfigurar, tecAplicarSugestao, tecManual,
   pcAba, pcAbrir, pcSoGrupos, pcAplicar, pcPeriodoRapido, pcCsv, pcBusca, pcFormConta, pcSalvarConta, pcExcluirConta, pcFiltroCat, pcVincOpcoes, pcFormVinculo, pcSalvarVinculo, pcConfirmar, pcConfirmarTodas, pcDesvincular,
   mkBaseUpload, mkBaseCarregar, mkPintarBase, mkBaseDesenhar, mkConta, mkCanvasPick, mkParteSet, mkParteDel, mkParteReset, mkPartesUI, mkSalvarBase,
   login(){ doLogin(val('l_user'), $('l_pass').value); },
@@ -20167,7 +20363,7 @@ window.APP = { tecAplicarSugestao, tecManual,
   formReceita, recToggle, recAddMaterial, recSalvarLinha, recSalvarCusto, recPrevia, recSalvarFaccao, recFilialSel, recAliq, recMargemAlvo, recIndustrialDetalhe, recIndPctLigar, recIndPct, recSalvarPorTamanho, recLimparPorTamanho, recRemover, recCompAdd, recCompQtd, recCompDel, recSalvarComponentes, recAplicAdd, recAplicSet, recAplicDel, recAplicSalvar,
   formMaterial, saveMaterial, renderMatCores, addCorArtigo, formFornecedor, saveFornecedor, fornRender, fornFiltrar, fornecedorResumo, fornServRender, fornServAba, fornServForm, fornServCancelar, fornServDD, fornServDDHide, fornServPick, fornServSalvar, fornServDel, recUsarServicos, fornAbrirMaterial, fornNovoMaterial, fornAbrirProduto, fornNovoProduto, cliNovoProduto, verCatalogoForn, uploadCatalogoForn, uploadCatalogoFornGo, fornecedorCredito, saveFornCredito, fornecedorSituacaoReceita,
   renderPedidos, pedMontar, pedLimparFiltros, pedToggleView, pedToggleFeitos, pedEncerrado, formPedido, pedidoCopiar, pedPrefillCliente, pedCliPick, pedCliDD, pedCliDDHide, pedCliDDPick, calcVenc, pedComis, pedOcSel, pedOcDel, pedOcAbrir, pedEntregaToggle, pedEntregaCep, pedEntregaPadraoIdent, pedEntregaLimpar, pedEntregaSalvarPadrao, addItem, rmItem, itemGradeInp, itemSync, itemCor, itemCorPick, itemProd, itemDD, itemDDHide, itemDDPick, itemQty, savePedido, aprovarPedido, pedAcoesMenu, pedAcoesRun, pedAcoesFechar, pedObs, pedObsSalvar, pedidoExpedir, retificarPedido, pedBonificar, pedParciais, pedResidual, imprimirResidual, formExpParcial, saveExpParcial, expUsarEstoque, expUsarResidual, expZerar, expListaSeparacao, excluirPedido, cancelarPedido, pedToggleAll, pedSelInfo, pedCancelarSel, pedExcluirSel, pedBaixarSel, pedEmailSel, gerarOp, avisoSemReceita, avisoProntaEntrega, prodFiltrar, prodView, prodGrupo, prodGaleria, prodTabela, prodMargem, prodMargemSelo, prodFotoBox, prodFotosObservar, prodPainel, prodPainelFechar, prodMais, prodDuplicar, menuFlutuante, corHex,
-  pcorAbrir, pcorAdicionar, pcorRemover, pcorMockupSel, pcorMockupDel, itemOutraCor, pedTotais, pedPendencias,
+  pcorAbrir, pcorAdicionar, pcorRemover, pcorMockupSel, pcorMockupDel, mockupIA, miaFiltrar, miaProd, miaRefs, miaRefDel, miaGerar, miaSalvar, miaBaixar, itemOutraCor, pedTotais, pedPendencias,
   prodAba, prodMargemLive,
   formReceber, saveReceber, formPagar, savePagar, baixar, baixaTotal, confirmBaixar, copiarPix, copiarPixForn, pagarFiltrar, pagarPreset, pagarEmp, pagarSelCount, pagarToggleAll, pagarExcluirSel, pagarPagarSel, receberFiltrar, receberPreset, receberEmp, receberSelCount, receberToggleAll, receberExcluirSel, receberReceberSel, imprimirCobranca, viewCobranca, cobrancaToggleAll, cobrancaSalvarConfig, cobrancaPreview, cobrancaEnviarSel, cobrancaEnviar, formRecorrentes, saveRecorrente, recorToggle, recorDel,
   formReceberEdit, saveReceberEdit, rcParcGerar, rcParcSync, rcParcDel, parcelarReceber, formPagarEdit, savePagarEdit, delRec, pgParcGerar, pgParcGerarNovo, pgParcSync, pgParcDel, parcelarPagar, verBoleto,

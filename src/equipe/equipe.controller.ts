@@ -1,0 +1,47 @@
+import { Body, Controller, ForbiddenException, Get, Headers, HttpCode, HttpStatus, Param, Post, Query } from '@nestjs/common';
+import { Public } from '../common/decorators/public.decorator';
+import { CurrentUser } from '../common/decorators/current-user.decorator';
+import { AuthUser } from '../auth/auth.types';
+import { EquipeService } from './equipe.service';
+import { ORDEM_PERSONAS, PersonaId } from './personas';
+import { TgUpdate } from './telegram';
+
+@Controller('equipe')
+export class EquipeController {
+  constructor(private readonly equipe: EquipeService) {}
+
+  /** Webhook do Telegram (um por robô). Responde 200 na hora; o agente trabalha em segundo plano. */
+  @Public()
+  @Post('telegram/:persona')
+  @HttpCode(HttpStatus.OK)
+  webhook(@Param('persona') persona: string, @Headers('x-telegram-bot-api-secret-token') segredo: string, @Body() upd: TgUpdate) {
+    if (!ORDEM_PERSONAS.includes(persona as PersonaId) || !this.equipe.segredoValido(persona, segredo)) {
+      throw new ForbiddenException();
+    }
+    this.equipe.receber(persona as PersonaId, upd);
+    return { ok: true };
+  }
+
+  @Get('status')
+  status(@CurrentUser() user: AuthUser) {
+    return this.equipe.status(user);
+  }
+
+  @Post('codigo')
+  @HttpCode(HttpStatus.OK)
+  codigo(@CurrentUser() user: AuthUser) {
+    return this.equipe.gerarCodigo(user);
+  }
+
+  @Post('configurar')
+  @HttpCode(HttpStatus.OK)
+  configurar(@CurrentUser() user: AuthUser) {
+    if (user.acesso !== 'total') throw new ForbiddenException('Só o administrador configura os robôs.');
+    return this.equipe.configurarWebhooks();
+  }
+
+  @Get('tarefas')
+  tarefas(@CurrentUser() user: AuthUser, @Query('status') status?: string) {
+    return this.equipe.tarefas(user, status);
+  }
+}

@@ -9,5 +9,6 @@ import { RhModule } from '../rh/rh.module';
   imports: [PedidosModule, ClientesModule, RhModule],
   controllers: [AgenteController],
   providers: [AgenteService],
+  exports: [AgenteService],
 })
 export class AgenteModule {}

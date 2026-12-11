@@ -37,6 +37,7 @@ import { EngenhariaModule } from './engenharia/engenharia.module';
 import { NotificacoesModule } from './notificacoes/notificacoes.module';
 import { FiliaisModule } from './filiais/filiais.module';
 import { AgenteModule } from './agente/agente.module';
+import { EquipeModule } from './equipe/equipe.module';
 import { RelatoriosModule } from './relatorios/relatorios.module';
 import { LogsModule } from './logs/logs.module';
 import { DashboardModule } from './dashboard/dashboard.module';
@@ -115,6 +116,7 @@ import { AuditInterceptor } from './common/interceptors/audit.interceptor';
     NotificacoesModule,
     FiliaisModule,
     AgenteModule,
+    EquipeModule,
     RelatoriosModule,
     LogsModule,
     DashboardModule,

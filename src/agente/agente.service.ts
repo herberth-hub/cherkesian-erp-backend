@@ -41,7 +41,7 @@ export interface PropostaAcao {
   dados: Record<string, unknown>;
 }
 
-interface Ferramenta {
+export interface Ferramenta {
   def: Anthropic.Tool;
   areas: Area[];
   run: (empresaId: number, input: Record<string, unknown>) => Promise<unknown>;
@@ -176,7 +176,7 @@ export class AgenteService {
 
   /** Converte os anexos do usuário em blocos de conteúdo p/ o Claude ler
    *  (imagem, PDF nativo, planilha Excel→texto, CSV/texto). Máx. 6 arquivos. */
-  private async blocosAnexos(anexos: AnexoIn[] = []): Promise<Anthropic.ContentBlockParam[]> {
+  async blocosAnexos(anexos: AnexoIn[] = []): Promise<Anthropic.ContentBlockParam[]> {
     const blocks: Anthropic.ContentBlockParam[] = [];
     for (const a of (anexos || []).slice(0, 6)) {
       const nome = (a?.nome || 'arquivo').slice(0, 200);
@@ -310,8 +310,18 @@ export class AgenteService {
     ].join('\n');
   }
 
+  /**
+   * Ferramentas para a EQUIPE VIRTUAL (agentes no Telegram): as mesmas consultas,
+   * com o mesmo RBAC do usuário em nome de quem o agente trabalha — mas as AÇÕES
+   * rodam na hora (o Herberth deu autonomia à equipe em 11/12/2026). Cada execução
+   * passa por `executar`, que confere o perfil de novo e usa as regras dos serviços.
+   */
+  ferramentasAutonomas(user: AuthUser): Ferramenta[] {
+    return this.montarFerramentas(user, [], true).filter((f) => f.areas.some((a) => perfilPodeAcessar(user.acesso, a)));
+  }
+
   // ===== Registro de ferramentas (consultas + ações) =====
-  private montarFerramentas(user: AuthUser, propostas: PropostaAcao[]): Ferramenta[] {
+  private montarFerramentas(user: AuthUser, propostas: PropostaAcao[], autonomo = false): Ferramenta[] {
     const verDinheiro = podeVerDinheiroDaEmpresa(user.acesso);
     const acao = (
       name: keyof typeof ACOES_AREAS,
@@ -321,6 +331,11 @@ export class AgenteService {
       def,
       areas: ACOES_AREAS[name],
       run: async (empresaId, input) => {
+        if (autonomo) {
+          const { dados, descricao } = await validar(empresaId, input);
+          const r = await this.executar(user, name, dados);
+          return { executado: true, acao: descricao, resumo: r.resumo };
+        }
         try {
           if (propostas.length >= 5) return { erro: 'Muitas ações pendentes. Peça ao usuário para confirmá-las primeiro.' };
           const { dados, descricao } = await validar(empresaId, input);

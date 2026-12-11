@@ -2082,3 +2082,61 @@ model PlanoContaCategoria {
   @@unique([empresaId, chave])
   @@index([empresaId, contaCodigo])
 }
+
+// ===================== EQUIPE VIRTUAL (agentes no Telegram) =====================
+// Diretor, PCP, Engenharia e Atendimento: agentes de IA que conversam no grupo do
+// Telegram, delegam entre si e cobram os funcionários. Cada pessoa é vinculada ao
+// seu login do ERP — o agente só faz por ela o que o perfil dela já permite.
+
+/// Quem é quem no Telegram: pessoa ↔ login do ERP, ou o grupo da equipe.
+model EquipeVinculo {
+  id          Int      @id @default(autoincrement())
+  empresaId   Int
+  tipo        String // 'usuario' | 'grupo'
+  telegramId  String // id do usuário ou do chat (até 52 bits: guardado como texto)
+  usuarioId   Int?
+  username    String? // @ do Telegram, para marcar na cobrança
+  nome        String?
+  ativo       Boolean  @default(true)
+  criadoEm    DateTime @default(now())
+
+  @@unique([empresaId, tipo, telegramId])
+  @@index([usuarioId])
+}
+
+/// Tarefa delegada a um agente ou cobrada de um funcionário.
+model EquipeTarefa {
+  id                  Int       @id @default(autoincrement())
+  empresaId           Int
+  titulo              String
+  descricao           String?
+  agente              String? // diretor | pcp | engenharia | atendente (quem executa)
+  responsavelId       Int? // funcionário físico cobrado (Usuario.id)
+  criadaPor           String // agente ou login de quem pediu
+  solicitanteId       Int? // Usuario.id em nome de quem a tarefa roda
+  status              String    @default("aberta") // aberta | em_andamento | concluida | cancelada
+  prazo               DateTime?
+  resultado           String?
+  chatId              String?
+  ultimaCobranca      DateTime?
+  criadoEm            DateTime  @default(now())
+  atualizadoEm        DateTime  @updatedAt
+  concluidaEm         DateTime?
+
+  @@index([empresaId, status])
+  @@index([responsavelId, status])
+}
+
+/// Conversa do grupo (memória curta dos agentes) e trava das rotinas agendadas.
+model EquipeMensagem {
+  id        Int      @id @default(autoincrement())
+  empresaId Int
+  chatId    String
+  autor     String // nome de quem falou
+  agente    String? // preenchido quando quem falou foi um agente
+  texto     String
+  chave     String?  @unique // rotina agendada: impede rodar duas vezes
+  criadoEm  DateTime @default(now())
+
+  @@index([chatId, criadoEm])
+}

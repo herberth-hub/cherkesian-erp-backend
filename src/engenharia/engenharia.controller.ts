@@ -1,5 +1,6 @@
 import { Body, Controller, Delete, Get, HttpCode, HttpStatus, Param, ParseIntPipe, Post, Query } from '@nestjs/common';
 import { EngenhariaService } from './engenharia.service';
+import { MockupIaDto, MockupIaService } from './mockup-ia.service';
 import { Areas } from '../common/decorators/acesso.decorator';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { AuthUser } from '../auth/auth.types';
@@ -7,7 +8,20 @@ import { AuthUser } from '../auth/auth.types';
 @Areas('cadastros')
 @Controller('engenharia')
 export class EngenhariaController {
-  constructor(private readonly eng: EngenhariaService) {}
+  constructor(private readonly eng: EngenhariaService, private readonly ia: MockupIaService) {}
+
+  /** Mockup com IA (OpenAI): se a chave está configurada e com qual modelo. */
+  @Get('mockup-ia/status')
+  statusMockupIa() {
+    return this.ia.status();
+  }
+
+  /** Gera a imagem e devolve para a tela — NÃO grava; quem grava é o PATCH da cor, quando o usuário aprova. */
+  @Post('mockup-ia')
+  @HttpCode(HttpStatus.OK)
+  gerarMockupIa(@Body() dto: MockupIaDto, @CurrentUser() user: AuthUser) {
+    return this.ia.gerar(user.empresaId, Number(user.sub), dto);
+  }
 
   @Get('mockups')
   listarAssets(@Query('categoria') categoria: string, @Query('tipo') tipo: string, @CurrentUser() user: AuthUser) {

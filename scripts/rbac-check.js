@@ -57,7 +57,7 @@ for (const [perfil, rotas] of Object.entries(ACCESS)) {
 }
 
 // 2) Toda tela do menu deveria declarar as áreas que exige (ou ser local de propósito).
-const SEM_API = new Set(['regras']); // telas 100% client-side
+const SEM_API = new Set(['regras', 'equipe']); // telas 100% client-side ('equipe': API sem área, qualquer login)
 for (const r of rotasDoMenu) {
   if (!ROTA_AREAS[r] && !SEM_API.has(r)) avisos.push(`tela "${r}" não está em ROTA_AREAS (será tratada como liberada)`);
 }

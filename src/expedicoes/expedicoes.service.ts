@@ -12,6 +12,7 @@ import { ArquivosService } from '../arquivos/arquivos.service';
 import { CreateExpedicaoDto } from './dto/create-expedicao.dto';
 import { CreateExpedicaoAvulsaDto } from './dto/create-expedicao-avulsa.dto';
 import { montarOrdens, OrdemExpedicao } from './ordens-expedicao';
+import { calcularFaltas, FaltaEstoque } from './falta-estoque';
 import { CANAL_MOTORISTA, EntregaMotorista, HORAS_PARA_TROCAR_FOTO, ehEntregaDoMotorista, montarEntregas, podeTrocarFoto } from './entregas-motorista';
 import { proximoSequencial } from '../common/utils/codigo.util';
 import { planoCobranca } from '../common/utils/vencimentos.util';
@@ -507,7 +508,48 @@ export class ExpedicoesService {
           },
         })
       : [];
-    return montarOrdens(abertas, nome, new Map(pedidos.map((p) => [p.id, p])));
+    const ordens = montarOrdens(abertas, nome, new Map(pedidos.map((p) => [p.id, p])));
+    // Quanto falta no ESTOQUE para terminar cada ordem — sem isso, ordem travada por
+    // falta de peça parecia só "parada" (EXP-0215/PV210, 90 de 300, sem aventais pretos).
+    try {
+      const faltas = await this.faltasNoEstoque(abertas);
+      for (const o of ordens) o.faltaEstoque = faltas.get(o.id) ?? null;
+    } catch (e) {
+      console.warn(`[expedicoes] faltaEstoque: ${(e as Error).message}`); // o painel continua sem a conta
+    }
+    return ordens;
+  }
+
+  /** Bipado + estoque dos produtos das ordens abertas, em duas leituras agrupadas. */
+  private async faltasNoEstoque(abertas: Array<{ id: number; pedidoId: number | null; data: Date; itens: unknown; conferenciaStatus: string }>) {
+    const pend = abertas.filter((e) => e.conferenciaStatus !== 'conferida');
+    const itensDe = (e: { itens: unknown }) => (Array.isArray(e.itens) ? (e.itens as Array<Record<string, unknown>>) : []);
+    const pids = [...new Set(pend.flatMap((e) => itensDe(e).map((i) => Number(i.produtoId)).filter((x) => x > 0)))];
+    if (!pids.length) return new Map<number, FaltaEstoque>();
+    // Equivalentes: a etiqueta pode ser de um código e o pedido de outro.
+    const prods = await this.prisma.produto.findMany({
+      where: { OR: [{ id: { in: pids } }, { equivalenteId: { in: pids } }] },
+      select: { id: true, equivalenteId: true },
+    });
+    const principal = new Map(prods.map((p) => [p.id, p.equivalenteId ?? p.id]));
+    const canon = (pid: number | null | undefined) => (pid == null || !(pid > 0) ? null : (principal.get(pid) ?? pid));
+    const todos = prods.map((p) => p.id);
+    const grupos = await this.prisma.unidadeEstoque.groupBy({
+      by: ['produtoId', 'cor', 'tamanho', 'status', 'pedidoId', 'expedicaoId'],
+      where: {
+        produtoId: { in: todos },
+        OR: [
+          { status: { in: ['em_estoque', 'aguardando_endereco', 'reservado'] }, expedicaoId: null },
+          { status: 'despachado', expedicaoId: { in: pend.map((e) => e.id) } },
+        ],
+      },
+      _count: { _all: true },
+    });
+    return calcularFaltas(
+      pend.map((e) => ({ id: e.id, pedidoId: e.pedidoId, enviadaEm: e.data, itens: itensDe(e) as never })),
+      grupos.map((g) => ({ produtoId: canon(g.produtoId) as number, cor: g.cor, tamanho: g.tamanho, status: g.status, pedidoId: g.pedidoId, expedicaoId: g.expedicaoId, n: g._count._all })),
+      canon,
+    );
   }
 
   // ===================== ENTREGAS DO MOTORISTA =====================
