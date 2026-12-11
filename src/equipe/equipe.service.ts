@@ -16,6 +16,15 @@ const SO_NO_PRIVADO = new Set([
   'listar_titulos_receber', 'listar_titulos_pagar', 'consultar_contas_bancarias', 'consultar_comissoes', 'consultar_rh', 'consultar_dashboard',
 ]);
 
+/** Marca o último bloco da última mensagem como ponto de cache (sem mexer no array original). */
+function comCacheNoFim(msgs: Anthropic.MessageParam[]): Anthropic.MessageParam[] {
+  if (!msgs.length) return msgs;
+  const ult = msgs[msgs.length - 1];
+  const blocos = (typeof ult.content === 'string' ? [{ type: 'text', text: ult.content }] : ult.content) as Array<Record<string, unknown>>;
+  const marcados = blocos.map((b, i) => (i === blocos.length - 1 ? { ...b, cache_control: { type: 'ephemeral' } } : b));
+  return [...msgs.slice(0, -1), { ...ult, content: marcados as unknown as Anthropic.MessageParam['content'] }];
+}
+
 const MAX_VOLTAS = 10;
 
 interface Contexto {
@@ -70,7 +79,9 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
     }
     const key = this.config.get<string>('ANTHROPIC_API_KEY');
     this.client = key ? new Anthropic({ apiKey: key }) : null;
-    this.model = this.config.get<string>('EQUIPE_MODEL') || this.config.get<string>('AGENT_MODEL') || 'claude-opus-4-8';
+    // Haiku por padrão: a equipe é conversa do dia a dia e o custo é por mensagem.
+    // EQUIPE_MODEL troca para todos; EQUIPE_MODEL_DIRETOR só para o Ricardo.
+    this.model = this.config.get<string>('EQUIPE_MODEL') || 'claude-haiku-4-5';
     this.empresaId = Number(this.config.get<string>('EQUIPE_EMPRESA_ID') || 1);
   }
 
@@ -114,7 +125,10 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
       : new Map();
     return {
       iaConfigurada: !!this.client,
-      vozConfigurada: this.voz.configurada,
+      vozConfigurada: this.voz.podeOuvir && this.voz.podeFalar,
+      vozOuvir: this.voz.ouvinte,
+      vozFalar: this.voz.locutor,
+      modelo: this.model,
       agentes: ORDEM_PERSONAS.map((id) => ({
         id, nome: PERSONAS[id].nome, apelido: PERSONAS[id].apelido, cargo: PERSONAS[id].cargo,
         robo: this.bots.has(id), username: this.usernames[id] ?? null, envToken: PERSONAS[id].envToken,
@@ -221,9 +235,9 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
     // Áudio: transcreve ANTES de decidir quem responde ("Paty, ..." falado também chama a Paty).
     let porVoz = false;
     if (audioId && pessoa) {
-      if (!this.voz.configurada) {
+      if (!this.voz.podeOuvir) {
         const f = this.falaPor(grupo ? 'diretor' : roboQueRecebeu);
-        await f?.bot.enviar(chatId, f.prefixo + 'Ainda não consigo ouvir áudio: falta a chave da OpenAI (OPENAI_API_KEY) no servidor. Por enquanto, me escreva 🙏', msg.message_id);
+        await f?.bot.enviar(chatId, f.prefixo + 'Ainda não consigo ouvir áudio: falta a chave de transcrição (GROQ_API_KEY, gratuita) no servidor. Por enquanto, me escreva 🙏', msg.message_id);
         return;
       }
       try {
@@ -366,7 +380,7 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
     const f = this.falaPor(persona);
     if (!f || !texto.trim()) return;
     const limpo = textoTelegram(texto);
-    if (porVoz && this.voz.configurada) {
+    if (porVoz && this.voz.podeFalar) {
       try {
         const audio = await this.voz.falar(limpo, persona);
         const cabe = (f.prefixo + limpo).length <= 1000;
@@ -395,11 +409,13 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
     try {
       for (let i = 0; i < MAX_VOLTAS; i++) {
         const resp = await this.client.messages.create({
-          model: this.model,
+          model: (ctx.persona === 'diretor' && this.config.get<string>('EQUIPE_MODEL_DIRETOR')) || this.model,
           max_tokens: 3000,
           system,
           tools: ferramentas.map((x) => x.def),
-          messages,
+          // Cache: ferramentas + parte fixa do system (marcada lá) e, dentro do ciclo
+          // de ferramentas, a conversa até aqui — cada volta relê o resto a 10% do preço.
+          messages: comCacheNoFim(messages),
         });
         if (resp.stop_reason !== 'tool_use') {
           const txt = resp.content.filter((b): b is Anthropic.TextBlock => b.type === 'text').map((b) => b.text).join('\n').trim();
@@ -620,7 +636,7 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
 
   // ===================== Instruções do agente =====================
 
-  private async systemPrompt(ctx: Contexto, ferramentas: Ferramenta[]): Promise<string> {
+  private async systemPrompt(ctx: Contexto, ferramentas: Ferramenta[]): Promise<Anthropic.TextBlockParam[]> {
     const p = PERSONAS[ctx.persona];
     const a = agoraSP();
     const colegas = ORDEM_PERSONAS.filter((id) => id !== ctx.persona).map((id) => `- ${PERSONAS[id].apelido} (${PERSONAS[id].nome}), ${PERSONAS[id].cargo}: ${PERSONAS[id].cuida}`).join('\n');
@@ -629,7 +645,7 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
     const pessoas = us.map((u) => `- ${u.nome} (login ${u.usuario}, perfil ${u.acesso}${u.cargo ? ', ' + u.cargo : ''}${u.setor ? ', ' + u.setor : ''})`).join('\n');
     const hist = await this.prisma.equipeMensagem.findMany({ where: { chatId: ctx.chatId, chave: null }, orderBy: { id: 'desc' }, take: 18 });
     const conversa = hist.reverse().map((m) => `[${new Date(m.criadoEm.getTime() - 3 * 3600_000).toISOString().slice(11, 16)}] ${m.autor}: ${m.texto.slice(0, 600)}`).join('\n');
-    return [
+    const fixo = [
       `Você é ${p.nome} ("${p.apelido}"), ${p.cargo} do Grupo Cherkesian — fábrica de uniformes profissionais (empresas: Cherkesian Têxtil, HC Quality e Yerevan Confecções). O dono é o Herberth Cherkesian.`,
       `Você faz parte da EQUIPE VIRTUAL do Herberth: assistentes de IA ligados ao ERP que trabalham por ele num grupo do Telegram. Fale como uma pessoa de verdade da empresa, com naturalidade — mas se alguém perguntar, diga com tranquilidade que é um assistente virtual.`,
       `Seu jeito: ${p.jeito}`,
@@ -637,10 +653,6 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
       '',
       'Colegas da equipe virtual:', colegas,
       '',
-      'Pessoas da empresa que estão no Telegram:', pessoas || '(ninguém vinculado ainda)',
-      '',
-      `Agora: ${a.data.split('-').reverse().join('/')} ${String(a.hora).padStart(2, '0')}:${String(a.minuto).padStart(2, '0')} (horário de Brasília).`,
-      `Quem está falando com você: ${ctx.user.nome} (login ${ctx.user.usuario}, perfil ${ctx.user.acesso}). Você trabalha com as permissões DESTA pessoa.`,
       ctx.grupo
         ? 'Você está no GRUPO da equipe: todos leem. Nunca traga aqui valores a receber/pagar, saldo, comissões, salários, custo de peça ou dados bancários — diga que manda no privado.'
         : 'Você está numa conversa PRIVADA.',
@@ -655,8 +667,19 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
       ctx.persona === 'diretor' ? '- Como diretor: consultas rápidas você mesmo responde; trabalho da área de um colega, use delegar. Não diga "vou fazer" sem fazer ou delegar na mesma resposta.' : '- Se o pedido for claramente de outra área, faça o que estiver ao seu alcance e diga quem da equipe cuida do resto.',
       '',
       'Ferramentas disponíveis agora:', ferramentas.map((f) => `- ${f.def.name}`).join('\n'),
+    ].join('\n');
+    // O que muda a cada mensagem fica DEPOIS do ponto de cache.
+    const variavel = [
+      'Pessoas da empresa que estão no Telegram:', pessoas || '(ninguém vinculado ainda)',
+      '',
+      `Agora: ${a.data.split('-').reverse().join('/')} ${String(a.hora).padStart(2, '0')}:${String(a.minuto).padStart(2, '0')} (horário de Brasília).`,
+      `Quem está falando com você: ${ctx.user.nome} (login ${ctx.user.usuario}, perfil ${ctx.user.acesso}). Você trabalha com as permissões DESTA pessoa.`,
       '',
       'Conversa recente neste chat (mais antiga primeiro):', conversa || '(sem histórico)',
     ].join('\n');
+    return [
+      { type: 'text', text: fixo, cache_control: { type: 'ephemeral' } },
+      { type: 'text', text: variavel },
+    ];
   }
 }

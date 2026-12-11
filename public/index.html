@@ -17809,12 +17809,13 @@ async function viewEquipe(c){
       <ol style="font-size:12.5px;line-height:1.7;margin:0 0 10px 18px;padding:0">
         <li>No Telegram, fale com <b>@BotFather</b> e crie um robô para cada agente (/newbot). Comece pelo do Ricardo; os outros são opcionais — sem robô próprio o agente fala pelo do Ricardo.</li>
         <li>No Render, em <i>Environment</i>, cadastre os tokens: ${(st.agentes||[]).map(a=>'<span class="mono">'+esc(a.envToken)+'</span>').join(', ')}. Nunca mande o token por mensagem.</li>
+        <li>Voz (opcional): <span class="mono">GROQ_API_KEY</span> para os agentes ouvirem áudio (plano gratuito do Groq) e <span class="mono">GOOGLE_TTS_API_KEY</span> para responderem falando (cota gratuita do Google Cloud). Sem elas, respondem por texto.</li>
         <li>Volte aqui e clique em <b>Conectar robôs</b>.</li>
         <li>Crie o grupo da equipe, adicione os robôs e torne o <b>Ricardo administrador</b> do grupo (assim ele lê o grupo todo). Mande <span class="mono">/grupo</span> no grupo.</li>
         <li>Cada funcionário entra nesta tela, gera o código e manda <span class="mono">/vincular CÓDIGO</span> ao Ricardo.</li>
       </ol>
       <button class="btn-primary" onclick="APP.eqConfigurar()">🔌 Conectar robôs</button> <span id="eq_cfg" class="muted" style="font-size:12px"></span>
-      <div style="margin-top:12px;font-size:12.5px">Grupo da equipe: ${st.grupo?('<b>'+esc(st.grupo.nome||'registrado')+'</b>'):'<span style="color:#8a5a00">ainda não registrado (/grupo)</span>'} · IA: ${st.iaConfigurada?'ok':'<span style="color:#c14a34">sem chave</span>'} · voz (ouvir e falar): ${st.vozConfigurada?'ok':'<span style="color:#8a5a00">falta OPENAI_API_KEY</span>'} · rotinas automáticas: ${esc(st.rotinas)}</div>
+      <div style="margin-top:12px;font-size:12.5px">Grupo da equipe: ${st.grupo?('<b>'+esc(st.grupo.nome||'registrado')+'</b>'):'<span style="color:#8a5a00">ainda não registrado (/grupo)</span>'} · IA: ${st.iaConfigurada?'ok':'<span style="color:#c14a34">sem chave</span>'} · modelo: <span class="mono">${esc(st.modelo||'—')}</span> · ouvir áudio: ${st.vozOuvir?('<b>'+(st.vozOuvir==='groq'?'Groq (grátis)':'OpenAI')+'</b>'):'<span style="color:#8a5a00">falta GROQ_API_KEY</span>'} · falar: ${st.vozFalar?('<b>'+(st.vozFalar==='google'?'Google':'OpenAI')+'</b>'):'<span style="color:#8a5a00">só texto (falta GOOGLE_TTS_API_KEY)</span>'} · rotinas automáticas: ${esc(st.rotinas)}</div>
       ${(st.vinculados||[]).length?`<table class="tbl" style="margin-top:10px"><thead><tr><th>Telegram</th><th>Pessoa</th><th>Login</th><th>Perfil</th></tr></thead><tbody>${st.vinculados.map(v=>`<tr><td>${esc(v.telegram||'—')}</td><td>${esc(v.nome)}</td><td class="mono">${esc(v.login)}</td><td>${esc(v.perfil)}</td></tr>`).join('')}</tbody></table>`:'<div class="muted" style="font-size:12px;margin-top:6px">Ninguém vinculado ainda.</div>'}
     </div>`:'';
   c.innerHTML = toolbar('Equipe virtual','','','')
