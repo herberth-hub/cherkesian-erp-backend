@@ -17808,13 +17808,17 @@ async function viewEquipe(c){
   const config=adm?`<div class="sect"><h3>Configuração (só o administrador)</h3>
       <ol style="font-size:12.5px;line-height:1.7;margin:0 0 10px 18px;padding:0">
         <li>No Telegram, fale com <b>@BotFather</b> e crie um robô para cada agente (/newbot). Comece pelo do Ricardo; os outros são opcionais — sem robô próprio o agente fala pelo do Ricardo.</li>
-        <li>No Render, em <i>Environment</i>, cadastre os tokens: ${(st.agentes||[]).map(a=>'<span class="mono">'+esc(a.envToken)+'</span>').join(', ')}. Nunca mande o token por mensagem.</li>
+        <li>Copie o token que o BotFather mostrar (a linha <span class="mono">123456789:ABC…</span>), cole abaixo no agente certo e clique em <b>Salvar</b>. O robô liga na hora. Nunca mande o token por mensagem.</li>
         <li>Voz (opcional): <span class="mono">GROQ_API_KEY</span> para os agentes ouvirem áudio (plano gratuito do Groq) e <span class="mono">GOOGLE_TTS_API_KEY</span> para responderem falando (cota gratuita do Google Cloud). Sem elas, respondem por texto.</li>
-        <li>Volte aqui e clique em <b>Conectar robôs</b>.</li>
         <li>Crie o grupo da equipe, adicione os robôs e torne o <b>Ricardo administrador</b> do grupo (assim ele lê o grupo todo). Mande <span class="mono">/grupo</span> no grupo.</li>
         <li>Cada funcionário entra nesta tela, gera o código e manda <span class="mono">/vincular CÓDIGO</span> ao Ricardo.</li>
       </ol>
-      <button class="btn-primary" onclick="APP.eqConfigurar()">🔌 Conectar robôs</button> <span id="eq_cfg" class="muted" style="font-size:12px"></span>
+      <div style="border:1px solid #e3e3e3;border-radius:10px;padding:8px 12px;margin-bottom:10px">${(st.agentes||[]).map(a=>`<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:6px 0">
+        <div style="min-width:170px"><b>${esc(a.apelido)}</b> <span class="muted" style="font-size:11.5px">${a.robo?('✅ @'+esc(a.username||'?')+(a.origem==='env'?' · Render':'')):(a.id==='diretor'?'⚠️ obrigatório':'opcional')}</span></div>
+        <input type="password" id="eq_tk_${a.id}" placeholder="cole aqui o token do @BotFather" autocomplete="off" style="flex:1;min-width:200px">
+        <button class="btn-sm" onclick="APP.eqSalvarToken('${a.id}')">Salvar</button>${a.origem==='erp'?`<button class="btn-sm" title="Apagar o token guardado no ERP" onclick="APP.eqSalvarToken('${a.id}',true)">Remover</button>`:''}
+      </div>`).join('')}<div id="eq_tk_msg" style="font-size:12px;margin-top:4px"></div></div>
+      <button class="btn-ghost" onclick="APP.eqConfigurar()" title="Reaponta todos os robôs para este servidor">🔌 Reconectar robôs</button> <span id="eq_cfg" class="muted" style="font-size:12px"></span>
       <div style="margin-top:12px;font-size:12.5px">Grupo da equipe: ${st.grupo?('<b>'+esc(st.grupo.nome||'registrado')+'</b>'):'<span style="color:#8a5a00">ainda não registrado (/grupo)</span>'} · IA: ${st.iaConfigurada?'ok':'<span style="color:#c14a34">sem chave</span>'} · modelo: <span class="mono">${esc(st.modelo||'—')}</span> · ouvir áudio: ${st.vozOuvir?('<b>'+(st.vozOuvir==='groq'?'Groq (grátis)':'OpenAI')+'</b>'):'<span style="color:#8a5a00">falta GROQ_API_KEY</span>'} · falar: ${st.vozFalar?('<b>'+(st.vozFalar==='google'?'Google':'OpenAI')+'</b>'):'<span style="color:#8a5a00">só texto (falta GOOGLE_TTS_API_KEY)</span>'} · rotinas automáticas: ${esc(st.rotinas)}</div>
       ${(st.vinculados||[]).length?`<table class="tbl" style="margin-top:10px"><thead><tr><th>Telegram</th><th>Pessoa</th><th>Login</th><th>Perfil</th></tr></thead><tbody>${st.vinculados.map(v=>`<tr><td>${esc(v.telegram||'—')}</td><td>${esc(v.nome)}</td><td class="mono">${esc(v.login)}</td><td>${esc(v.perfil)}</td></tr>`).join('')}</tbody></table>`:'<div class="muted" style="font-size:12px;margin-top:6px">Ninguém vinculado ainda.</div>'}
     </div>`:'';
@@ -17835,6 +17839,19 @@ async function eqCodigo(){
     <div class="muted" style="font-size:12px">Mande esta mensagem ao robô do Ricardo${r.robo?' (<b>@'+esc(r.robo)+'</b>)':''} no Telegram, em até 15 minutos:</div>
     <div class="mono" style="font-size:22px;font-weight:800;letter-spacing:.06em;margin:6px 0">/vincular ${esc(r.codigo)}</div>
     ${r.robo?`<a class="btn-sm" href="https://t.me/${encodeURIComponent(r.robo)}" target="_blank" rel="noopener">Abrir o Telegram</a>`:''}</div>`;
+}
+async function eqSalvarToken(id, remover){
+  const inp=$('eq_tk_'+id), msg=$('eq_tk_msg');
+  const token=remover?'':String(inp&&inp.value||'').trim();
+  if(!remover&&!token){ toast('Cole o token do @BotFather primeiro.','err'); return; }
+  if(remover&&!confirm('Remover o token deste robô guardado no ERP?')) return;
+  if(msg) msg.textContent='conferindo com o Telegram…';
+  try{
+    const r=await api('/equipe/robo',{method:'POST',body:{persona:id,token}});
+    if(inp) inp.value='';
+    toast(remover?'Token removido.':('Robô @'+r.username+' ligado.'+(r.webhook&&r.webhook.ok?'':' Webhook: '+(r.webhook&&r.webhook.erro||'pendente'))), r.webhook&&r.webhook.ok===false&&!remover?'err':'ok');
+    loadRoute();
+  }catch(e){ if(msg) msg.innerHTML='<span style="color:#c14a34">'+esc(e.message)+'</span>'; }
 }
 async function eqConfigurar(){
   const el=$('eq_cfg'); if(el) el.textContent='conectando…';
@@ -20345,7 +20362,7 @@ async function anomAnexo(ev,id,eventoId){
 }
 
 // ---------- API pública p/ onclick ----------
-window.APP = { eqCodigo, eqConfigurar, tecAplicarSugestao, tecManual,
+window.APP = { eqCodigo, eqConfigurar, eqSalvarToken, tecAplicarSugestao, tecManual,
   pcAba, pcAbrir, pcSoGrupos, pcAplicar, pcPeriodoRapido, pcCsv, pcBusca, pcFormConta, pcSalvarConta, pcExcluirConta, pcFiltroCat, pcVincOpcoes, pcFormVinculo, pcSalvarVinculo, pcConfirmar, pcConfirmarTodas, pcDesvincular,
   mkBaseUpload, mkBaseCarregar, mkPintarBase, mkBaseDesenhar, mkConta, mkCanvasPick, mkParteSet, mkParteDel, mkParteReset, mkPartesUI, mkSalvarBase,
   login(){ doLogin(val('l_user'), $('l_pass').value); },

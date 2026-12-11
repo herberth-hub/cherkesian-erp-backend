@@ -40,6 +40,14 @@ export class EquipeController {
     return this.equipe.configurarWebhooks();
   }
 
+  /** Token do robô colado na tela (só o administrador). Token vazio remove. */
+  @Post('robo')
+  @HttpCode(HttpStatus.OK)
+  robo(@CurrentUser() user: AuthUser, @Body() body: { persona?: string; token?: string }) {
+    if (user.acesso !== 'total') throw new ForbiddenException('Só o administrador configura os robôs.');
+    return this.equipe.salvarRobo(user, String(body?.persona ?? ''), String(body?.token ?? ''));
+  }
+
   @Get('tarefas')
   tarefas(@CurrentUser() user: AuthUser, @Query('status') status?: string) {
     return this.equipe.tarefas(user, status);

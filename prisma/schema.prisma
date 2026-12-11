@@ -2140,3 +2140,16 @@ model EquipeMensagem {
 
   @@index([chatId, criadoEm])
 }
+
+/// Token de robô do Telegram colado na tela "Equipe virtual" (cifrado; vale mais que a variável do Render).
+model EquipeRobo {
+  id            Int      @id @default(autoincrement())
+  empresaId     Int
+  persona       String // diretor | pcp | engenharia | atendente
+  tokenCifrado  String   @db.Text
+  username      String?
+  atualizadoEm  DateTime @updatedAt
+  atualizadoPor String?
+
+  @@unique([empresaId, persona])
+}

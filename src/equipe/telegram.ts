@@ -33,6 +33,9 @@ export function segredoWebhook(token: string): string {
 export class TelegramBot {
   constructor(private readonly token: string) {}
 
+  /** Segredo que o Telegram manda no webhook deste robô. */
+  get segredo(): string { return segredoWebhook(this.token); }
+
   private async chamar<T = unknown>(metodo: string, corpo: Record<string, unknown>): Promise<T> {
     const r = await fetch(`${API}/bot${this.token}/${metodo}`, {
       method: 'POST',

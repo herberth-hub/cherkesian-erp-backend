@@ -10,6 +10,7 @@ import { perfilPodeAcessar, podeVerFinanceiro } from '../common/rbac/acesso.conf
 import { ACOES_ERP, ORDEM_PERSONAS, PERSONAS, PersonaId, agoraSP, partirMensagem, personaChamada, rotinasDaVez, textoTelegram } from './personas';
 import { TelegramBot, TgMessage, TgUpdate, segredoWebhook } from './telegram';
 import { VozEquipe } from './voz';
+import { cifrar, decifrar, pareceTokenTelegram } from './cofre';
 
 /** Ferramentas que nunca rodam num GRUPO: o que aparece ali todo mundo do grupo lê. */
 const SO_NO_PRIVADO = new Set([
@@ -56,6 +57,8 @@ interface Contexto {
 export class EquipeService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(EquipeService.name);
   private readonly bots = new Map<PersonaId, TelegramBot>();
+  /** De onde veio o token de cada robô: colado na tela (erp) ou variável do Render (env). */
+  private readonly origem = new Map<PersonaId, 'erp' | 'env'>();
   private readonly usernames: Partial<Record<PersonaId, string>> = {};
   private readonly client: Anthropic | null;
   private readonly model: string;
@@ -75,7 +78,7 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
   ) {
     for (const id of ORDEM_PERSONAS) {
       const tk = this.config.get<string>(PERSONAS[id].envToken);
-      if (tk) this.bots.set(id, new TelegramBot(tk.trim()));
+      if (tk) { this.bots.set(id, new TelegramBot(tk.trim())); this.origem.set(id, 'env'); }
     }
     const key = this.config.get<string>('ANTHROPIC_API_KEY');
     this.client = key ? new Anthropic({ apiKey: key }) : null;
@@ -85,11 +88,73 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
     this.empresaId = Number(this.config.get<string>('EQUIPE_EMPRESA_ID') || 1);
   }
 
-  onModuleInit() {
-    if (!this.bots.has('diretor') || !this.client || this.config.get<string>('EQUIPE_ROTINAS') === 'off') return;
+  async onModuleInit() {
+    await this.carregarRobosSalvos().catch((e) => this.logger.warn(`robôs salvos: ${(e as Error).message}`));
+    this.iniciarRotinas();
+    void this.carregarUsernames();
+  }
+
+  /** Rotinas (cobranças da Paty, resumo do Ricardo): só com o robô do Ricardo e a IA ligados. */
+  private iniciarRotinas() {
+    if (this.timer || !this.bots.has('diretor') || !this.client || this.config.get<string>('EQUIPE_ROTINAS') === 'off') return;
     this.timer = setInterval(() => void this.rodarRotinas().catch((e) => this.logger.warn(`rotinas: ${(e as Error).message}`)), 60_000);
     this.timer.unref?.();
-    void this.carregarUsernames();
+  }
+
+  /** Tokens colados na tela valem mais que os do Render. */
+  private async carregarRobosSalvos() {
+    const salvos = await this.prisma.equipeRobo.findMany({ where: { empresaId: this.empresaId } });
+    for (const r of salvos) {
+      if (!ORDEM_PERSONAS.includes(r.persona as PersonaId)) continue;
+      try {
+        this.bots.set(r.persona as PersonaId, new TelegramBot(decifrar(r.tokenCifrado)));
+        this.origem.set(r.persona as PersonaId, 'erp');
+        if (r.username) this.usernames[r.persona as PersonaId] = r.username;
+      } catch (e) {
+        this.logger.warn(`token salvo de ${r.persona} ilegível (segredo do servidor mudou?) — cole de novo na tela: ${(e as Error).message}`);
+      }
+    }
+  }
+
+  /**
+   * Token colado na tela pelo administrador: confere no Telegram, guarda cifrado,
+   * liga o robô na hora e já aponta o webhook. Token vazio = remove (volta ao do Render, se houver).
+   */
+  async salvarRobo(user: AuthUser, persona: string, token: string) {
+    if (!ORDEM_PERSONAS.includes(persona as PersonaId)) throw new BadRequestException('Agente desconhecido.');
+    const id = persona as PersonaId;
+    const tk = String(token ?? '').trim();
+    if (!tk) {
+      await this.prisma.equipeRobo.deleteMany({ where: { empresaId: this.empresaId, persona: id } });
+      const env = this.config.get<string>(PERSONAS[id].envToken)?.trim();
+      if (env) { this.bots.set(id, new TelegramBot(env)); this.origem.set(id, 'env'); } else { this.bots.delete(id); this.origem.delete(id); delete this.usernames[id]; }
+      return { ok: true, removido: true, robo: this.bots.has(id) };
+    }
+    if (!pareceTokenTelegram(tk)) throw new BadRequestException('Isso não parece um token do @BotFather (formato 123456789:ABC...). Copie a linha inteira do token.');
+    const bot = new TelegramBot(tk);
+    let username: string;
+    try { username = (await bot.eu()).username ?? ''; } catch {
+      throw new BadRequestException('O Telegram recusou esse token. Confira se copiou o token inteiro do @BotFather (ou gere outro com /token).');
+    }
+    await this.prisma.equipeRobo.upsert({
+      where: { empresaId_persona: { empresaId: this.empresaId, persona: id } },
+      create: { empresaId: this.empresaId, persona: id, tokenCifrado: cifrar(tk), username, atualizadoPor: user.usuario },
+      update: { tokenCifrado: cifrar(tk), username, atualizadoPor: user.usuario },
+    });
+    this.bots.set(id, bot);
+    this.origem.set(id, 'erp');
+    this.usernames[id] = username;
+    let webhook: { ok: boolean; erro?: string } = { ok: false, erro: 'sem endereço público (EQUIPE_URL_PUBLICA / RENDER_EXTERNAL_URL)' };
+    const base = this.urlPublica();
+    if (base) {
+      try { await bot.configurarWebhook(`${base}/api/v1/equipe/telegram/${id}`); webhook = { ok: true }; } catch (e) { webhook = { ok: false, erro: (e as Error).message }; }
+    }
+    this.iniciarRotinas();
+    return { ok: true, username, webhook };
+  }
+
+  private urlPublica(): string {
+    return (this.config.get<string>('EQUIPE_URL_PUBLICA') || this.config.get<string>('RENDER_EXTERNAL_URL') || '').replace(/\/+$/, '');
   }
 
   onModuleDestroy() {
@@ -131,7 +196,7 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
       modelo: this.model,
       agentes: ORDEM_PERSONAS.map((id) => ({
         id, nome: PERSONAS[id].nome, apelido: PERSONAS[id].apelido, cargo: PERSONAS[id].cargo,
-        robo: this.bots.has(id), username: this.usernames[id] ?? null, envToken: PERSONAS[id].envToken,
+        robo: this.bots.has(id), username: this.usernames[id] ?? null, envToken: PERSONAS[id].envToken, origem: this.origem.get(id) ?? null,
       })),
       grupo: grupo ? { nome: grupo.nome, desde: grupo.criadoEm } : null,
       meuVinculo: meu ? { username: meu.username, nome: meu.nome, desde: meu.criadoEm } : null,
@@ -154,9 +219,9 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
 
   /** Aponta o webhook de cada robô para este servidor. */
   async configurarWebhooks() {
-    const base = (this.config.get<string>('EQUIPE_URL_PUBLICA') || this.config.get<string>('RENDER_EXTERNAL_URL') || '').replace(/\/+$/, '');
+    const base = this.urlPublica();
     if (!base) throw new BadRequestException('Defina EQUIPE_URL_PUBLICA (ou rode no Render, que informa RENDER_EXTERNAL_URL).');
-    if (!this.bots.size) throw new BadRequestException('Nenhum robô configurado. Cadastre ao menos TELEGRAM_BOT_DIRETOR no Render.');
+    if (!this.bots.size) throw new BadRequestException('Nenhum robô configurado. Cole o token do robô do Ricardo nesta tela.');
     const out: Array<{ agente: string; ok: boolean; username?: string; erro?: string }> = [];
     for (const [id, bot] of this.bots) {
       try {
@@ -194,8 +259,7 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
 
   segredoValido(persona: string, segredo: string | undefined): boolean {
     const bot = this.bots.get(persona as PersonaId);
-    const tk = bot ? this.config.get<string>(PERSONAS[persona as PersonaId].envToken)?.trim() : null;
-    return !!tk && !!segredo && segredo === segredoWebhook(tk);
+    return !!bot && !!segredo && segredo === bot.segredo;
   }
 
   /** Recebe a atualização e responde ao Telegram na hora; o trabalho segue em segundo plano. */
