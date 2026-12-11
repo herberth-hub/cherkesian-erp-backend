@@ -1,5 +1,5 @@
 import { Type } from 'class-transformer';
-import { IsArray, IsBoolean, IsInt, IsIn, IsNotEmpty, IsNumber, IsOptional, IsString, Matches, MaxLength, Min, ValidateNested } from 'class-validator';
+import { IsArray, IsBoolean, IsInt, IsIn, IsNotEmpty, IsNumber, IsOptional, IsString, Matches, Max, MaxLength, Min, ValidateNested } from 'class-validator';
 
 export class CreateFuncionarioDto {
   @IsString() @IsNotEmpty({ message: 'Informe o nome do funcionário.' }) @MaxLength(160) nome!: string;
@@ -76,4 +76,18 @@ export class RecessoDto {
   @IsString() @IsNotEmpty({ message: 'Informe o primeiro dia parado.' }) @MaxLength(30) inicio!: string;
   @IsString() @IsNotEmpty({ message: 'Informe o último dia parado.' }) @MaxLength(30) fim!: string;
   @IsOptional() @IsString() @MaxLength(120) descricao?: string;
+}
+
+/** Período de férias informado pela contabilidade (ou acertado à mão). */
+export class FeriasPeriodoDto {
+  @IsInt() @Min(1) funcionarioId!: number;
+  @IsString() @IsNotEmpty({ message: 'Informe o início do período aquisitivo.' }) @MaxLength(30) aquisitivoInicio!: string;
+  /** Em branco = 12 meses a partir do início. */
+  @IsOptional() @IsString() @MaxLength(30) aquisitivoFim?: string;
+  /** Data limite (fim do concessivo). Em branco = 12 meses depois do aquisitivo. */
+  @IsOptional() @IsString() @MaxLength(30) limite?: string;
+  @IsOptional() @IsInt() @Min(0) @Max(30) diasDireito?: number;
+  @IsOptional() @IsInt() @Min(0) @Max(30) diasGozados?: number;
+  @IsOptional() @IsIn(['contabilidade', 'manual']) fonte?: string;
+  @IsOptional() @IsString() @MaxLength(300) obs?: string;
 }

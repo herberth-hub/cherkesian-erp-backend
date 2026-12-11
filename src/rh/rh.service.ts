@@ -2,7 +2,8 @@ import { BadRequestException, Injectable, NotFoundException } from '@nestjs/comm
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { ArquivosService } from '../arquivos/arquivos.service';
-import { ComprovanteDto, CreateFuncionarioDto, FeriasDto, PontoBatchDto, PontoItemDto, RecessoDto, UpdateFuncionarioDto } from './dto/rh.dto';
+import { ComprovanteDto, CreateFuncionarioDto, FeriasDto, FeriasPeriodoDto, PontoBatchDto, PontoItemDto, RecessoDto, UpdateFuncionarioDto } from './dto/rh.dto';
+import { DIAS_AVISO_FERIAS, periodoAPartirDe, periodosCalculados, situacaoDoPeriodo } from './ferias-controle.util';
 import { diasTrabalhadosNoMes, feriadosNacionais, Periodo } from './dias-trabalhados.util';
 
 @Injectable()
@@ -219,6 +220,101 @@ export class RhService {
     const r = await this.prisma.rhRecesso.findUnique({ where: { id } });
     if (!r || r.empresaId !== empresaId) throw new NotFoundException('Registro não encontrado.');
     await this.prisma.rhRecesso.delete({ where: { id } });
+    return { ok: true };
+  }
+
+  // ===== Controle de férias: aquisitivo, limite do concessivo e aviso de vencimento =====
+  /** Hoje no horário de Brasília, como dia UTC (é como as datas ficam no banco). */
+  private hojeBR(): Date {
+    const a = new Date(Date.now() - 3 * 3600 * 1000);
+    return new Date(Date.UTC(a.getUTCFullYear(), a.getUTCMonth(), a.getUTCDate()));
+  }
+
+  /**
+   * Situação das férias de cada colaborador ativo. Vale o que a contabilidade
+   * informou (FeriasPeriodo); o que ela não cobre é CALCULADO pela admissão e sai
+   * marcado como tal — sem registro de gozo, o período conta como pendente.
+   * `alertas` = vencidas ou a vencer em até 2 meses (é o que vai para a Dashboard).
+   */
+  async feriasControle(empresaId: number, hoje: Date = this.hojeBR()) {
+    const [funcs, guardados, agendadas, recessos] = await Promise.all([
+      this.prisma.funcionario.findMany({
+        where: { empresaId, ativo: true, demissao: null },
+        orderBy: { nome: 'asc' },
+        select: { id: true, nome: true, cargo: true, admissao: true },
+      }),
+      this.prisma.feriasPeriodo.findMany({ where: { funcionario: { empresaId } }, orderBy: { aquisitivoInicio: 'asc' } }),
+      this.prisma.ferias.findMany({
+        where: { funcionario: { empresaId }, tipo: 'ferias', fim: { gte: hoje } },
+        orderBy: { inicio: 'asc' },
+        select: { id: true, funcionarioId: true, inicio: true, fim: true, dias: true, status: true },
+      }),
+      this.prisma.rhRecesso.findMany({ where: { empresaId, fim: { gte: hoje } }, orderBy: { inicio: 'asc' }, select: { inicio: true, fim: true, descricao: true } }),
+    ]);
+    const dia = (x: Date) => x.toISOString().slice(0, 10);
+    const semAdmissao: string[] = [];
+    const funcionarios = funcs.map((f) => {
+      const meus = guardados.filter((g) => g.funcionarioId === f.id);
+      // O cálculo só cobre o que a contabilidade ainda não informou.
+      const ultimo = meus.length ? meus[meus.length - 1].aquisitivoFim : null;
+      const desde = ultimo ? new Date(ultimo.getTime() + 86400000) : f.admissao;
+      if (!f.admissao && !meus.length) semAdmissao.push(f.nome);
+      const calculados = desde ? periodosCalculados(desde, hoje) : [];
+      const periodos = [
+        ...meus.map((g) => ({ id: g.id as number | null, base: { aquisitivoInicio: g.aquisitivoInicio, aquisitivoFim: g.aquisitivoFim, limite: g.limite }, diasDireito: g.diasDireito, diasGozados: g.diasGozados, fonte: g.fonte, obs: g.obs })),
+        ...calculados.map((c) => ({ id: null as number | null, base: c, diasDireito: 30, diasGozados: 0, fonte: 'calculado', obs: null as string | null })),
+      ].map((p) => {
+        const s = situacaoDoPeriodo(p.base, p.diasDireito, p.diasGozados, hoje);
+        return {
+          id: p.id, funcionarioId: f.id, funcionario: f.nome,
+          aquisitivoInicio: dia(p.base.aquisitivoInicio), aquisitivoFim: dia(p.base.aquisitivoFim), limite: dia(p.base.limite),
+          diasDireito: p.diasDireito, diasGozados: p.diasGozados, saldo: s.saldo,
+          situacao: s.situacao, comecarAte: dia(s.comecarAte), diasParaComecar: s.diasParaComecar, diasParaLimite: s.diasParaLimite, naoCabeMais: s.naoCabeMais,
+          fonte: p.fonte, obs: p.obs,
+        };
+      });
+      return {
+        id: f.id, nome: f.nome, cargo: f.cargo, admissao: f.admissao ? dia(f.admissao) : null,
+        agendadas: agendadas.filter((a) => a.funcionarioId === f.id).map((a) => ({ id: a.id, inicio: dia(a.inicio), fim: dia(a.fim), dias: a.dias, status: a.status })),
+        periodos,
+      };
+    });
+    const alertas = funcionarios
+      .flatMap((f) => f.periodos.filter((p) => p.situacao === 'vencida' || p.situacao === 'a_vencer').map((p) => ({ ...p, agendadas: f.agendadas })))
+      .sort((a, b) => a.diasParaComecar - b.diasParaComecar);
+    return {
+      hoje: dia(hoje), diasAviso: DIAS_AVISO_FERIAS, semAdmissao,
+      coletivas: recessos.map((r) => ({ inicio: dia(r.inicio), fim: dia(r.fim), descricao: r.descricao })),
+      alertas, funcionarios,
+    };
+  }
+
+  /** Grava (ou corrige) o período de férias de um colaborador — chave: início do aquisitivo. */
+  async salvarFeriasPeriodo(dto: FeriasPeriodoDto, empresaId: number, usuario?: string) {
+    await this.obter(dto.funcionarioId, empresaId);
+    const ini = this.parseData(dto.aquisitivoInicio);
+    if (!ini) throw new BadRequestException('Início do período aquisitivo inválido.');
+    const padrao = periodoAPartirDe(ini);
+    const fim = this.parseData(dto.aquisitivoFim) ?? padrao.aquisitivoFim;
+    const limite = this.parseData(dto.limite) ?? new Date(Date.UTC(fim.getUTCFullYear() + 1, fim.getUTCMonth(), fim.getUTCDate()));
+    if (fim <= ini) throw new BadRequestException('O fim do aquisitivo tem de ser depois do início.');
+    if (limite <= fim) throw new BadRequestException('A data limite tem de ser depois do fim do aquisitivo.');
+    const diasDireito = dto.diasDireito ?? 30;
+    const diasGozados = dto.diasGozados ?? 0;
+    if (diasGozados > diasDireito) throw new BadRequestException('Dias gozados não pode passar dos dias de direito.');
+    const dados = { aquisitivoFim: fim, limite, diasDireito, diasGozados, fonte: dto.fonte || 'manual', obs: dto.obs?.trim() || null, atualizadoPor: usuario || null };
+    return this.prisma.feriasPeriodo.upsert({
+      where: { funcionarioId_aquisitivoInicio: { funcionarioId: dto.funcionarioId, aquisitivoInicio: ini } },
+      create: { funcionarioId: dto.funcionarioId, aquisitivoInicio: ini, ...dados },
+      update: dados,
+    });
+  }
+
+  /** Apaga o registro; o período volta a ser o calculado pela admissão. */
+  async removerFeriasPeriodo(id: number, empresaId: number) {
+    const p = await this.prisma.feriasPeriodo.findUnique({ where: { id }, include: { funcionario: { select: { empresaId: true } } } });
+    if (!p || p.funcionario.empresaId !== empresaId) throw new NotFoundException('Registro não encontrado.');
+    await this.prisma.feriasPeriodo.delete({ where: { id } });
     return { ok: true };
   }
 

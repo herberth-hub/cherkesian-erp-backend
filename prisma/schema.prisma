@@ -1781,6 +1781,7 @@ model Funcionario {
   pontos         PontoRegistro[]
   ferias         Ferias[]
   comprovantes   FuncionarioComprovante[]
+  feriasPeriodos FeriasPeriodo[]
 
   @@index([empresaId])
 }
@@ -1816,6 +1817,28 @@ model Ferias {
   criadoEm      DateTime    @default(now())
 
   @@index([funcionarioId])
+}
+
+/// Período de férias do colaborador conforme a CONTABILIDADE (ou acertado à mão):
+/// aquisitivo, data limite do concessivo e quantos dias já foram gozados. Quando
+/// existe, vale no lugar do período que o sistema calcula pela admissão. É daqui
+/// que sai o aviso de férias vencendo na Dashboard (2 meses antes).
+model FeriasPeriodo {
+  id               Int         @id @default(autoincrement())
+  funcionarioId    Int
+  funcionario      Funcionario @relation(fields: [funcionarioId], references: [id], onDelete: Cascade)
+  aquisitivoInicio DateTime
+  aquisitivoFim    DateTime
+  limite           DateTime    // fim do concessivo: as férias têm de terminar até aqui
+  diasDireito      Int         @default(30)
+  diasGozados      Int         @default(0)
+  fonte            String      @default("manual") // contabilidade|manual
+  obs              String?
+  atualizadoPor    String?
+  atualizadoEm     DateTime    @updatedAt
+  criadoEm         DateTime    @default(now())
+
+  @@unique([funcionarioId, aquisitivoInicio])
 }
 
 /// Dias em que a EMPRESA não tem expediente: férias coletivas, recesso, ponte,

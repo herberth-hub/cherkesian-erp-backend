@@ -1,7 +1,7 @@
 import { Body, Controller, Delete, ForbiddenException, Get, Param, ParseIntPipe, Patch, Post, Query, Res } from '@nestjs/common';
 import type { Response } from 'express';
 import { RhService } from './rh.service';
-import { ComprovanteDto, CreateFuncionarioDto, FeriasDto, PontoBatchDto, PontoItemDto, RecessoDto, UpdateFuncionarioDto } from './dto/rh.dto';
+import { ComprovanteDto, CreateFuncionarioDto, FeriasDto, FeriasPeriodoDto, PontoBatchDto, PontoItemDto, RecessoDto, UpdateFuncionarioDto } from './dto/rh.dto';
 import { Areas } from '../common/decorators/acesso.decorator';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { AuthUser } from '../auth/auth.types';
@@ -52,6 +52,22 @@ export class RhController {
   vales(@Query('mes') mes: string, @CurrentUser() user: AuthUser) {
     exigirDono(user);
     return this.rh.valesDoMes(user.empresaId, mes);
+  }
+
+  // ---- Controle de férias (aquisitivo, limite do concessivo, aviso de vencimento) ----
+  @Get('ferias-controle')
+  feriasControle(@CurrentUser() user: AuthUser) {
+    return this.rh.feriasControle(user.empresaId);
+  }
+
+  @Post('ferias-periodos')
+  salvarFeriasPeriodo(@Body() dto: FeriasPeriodoDto, @CurrentUser() user: AuthUser) {
+    return this.rh.salvarFeriasPeriodo(dto, user.empresaId, user.usuario);
+  }
+
+  @Delete('ferias-periodos/:id')
+  removerFeriasPeriodo(@Param('id', ParseIntPipe) id: number, @CurrentUser() user: AuthUser) {
+    return this.rh.removerFeriasPeriodo(id, user.empresaId);
   }
 
   // ---- Dias sem expediente da empresa (férias coletivas, recesso) ----

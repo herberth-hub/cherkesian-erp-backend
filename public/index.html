@@ -1365,6 +1365,8 @@ function portalVer(){ const v=$('portal_cli'); if(!v||!v.value){ toast('Selecion
 function portalTrocar(){ S._portalCli=null; loadRoute(); }
 async function viewDashboard(c){
   const d = await api('/dashboard');
+  // Férias vencendo: aviso do diretor, 2 meses antes do prazo. Falha aqui não derruba o painel.
+  const fer = ehDonoUI() ? await api('/rh/ferias-controle').catch(()=>null) : null;
   const et = d.pedidos.porEtapa||{};
   const etTxt = Object.keys(et).length ? Object.entries(et).map(([k,v])=>k+': '+v).join(' · ') : '—';
   // Vendedor: a API devolve só a carteira dele e OMITE os blocos da fábrica
@@ -1379,6 +1381,7 @@ async function viewDashboard(c){
       ${d.compras?kpi('Compras aguardando', d.compras.ordensAguardando, 'ordens de compra abertas'):''}
       ${d.estoque?kpi('Estoque crítico', d.estoque.materiaisAbaixoMinimo, 'de '+d.estoque.materiaisCadastrados+' materiais abaixo do mínimo'):''}
     </div>
+    ${feriasSec(fer)}
     ${cobrancasSec(d.cobrancasDia)}
     ${d.alertasTecido?tecidoSec(d.alertasTecido):''}
     ${d.remessasPendentes?remessaSec(d.remessasPendentes):''}
@@ -1572,6 +1575,39 @@ function tecidoSec(list){
         </tr></thead>
         <tbody>${rows}</tbody></table></div>
     <div class="muted" style="font-size:11px;margin-top:4px">Comprar tecido/insumo desses produtos ou o estoque não cobre a produção. "Rende" = peças que o material mais escasso da receita permite.</div></div>`;
+}
+// Férias vencendo (Dashboard do diretor). Vermelho = já venceu ou os dias já não cabem
+// antes do limite; laranja = entra no aviso de 2 meses. "calculado" = sem relatório da
+// contabilidade, contado pela admissão e sem saber se as férias foram gozadas.
+function feriasTag(p){
+  if(p.situacao==='vencida') return `<span style="background:#c14a34;color:#fff;border-radius:6px;padding:1px 7px;font-size:11px;font-weight:700">vencida há ${Math.abs(p.diasParaLimite)}d</span>`;
+  if(p.naoCabeMais) return `<span style="background:#c14a34;color:#fff;border-radius:6px;padding:1px 7px;font-size:11px;font-weight:700">já não cabem ${p.saldo}d</span>`;
+  if(p.situacao==='a_vencer') return `<span style="background:#e08a2b;color:#fff;border-radius:6px;padding:1px 7px;font-size:11px;font-weight:700">começar em até ${p.diasParaComecar}d</span>`;
+  if(p.situacao==='quitada') return '<span class="pill green">gozadas</span>';
+  if(p.situacao==='em_aquisicao') return '<span class="pill gray">em aquisição</span>';
+  return '<span class="pill green">em dia</span>';
+}
+function feriasSec(f){
+  if(!f) return '';
+  const al=f.alertas||[];
+  if(!al.length){
+    const prox=(f.funcionarios||[]).flatMap(x=>x.periodos).filter(p=>p.situacao==='em_dia').sort((a,b)=>a.diasParaComecar-b.diasParaComecar)[0];
+    if(!prox) return '';
+    return `<div class="muted" style="font-size:12px;margin:0 0 12px">🏖 Férias: nada vencendo nos próximos 2 meses. Próximo prazo: <b>${esc(prox.funcionario)}</b> — começar até ${rhFmtD(prox.comecarAte)}. <a href="#" onclick="APP.rhFeriasControle();return false">Ver controle</a></div>`;
+  }
+  const linhas=al.map(p=>{
+    const ag=(p.agendadas||[])[0];
+    return `<div onclick="APP.rhFeriasControle()" onmouseover="this.style.background='#fbf7ec'" onmouseout="this.style.background=''" style="display:flex;justify-content:space-between;align-items:center;gap:12px;padding:8px 10px;border-bottom:1px solid #f0ead8;cursor:pointer">
+      <div style="min-width:0"><div style="font-weight:700">${esc(p.funcionario)}</div>
+        <div class="muted" style="font-size:11px">Período ${rhFmtD(p.aquisitivoInicio)} a ${rhFmtD(p.aquisitivoFim)} · ${p.saldo} dia(s) a gozar · limite ${rhFmtD(p.limite)}${p.fonte==='calculado'?' · <b>calculado pela admissão, sem registro de gozo</b>':''}${ag?' · férias marcadas de '+rhFmtD(ag.inicio)+' a '+rhFmtD(ag.fim):''}</div></div>
+      <div style="text-align:right;white-space:nowrap"><div style="font-size:11.5px;color:#4a473f;margin-bottom:2px">${p.situacao==='vencida'?'prazo acabou':'começar até '+rhFmtD(p.comecarAte)}</div>${feriasTag(p)}</div>
+    </div>`;
+  }).join('');
+  const calc=al.some(p=>p.fonte==='calculado');
+  return `<div class="sect"><h3>🏖 Férias vencendo — aviso com 2 meses de antecedência</h3>
+    <div class="panel" style="padding:0;border-color:#e9c9a0">${linhas}
+      <div class="muted" style="font-size:11.5px;padding:8px 10px">Férias gozadas depois do limite são pagas em dobro.${calc?' Os períodos marcados como <b>calculados</b> ainda não vieram no relatório da contabilidade: se as férias já foram gozadas, marque no controle.':''} <a href="#" onclick="APP.rhFeriasControle();return false">Abrir o controle de férias</a></div>
+    </div></div>`;
 }
 function cobrancasSec(c){
   if(!c) return '';
@@ -15199,7 +15235,7 @@ async function viewRh(c){
   window.__RH_VALES=null;
   if(dono){ try{ const v=await api('/rh/vales?mes='+rhMesVales()); window.__RH_VALES=v; (list||[]).forEach(f=>{ f.__vale=(v.funcionarios||[]).find(x=>x.id===f.id)||null; }); }catch(e){} }
   c.innerHTML = toolbar('Funcionários', 'Novo funcionário', 'APP.formFuncionario()',
-      `<button class="btn-sm" onclick="APP.rhImportar()">📤 Importar ponto</button> <button class="btn-sm" onclick="APP.rhFerias()">📅 Férias / afastamentos</button> <button class="btn-primary" style="padding:2px 10px" onclick="APP.rhFolha()">📊 Folha do mês</button>`)
+      `<button class="btn-sm" onclick="APP.rhImportar()">📤 Importar ponto</button> <button class="btn-sm" onclick="APP.rhFerias()">📅 Férias / afastamentos</button> <button class="btn-sm" onclick="APP.rhFeriasControle()">🏖 Férias a vencer</button> <button class="btn-primary" style="padding:2px 10px" onclick="APP.rhFolha()">📊 Folha do mês</button>`)
     + `<div class="muted" style="font-size:12px;margin:-4px 0 10px">Cadastro, ponto (entrada/almoço/saída), horas extras e férias. A contabilidade acessa e baixa a folha aqui.</div>`
     + (dono ? rhPrevisao(list) : '')
     + panelTable(
@@ -15531,6 +15567,82 @@ async function rhAddFerias(){
   const funcionarioId=Number(val('fe_func')); const inicio=val('fe_ini'), fim=val('fe_fim');
   if(!funcionarioId||!inicio||!fim){ toast('Preencha funcionário, início e fim.','err'); return; }
   try{ await api('/rh/ferias',{method:'POST',body:{funcionarioId,inicio,fim,tipo:val('fe_tipo')}}); toast('Registro adicionado.','ok'); rhFerias(); }
+  catch(e){ toast(e.message,'err'); }
+}
+// ===== Controle de férias: período aquisitivo, limite e saldo por colaborador =====
+async function rhFeriasControle(){
+  let f; try{ f=await api('/rh/ferias-controle'); }catch(e){ toast(e.message,'err'); return; }
+  window.__FER_CTRL=f;
+  const fopts=(f.funcionarios||[]).map(x=>`<option value="${x.id}">${esc(x.nome)}</option>`).join('');
+  const blocos=(f.funcionarios||[]).map(x=>{
+    if(!x.periodos.length) return `<tr><td style="padding:6px;font-weight:700">${esc(x.nome)}</td><td colspan="7" class="muted" style="padding:6px">Sem data de admissão — preencha no cadastro ou lance o período da contabilidade.</td></tr>`;
+    return x.periodos.map((p,i)=>`<tr style="border-top:${i?'1px solid #f3eee0':'2px solid #e7e3d8'}">
+      <td style="padding:5px 6px;font-weight:700">${i?'':esc(x.nome)+(x.admissao?'<div class="muted" style="font-weight:400;font-size:10.5px">adm. '+rhFmtD(x.admissao)+'</div>':'')}</td>
+      <td style="padding:5px 6px;white-space:nowrap">${rhFmtD(p.aquisitivoInicio)} → ${rhFmtD(p.aquisitivoFim)}</td>
+      <td style="padding:5px 6px;white-space:nowrap">${rhFmtD(p.limite)}</td>
+      <td style="padding:5px 6px;text-align:center">${p.diasGozados}/${p.diasDireito}</td>
+      <td style="padding:5px 6px;white-space:nowrap">${p.saldo&&p.situacao!=='em_aquisicao'?rhFmtD(p.comecarAte):'—'}</td>
+      <td style="padding:5px 6px">${feriasTag(p)}</td>
+      <td style="padding:5px 6px"><span class="pill ${p.fonte==='contabilidade'?'green':(p.fonte==='manual'?'gold':'gray')}">${p.fonte==='contabilidade'?'contabilidade':(p.fonte==='manual'?'ajustado':'calculado')}</span></td>
+      <td style="padding:5px 6px;white-space:nowrap;text-align:right">
+        ${p.saldo&&p.situacao!=='em_aquisicao'?`<button class="btn-sm" style="padding:0 7px" title="Marcar que estas férias já foram gozadas" onclick="APP.rhFeriasGozadas(${x.id},'${p.aquisitivoInicio}')">✓ gozadas</button>`:''}
+        <button class="btn-sm" style="padding:0 7px" title="Corrigir datas e dias" onclick="APP.rhFeriasEditar(${x.id},'${p.aquisitivoInicio}')">✎</button>
+        ${p.id?`<button class="btn-sm" style="color:#c14a34;padding:0 7px" title="Apagar o registro (volta ao calculado pela admissão)" onclick="APP.rhFeriasPeriodoDel(${p.id})">✕</button>`:''}
+      </td></tr>`).join('');
+  }).join('');
+  const col=(f.coletivas||[]).map(r=>esc((r.descricao||'Sem expediente')+' de '+rhFmtD(r.inicio)+' a '+rhFmtD(r.fim))).join(' · ');
+  openModal(`<h3>🏖 Controle de férias</h3>
+    <div class="muted" style="font-size:11.5px;margin-bottom:8px">A cada 12 meses de contrato o colaborador adquire férias, que precisam ser <b>gozadas até o limite</b> (12 meses depois) — passou disso, paga em dobro. O aviso entra na Dashboard do diretor <b>${f.diasAviso} dias antes</b> do último dia para começar. Lance aqui o relatório da contabilidade; o que ela não informou aparece como <b>calculado</b> pela admissão e conta como pendente até alguém marcar que foi gozado.${col?' · Programado: '+col+' (só entra na conta dos dias gozados quando lançado aqui).':''}</div>
+    <div style="border:1px solid #ece5d2;border-radius:8px;padding:8px;margin-bottom:10px;background:#faf6ea">
+      <div style="font-weight:700;font-size:12.5px;margin-bottom:4px">Lançar ou corrigir um período</div>
+      <div style="display:grid;grid-template-columns:1.5fr 1fr 1fr 1fr .6fr .6fr;gap:6px;align-items:end">
+        <div class="mrow"><label class="fl">Funcionário</label><select id="fp_func" class="inp">${fopts||'<option>—</option>'}</select></div>
+        ${field('fp_ini','Aquisitivo — início','type="date"')}
+        ${field('fp_fim','Aquisitivo — fim','type="date"')}
+        ${field('fp_lim','Limite para gozar','type="date"')}
+        ${field('fp_dir','Direito','type="number" min="0" max="30" step="1" value="30"')}
+        ${field('fp_goz','Gozados','type="number" min="0" max="30" step="1" value="0"')}
+      </div>
+      <div style="display:grid;grid-template-columns:1fr 2.2fr auto;gap:6px;align-items:end;margin-top:6px">
+        <div class="mrow"><label class="fl">Origem</label><select id="fp_fonte" class="inp"><option value="contabilidade">Relatório da contabilidade</option><option value="manual">Ajuste manual</option></select></div>
+        ${field('fp_obs','Observação','maxlength="300" placeholder="ex.: relatório Deltacont de 12/2026; 10 dias vendidos"')}
+        <button class="btn-primary" style="height:38px" onclick="APP.rhFeriasPeriodoSalvar()">Salvar período</button>
+      </div>
+      <div class="muted" style="font-size:11px;margin-top:4px">Fim e limite em branco = 12 meses de aquisitivo e 12 de prazo, contados do início.</div>
+    </div>
+    <div class="panel" style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:12px"><thead><tr style="background:#faf6ea;color:#8a6d1e">
+      <th style="padding:5px 6px;text-align:left">Funcionário</th><th style="padding:5px 6px;text-align:left">Período aquisitivo</th><th style="padding:5px 6px;text-align:left">Limite</th><th style="padding:5px 6px">Gozados</th><th style="padding:5px 6px;text-align:left">Começar até</th><th style="padding:5px 6px;text-align:left">Situação</th><th style="padding:5px 6px;text-align:left">Origem</th><th></th></tr></thead>
+      <tbody>${blocos||'<tr><td colspan=8 class="muted" style="padding:10px">Nenhum funcionário ativo.</td></tr>'}</tbody></table></div>`, {wide:true});
+}
+function rhFeriasAchar(fid, ini){
+  const f=((window.__FER_CTRL||{}).funcionarios||[]).find(x=>x.id===fid);
+  return f?f.periodos.find(p=>p.aquisitivoInicio===ini):null;
+}
+function rhFeriasEditar(fid, ini){
+  const p=rhFeriasAchar(fid, ini); if(!p) return;
+  const set=(id,v)=>{ const e=$(id); if(e) e.value=v; };
+  set('fp_func',fid); set('fp_ini',p.aquisitivoInicio); set('fp_fim',p.aquisitivoFim); set('fp_lim',p.limite);
+  set('fp_dir',p.diasDireito); set('fp_goz',p.diasGozados); set('fp_obs',p.obs||''); set('fp_fonte',p.fonte==='manual'?'manual':'contabilidade');
+  const e=$('fp_goz'); if(e){ e.focus(); e.scrollIntoView({block:'center'}); }
+}
+async function rhFeriasPeriodoSalvar(){
+  const funcionarioId=Number(val('fp_func')), aquisitivoInicio=val('fp_ini');
+  if(!funcionarioId||!aquisitivoInicio){ toast('Informe o funcionário e o início do período aquisitivo.','err'); return; }
+  const n=(id,pad)=>{ const v=val(id); return v===''?pad:Math.round(Number(v)); };
+  const body={ funcionarioId, aquisitivoInicio, diasDireito:n('fp_dir',30), diasGozados:n('fp_goz',0), fonte:val('fp_fonte') };
+  if(val('fp_fim')) body.aquisitivoFim=val('fp_fim'); if(val('fp_lim')) body.limite=val('fp_lim'); if(val('fp_obs')) body.obs=val('fp_obs');
+  try{ await api('/rh/ferias-periodos',{method:'POST',body}); toast('Período de férias salvo.','ok'); await rhFeriasControle(); if(S.route==='dashboard') loadRoute(); }
+  catch(e){ toast(e.message,'err'); }
+}
+async function rhFeriasGozadas(fid, ini){
+  const p=rhFeriasAchar(fid, ini); if(!p) return;
+  if(!(await uiConfirm({titulo:'Marcar férias como gozadas?', msg:p.funcionario+' — período '+rhFmtD(p.aquisitivoInicio)+' a '+rhFmtD(p.aquisitivoFim)+'. Os '+p.diasDireito+' dias ficam como já gozados e o aviso some. Use só se as férias foram mesmo tiradas.', ok:'Sim, já foram gozadas'}))) return;
+  try{ await api('/rh/ferias-periodos',{method:'POST',body:{ funcionarioId:fid, aquisitivoInicio:p.aquisitivoInicio, aquisitivoFim:p.aquisitivoFim, limite:p.limite, diasDireito:p.diasDireito, diasGozados:p.diasDireito, fonte:p.fonte==='contabilidade'?'contabilidade':'manual', obs:p.obs||undefined }}); toast('Marcado como gozadas.','ok'); await rhFeriasControle(); if(S.route==='dashboard') loadRoute(); }
+  catch(e){ toast(e.message,'err'); }
+}
+async function rhFeriasPeriodoDel(id){
+  if(!(await uiConfirm({tipo:'err', titulo:'Apagar este registro?', msg:'O período volta a ser o calculado pela admissão, como pendente.', ok:'Apagar'}))) return;
+  try{ await api('/rh/ferias-periodos/'+id,{method:'DELETE'}); toast('Registro apagado.','ok'); await rhFeriasControle(); if(S.route==='dashboard') loadRoute(); }
   catch(e){ toast(e.message,'err'); }
 }
 async function rhAddRecesso(){
@@ -20071,7 +20183,7 @@ window.APP = { tecAplicarSugestao, tecManual,
   formEntradaEstoque, enTipo, enItemFilter, enItemBlur, enItemPick, enDest, enPedidoAviso, enCol, enAndar, saveEntradaEstoque, verRetalhos, formEntradaEstoqueRetalho, reciclarRetalhos, delRetalho, etiquetaRetalho, imprimirEtqRetalho, formEnderecar, edCol, edAndar, enderecarBip, edDestino, edMarcarTodas, enderecarSelecionados, movPrever, formConsultaEtiqueta, consultarEtiqueta, consFechar, consReimprimir, consQuarentena, consResolver, consExcluir, consultarCaixa, verCaixa, etiquetasCaixasMaster, cxmCol, gerarCaixasMaster, reimprimirUnidade, reimprimirVisiveis, excluirUnidade, unSel, unSelAll, unBulkReimprimir, unBulkExcluir, renderUnidades, estSugestao, estMais, estMaisFecha, estSet, estToggleSemMetragem, estVisao, estLightbox, fotoQuebrada, estBusca, estBuscaNoBanco, estRecarregar, estBip, estLimparBip, estLimpar, estRender, estBuscaAplica, estRenderChips, estRenderLista, estChips, dwTodas, dwConta, dwExcluir, estDestinoTxt, estVincPill, estMultiAbrir, estMultiBip, estMultiRender, estMultiTirar, estMultiLimpar, estMultiMover, estMultiReimprimir, estMultiExcluir, segPill, estSegFiltro, estSegundaForm, estSegundaOutro, estSegundaSalvar, estSegundaVoltar, estSegundaEnviar, enSeg, enSegOutro, enSegDefeito, enCarregarDefeitos, dwMover, dmCx, dwMoverAcao, dwMoverConfirmar, comodatoPreencher, comodatoVenda, comodatoVendaRecalc, comodatoVendaConfirmar, estMultiComodatoVenda, estLocCampo, estEnderecosOpc, estMostrarMais, estDrawer, estDrawerMaterial, estDrawerFechar, unLimparSel, unBulkQuarentena, unBulkReimprimirCods, consultarCaixaCodigo, formExpAvulsa, avMotivo, avAddItem, avDelItem, avSync, avRender, avResumo, avBorda, avSalvar,  enviarQuarentena, resolverQuarentena, formQuarentena, saveQuarentena,
   formUsuario, saveUsuario, usuAcessoToggle, removeUsuario, desbloquearUsuario, enviarAcessoPortal, enviarAcessoPortalConfirmar,
   logsFiltrar, logsLimpar, logsPdf,
-  viewRh, rhSetDiaVales, rhSetMesVales, rhAddRecesso, rhDelRecesso, formFuncionario, saveFuncionario, rhDelFunc, rhComprovantes, rhComprovanteAnexar, rhComprovanteVer, rhComprovanteDel, rhPonto, rhAddPonto, rhDelPonto, rhImportar, rhFileToTxt, rhImportarGo, rhFolha, rhFolhaCsv, rhFerias, rhAddFerias, rhDelFerias,
+  viewRh, rhSetDiaVales, rhSetMesVales, rhAddRecesso, rhDelRecesso, rhFeriasControle, rhFeriasEditar, rhFeriasPeriodoSalvar, rhFeriasGozadas, rhFeriasPeriodoDel, formFuncionario, saveFuncionario, rhDelFunc, rhComprovantes, rhComprovanteAnexar, rhComprovanteVer, rhComprovanteDel, rhPonto, rhAddPonto, rhDelPonto, rhImportar, rhFileToTxt, rhImportarGo, rhFolha, rhFolhaCsv, rhFerias, rhAddFerias, rhDelFerias,
   formMedida, saveMedida, removeMedida, loadCusto, calcPreco,
   formAviamento, saveAviamento, matAtivo, aviRender, matRender, gerarDoc,
   notifCiente, notifCienteTodas, notifImprimir,
