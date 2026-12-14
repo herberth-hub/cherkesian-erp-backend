@@ -1,0 +1,76 @@
+import { EquipeService } from './equipe.service';
+import { chamouTodos, personasChamadas } from './personas';
+import { comRede } from './telegram';
+
+/** Vários agentes chamados na mesma mensagem respondem em sequência; rede instável não cala ninguém. */
+describe('equipe: vários chamados + rede', () => {
+  const U = { diretor: 'cherkesian_ricardo_bot', pcp: 'cherkesian_paty_bot', engenharia: 'cherkesian_eduardo_bot', atendente: 'cherkesian_julia_bot' };
+
+  it('acha todos os chamados, na ordem da mensagem', () => {
+    expect(personasChamadas('@cherkesian_paty_bot @cherkesian_eduardo_bot @cherkesian_julia_bot cadê o áudio?', U)).toEqual(['pcp', 'engenharia', 'atendente']);
+    expect(personasChamadas('Júlia e Ricardo, vejam isso', U)).toEqual(['atendente', 'diretor']);
+    expect(personasChamadas('show, grato', U)).toEqual([]);
+    expect(chamouTodos('Bom dia, pessoal! Cada um manda um áudio')).toBe(true);
+    expect(chamouTodos('Todo mundo aí?')).toBe(true);
+    expect(chamouTodos('a gente segue')).toBe(false);
+  });
+
+  it('rede caiu: tenta de novo; erro do Telegram não repete', async () => {
+    let n = 0;
+    await expect(comRede(async () => { if (++n < 3) throw new TypeError('fetch failed'); return 'ok'; }, [1, 1])).resolves.toBe('ok');
+    expect(n).toBe(3);
+    let m = 0;
+    await expect(comRede(async () => { m++; throw new Error('Telegram sendMessage: Bad Request'); }, [1, 1])).rejects.toThrow('Bad Request');
+    expect(m).toBe(1);
+  });
+
+  function montar(textos: string[], falhaEm?: string) {
+    const GRUPO = -100;
+    const enviados: Array<{ robo: string; texto: string }> = [];
+    const bots = new Map<string, unknown>();
+    for (const p of ['diretor', 'pcp', 'engenharia', 'atendente']) {
+      bots.set(p, {
+        enviar: jest.fn(async (_c: unknown, texto: string) => {
+          if (p === falhaEm && !texto.includes('problema')) throw new Error('fetch failed');
+          enviados.push({ robo: p, texto });
+        }),
+        digitando: jest.fn(async () => undefined), gravando: jest.fn(async () => undefined),
+      });
+    }
+    const prisma = {
+      equipeVinculo: { findFirst: jest.fn(async () => ({ tipo: 'grupo', telegramId: String(GRUPO), ativo: true })), findMany: jest.fn(async () => []) },
+      equipeMensagem: { create: jest.fn(async () => ({})), findMany: jest.fn(async () => []) },
+      equipeRobo: { findMany: jest.fn(async () => []) },
+      usuario: { findMany: jest.fn(async () => []) },
+    };
+    const config = { get: (k: string) => ({ ANTHROPIC_API_KEY: 'x', EQUIPE_ROTINAS: 'off' } as Record<string, string>)[k] };
+    const svc = new EquipeService(prisma as never, config as never, { ferramentasAutonomas: () => [], blocosAnexos: async () => [] } as never, {} as never);
+    const s = svc as unknown as Record<string, unknown>;
+    for (const [k, v] of bots) (s.bots as Map<string, unknown>).set(k, v);
+    Object.assign(s.usernames as Record<string, string>, U);
+    const entradas: string[] = [];
+    s.client = { messages: { create: jest.fn(async (req: { messages: Array<{ content: unknown }> }) => {
+      entradas.push(JSON.stringify(req.messages[0].content));
+      return { stop_reason: 'end_turn', content: [{ type: 'text', text: textos.shift() ?? '?' }] };
+    }) } };
+    s.pessoa = async () => ({ user: { sub: 1, usuario: 'admin', nome: 'Herberth Cherkesian', acesso: 'total', empresaId: 1 }, nome: 'Herberth Cherkesian', username: null });
+    const processar = (texto: string) => (s.processar as (p: string, u: unknown) => Promise<void>).call(svc, 'diretor', {
+      update_id: 1, message: { message_id: 7, from: { id: 111, first_name: 'H' }, chat: { id: GRUPO, type: 'group' }, text: texto },
+    });
+    return { processar, enviados, entradas };
+  }
+
+  it('@paty @eduardo @julia: os três respondem, cada um pelo seu robô, em ordem', async () => {
+    const t = montar(['Sou a Paty.', 'Sou o Eduardo.', 'Sou a Júlia.']);
+    await t.processar('@cherkesian_paty_bot @cherkesian_eduardo_bot @cherkesian_julia_bot cadê o áudio de vocês?');
+    expect(t.enviados.map((e) => e.robo)).toEqual(['pcp', 'engenharia', 'atendente']);
+    expect(t.entradas[1]).toContain('2º de 3');
+  });
+
+  it('"pessoal" do dono chama os quatro; se um falhar, avisa e os outros seguem', async () => {
+    const t = montar(['R', 'P', 'E', 'J'], 'pcp');
+    await t.processar('Bom dia, pessoal. Cada um manda um áudio se apresentando.');
+    expect(t.enviados.map((e) => e.robo)).toEqual(['diretor', 'pcp', 'engenharia', 'atendente']);
+    expect(t.enviados[1].texto).toContain('problema de conexão');
+  });
+});

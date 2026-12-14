@@ -106,6 +106,31 @@ export function personaChamada(texto: string, usernames: Partial<Record<PersonaI
   return melhor?.id ?? null;
 }
 
+/**
+ * Todos os agentes chamados na mensagem, na ordem em que aparecem
+ * ("@paty @eduardo @julia, cadê o áudio?" → Paty, Eduardo, Júlia).
+ */
+export function personasChamadas(texto: string, usernames: Partial<Record<PersonaId, string>> = {}): PersonaId[] {
+  const t = semAcento(texto || '');
+  const achados: Array<{ id: PersonaId; pos: number }> = [];
+  for (const id of ORDEM_PERSONAS) {
+    const p = PERSONAS[id];
+    const termos = [...p.chamadas.map(semAcento), ...(usernames[id] ? ['@' + semAcento(usernames[id] as string)] : [])];
+    let pos = -1;
+    for (const termo of termos) {
+      const m = new RegExp(`(^|[^a-z0-9@])${termo.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![a-z0-9])`).exec(t);
+      if (m && (pos < 0 || m.index < pos)) pos = m.index;
+    }
+    if (pos >= 0) achados.push({ id, pos });
+  }
+  return achados.sort((a, b) => a.pos - b.pos).map((a) => a.id);
+}
+
+/** "Pessoal", "todos", "cada um de vocês"… = a equipe inteira. */
+export function chamouTodos(texto: string): boolean {
+  return /(^|[^a-z])(todos|todo mundo|pessoal|equipe|galera|cada um)([^a-z]|$)/.test(semAcento(texto || ''));
+}
+
 /** Telegram não renderiza markdown no modo texto: tira ** e # sem perder o conteúdo. */
 export function textoTelegram(s: string): string {
   return String(s || '')

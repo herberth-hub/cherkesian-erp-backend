@@ -30,6 +30,22 @@ export function segredoWebhook(token: string): string {
   return createHash('sha256').update('cherkesian-equipe:' + token).digest('hex').slice(0, 48);
 }
 
+/**
+ * Falha de REDE (o pedido nem chegou ao Telegram: "fetch failed", conexão caiu)
+ * tenta de novo até 2 vezes. Resposta de erro do Telegram não repete.
+ */
+export async function comRede<T>(fazer: () => Promise<T>, esperas = [1000, 3000]): Promise<T> {
+  for (let i = 0; ; i++) {
+    try {
+      return await fazer();
+    } catch (e) {
+      const rede = e instanceof TypeError || /fetch failed|ECONNRESET|ETIMEDOUT|EAI_AGAIN|socket/i.test(String((e as Error)?.message) + String((e as { cause?: unknown })?.cause ?? ''));
+      if (!rede || i >= esperas.length) throw e;
+      await new Promise((r) => setTimeout(r, esperas[i]));
+    }
+  }
+}
+
 export class TelegramBot {
   constructor(private readonly token: string) {}
 
@@ -37,12 +53,12 @@ export class TelegramBot {
   get segredo(): string { return segredoWebhook(this.token); }
 
   private async chamar<T = unknown>(metodo: string, corpo: Record<string, unknown>): Promise<T> {
-    const r = await fetch(`${API}/bot${this.token}/${metodo}`, {
+    const r = await comRede(() => fetch(`${API}/bot${this.token}/${metodo}`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(corpo),
       signal: AbortSignal.timeout(30000),
-    });
+    }));
     const j = (await r.json().catch(() => ({}))) as { ok?: boolean; result?: T; description?: string };
     if (!j.ok) throw new Error(`Telegram ${metodo}: ${j.description || 'HTTP ' + r.status}`);
     return j.result as T;
@@ -66,7 +82,7 @@ export class TelegramBot {
     fd.append('voice', new Blob([new Uint8Array(audio)], { type: 'audio/ogg' }), 'voz.ogg');
     if (legenda) fd.append('caption', legenda.slice(0, 1024));
     if (responderA) fd.append('reply_parameters', JSON.stringify({ message_id: responderA, allow_sending_without_reply: true }));
-    const r = await fetch(`${API}/bot${this.token}/sendVoice`, { method: 'POST', body: fd, signal: AbortSignal.timeout(60000) });
+    const r = await comRede(() => fetch(`${API}/bot${this.token}/sendVoice`, { method: 'POST', body: fd, signal: AbortSignal.timeout(60000) }));
     const j = (await r.json().catch(() => ({}))) as { ok?: boolean; description?: string };
     if (!j.ok) throw new Error(`Telegram sendVoice: ${j.description || 'HTTP ' + r.status}`);
   }

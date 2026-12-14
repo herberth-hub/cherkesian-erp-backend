@@ -7,7 +7,7 @@ import { AuthUser } from '../auth/auth.types';
 import { AgenteService, AnexoIn, Ferramenta } from '../agente/agente.service';
 import { ExpedicoesService } from '../expedicoes/expedicoes.service';
 import { perfilPodeAcessar, podeVerFinanceiro } from '../common/rbac/acesso.config';
-import { ACOES_ERP, ORDEM_PERSONAS, PERSONAS, PersonaId, agoraSP, partirMensagem, personaChamada, rotinasDaVez, textoTelegram } from './personas';
+import { ACOES_ERP, ORDEM_PERSONAS, PERSONAS, PersonaId, agoraSP, chamouTodos, partirMensagem, personaChamada, personasChamadas, rotinasDaVez, textoTelegram } from './personas';
 import { TelegramBot, TgMessage, TgUpdate, segredoWebhook } from './telegram';
 import { CHAVES_VOZ, ChaveVoz, VozEquipe, formatoChaveVoz, testarChaveVoz } from './voz';
 import { cifrar, decifrar, pareceTokenTelegram } from './cofre';
@@ -371,15 +371,35 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
     // Guarda a fala no histórico (contexto do grupo), respondida ou não.
     if (texto) await this.guardar(chatId, autorNome, null, (porVoz ? '🎙️ ' : '') + texto);
 
-    let persona: PersonaId | null = grupo ? chamada : roboQueRecebeu;
-    // Sem nome, o Ricardo só responde ao DONO (login admin ou EQUIPE_DONOS) — não a
-    // qualquer um com acesso total, senão ele entra em todo "show"/"grato" do grupo.
-    if (grupo && !persona && this.ehDono(pessoa.user)) persona = 'diretor';
-    if (!persona) return; // conversa entre funcionários: só fica no histórico
+    // Quem responde: no privado, o robô da conversa. No grupo, todos os chamados pelo
+    // nome, em sequência; "pessoal/todos" (do dono) chama a equipe inteira — é a
+    // reunião por áudio no grupo. Sem nome, o Ricardo só responde ao DONO (login
+    // admin ou EQUIPE_DONOS), senão ele entra em todo "show"/"grato" do grupo.
+    let quem: PersonaId[] = [];
+    if (!grupo) quem = [roboQueRecebeu];
+    else {
+      quem = personasChamadas(texto, this.usernames);
+      if (!quem.length && chamada) quem = [chamada];
+      if (!quem.length && this.ehDono(pessoa.user)) quem = chamouTodos(texto) ? [...ORDEM_PERSONAS] : ['diretor'];
+    }
+    if (!quem.length) return; // conversa entre funcionários: só fica no histórico
 
     const anexos = await this.anexosDaMensagem(bot, msg);
     if (!texto && !anexos.length) return;
-    await this.responder(persona, pessoa.user, chatId, grupo, texto || 'Veja o arquivo anexo.', anexos, msg.message_id, porVoz);
+    const pedido = texto || 'Veja o arquivo anexo.';
+    for (let i = 0; i < quem.length; i++) {
+      const entrada = quem.length > 1
+        ? `${pedido}\n\n(Esta mensagem chamou ${quem.map((p) => PERSONAS[p].apelido).join(', ')}. Responda SÓ pela sua parte, curto; você é o ${i + 1}º de ${quem.length} a responder — não repita o que os colegas já disseram.)`
+        : pedido;
+      try {
+        await this.responder(quem[i], pessoa.user, chatId, grupo, entrada, anexos, msg.message_id, porVoz);
+      } catch (e) {
+        // Um agente falhar não cala os outros; e quem pediu fica sabendo.
+        this.logger.error(`equipe (${quem[i]}): ${(e as Error).message}`);
+        const f = this.falaPor(quem[i]);
+        await f?.bot.enviar(chatId, `${f.prefixo}Tive um problema de conexão agora e não consegui responder. Pode repetir?`, msg.message_id).catch(() => undefined);
+      }
+    }
   }
 
   /** Dono da equipe: login admin, ou os logins em EQUIPE_DONOS (separados por vírgula). */
