@@ -18,6 +18,7 @@
  * provedores de fala devolvem esse formato direto.
  */
 import { PersonaId } from './personas';
+import { chaveOuEnv, chaveSalva, definirChaveSalva } from '../common/utils/chaves-salvas';
 
 /** Voz e jeito de falar de cada agente, por provedor. */
 export const VOZES: Record<PersonaId, { openai: string; jeito: string; google: { nome: string; tom: number; ritmo: number } }> = {
@@ -58,13 +59,14 @@ type Ouvido = 'groq' | 'openai';
 type Falado = 'google' | 'openai';
 
 /** Chaves de voz que o administrador pode colar na tela (valem mais que as do Render). */
-export const CHAVES_VOZ = ['GROQ_API_KEY', 'GOOGLE_TTS_API_KEY'] as const;
+export const CHAVES_VOZ = ['GROQ_API_KEY', 'GOOGLE_TTS_API_KEY', 'OPENAI_API_KEY'] as const;
 export type ChaveVoz = (typeof CHAVES_VOZ)[number];
 
 /** Confere o formato antes de gastar uma chamada: gsk_… (Groq) e AIza… (Google). */
 export function formatoChaveVoz(nome: ChaveVoz, valor: string): string | null {
   const v = String(valor || '').trim();
   if (nome === 'GROQ_API_KEY' && !/^gsk_[A-Za-z0-9]{20,}$/.test(v)) return 'Isso não parece uma chave do Groq (começa com gsk_). Copie a chave inteira em console.groq.com › API Keys.';
+  if (nome === 'OPENAI_API_KEY' && !/^sk-[A-Za-z0-9_-]{20,}$/.test(v)) return 'Isso não parece uma chave da OpenAI (começa com sk-). Copie a chave inteira em platform.openai.com › API keys.';
   if (nome === 'GOOGLE_TTS_API_KEY' && !/^AIza[0-9A-Za-z_-]{30,}$/.test(v)) return 'Isso não parece uma chave de API do Google (começa com AIza). Copie em console.cloud.google.com › APIs e serviços › Credenciais.';
   return null;
 }
@@ -74,6 +76,12 @@ export function formatoChaveVoz(nome: ChaveVoz, valor: string): string | null {
  * sintetiza uma palavra (prova que a API Text-to-Speech está ativada e com faturamento).
  */
 export async function testarChaveVoz(nome: ChaveVoz, valor: string): Promise<void> {
+  if (nome === 'OPENAI_API_KEY') {
+    const r = await fetch('https://api.openai.com/v1/models', { headers: { authorization: `Bearer ${valor}` }, signal: AbortSignal.timeout(20_000) });
+    if (r.status === 401 || r.status === 403) throw new Error('A OpenAI recusou essa chave. Gere outra em platform.openai.com › API keys e cole de novo.');
+    if (!r.ok) throw new Error(`A OpenAI não respondeu (HTTP ${r.status}). Tente de novo em instantes.`);
+    return;
+  }
   if (nome === 'GROQ_API_KEY') {
     const r = await fetch('https://api.groq.com/openai/v1/models', { headers: { authorization: `Bearer ${valor}` }, signal: AbortSignal.timeout(20_000) });
     if (r.status === 401 || r.status === 403) throw new Error('O Groq recusou essa chave. Gere outra em console.groq.com › API Keys e cole de novo.');
@@ -96,18 +104,16 @@ export async function testarChaveVoz(nome: ChaveVoz, valor: string): Promise<voi
 }
 
 export class VozEquipe {
-  /** Chaves coladas na tela do ERP (decifradas em memória). */
-  private readonly salvas = new Map<string, string>();
-  private env(k: string) { return (this.salvas.get(k) || process.env[k] || '').trim(); }
+  private env(k: string) { return chaveOuEnv(k); }
 
   /** Liga/desliga uma chave colada na tela (null = volta à do Render, se houver). */
   definirChave(nome: ChaveVoz, valor: string | null) {
-    if (valor && valor.trim()) this.salvas.set(nome, valor.trim()); else this.salvas.delete(nome);
+    definirChaveSalva(nome, valor);
   }
 
   /** De onde vem cada chave: tela do ERP, Render, ou nenhuma. */
   origemChave(nome: ChaveVoz): 'erp' | 'env' | null {
-    if (this.salvas.get(nome)) return 'erp';
+    if (chaveSalva(nome)) return 'erp';
     return (process.env[nome] || '').trim() ? 'env' : null;
   }
 

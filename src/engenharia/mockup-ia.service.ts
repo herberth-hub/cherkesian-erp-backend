@@ -1,5 +1,6 @@
 import { BadRequestException, Injectable, Logger, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { chaveOuEnv } from '../common/utils/chaves-salvas';
 import { ArquivosService } from '../arquivos/arquivos.service';
 
 /**
@@ -42,7 +43,8 @@ export class MockupIaService {
 
   constructor(private readonly prisma: PrismaService, private readonly arquivos: ArquivosService) {}
 
-  private get chave() { return (process.env.OPENAI_API_KEY || '').trim(); }
+  /** Chave colada na tela Equipe virtual vale mais que a do Render. */
+  private get chave() { return chaveOuEnv('OPENAI_API_KEY'); }
   private get modelo() { return (process.env.OPENAI_IMAGE_MODEL || 'gpt-image-2').trim(); }
   private get qualidade() { return (process.env.OPENAI_IMAGE_QUALITY || 'medium').trim(); }
   private get tamanho() { return (process.env.OPENAI_IMAGE_SIZE || '1024x1536').trim(); }
@@ -115,7 +117,7 @@ export class MockupIaService {
 
   async gerar(empresaId: number, usuarioId: number, dto: MockupIaDto) {
     if (!this.chave) {
-      throw new ServiceUnavailableException('Mockup com IA ainda não configurado: falta a chave OPENAI_API_KEY no servidor.');
+      throw new ServiceUnavailableException('Mockup com IA ainda não configurado: falta a chave da OpenAI — o administrador cola em Equipe virtual › Voz da equipe.');
     }
     const vista: Vista = dto.vista === 'costas' ? 'costas' : 'frente';
     const produto = await this.prisma.produto.findFirst({

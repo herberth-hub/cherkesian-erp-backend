@@ -112,4 +112,17 @@ describe('voz da equipe', () => {
     await expect(new VozEquipe().transcrever(Buffer.from('x'))).resolves.toBe('oi Paty');
     expect(modelos).toEqual(['whisper-large-v3-turbo', 'whisper-large-v3']);
   });
+
+  it('chave da OpenAI colada na tela: fala pela OpenAI (sem Google) e continua ouvindo pelo Groq', () => {
+    const v = new VozEquipe();
+    expect(formatoChaveVoz('OPENAI_API_KEY', 'sk-proj-' + 'a'.repeat(40))).toBeNull();
+    expect(formatoChaveVoz('OPENAI_API_KEY', 'gsk_' + 'a'.repeat(40))).toMatch(/OpenAI/);
+    v.definirChave('GROQ_API_KEY', 'gsk_tela');
+    v.definirChave('OPENAI_API_KEY', 'sk-tela');
+    expect(v.ouvinte).toBe('groq');
+    expect(v.locutor).toBe('openai');
+    v.definirChave('GROQ_API_KEY', null);
+    v.definirChave('OPENAI_API_KEY', null);
+    expect(v.podeFalar).toBe(false);
+  });
 });
