@@ -424,7 +424,7 @@ export class AgenteService {
       },
       {
         areas: ['producao', 'pcp'],
-        def: { name: 'consultar_producao', description: 'Ordens de produção (OP): número, quantidade, status, progresso %, prioridade, setor e previsão de entrega.', input_schema: { type: 'object', properties: { status: { type: 'string', enum: ['aguardando_material', 'a_iniciar', 'em_corte', 'em_producao', 'em_faccao', 'concluido'] }, limite: { type: 'integer' } } } },
+        def: { name: 'consultar_producao', description: 'Ordens de produção (OP): número, PEDIDO e cliente, produto e cor, quantidade, grade por tamanho, cortado, etiquetado/concluído, o que FALTA por tamanho, onde cada tamanho está (fase), status, progresso %, prioridade e previsão. Para uma OP ou um pedido específico use busca (ex.: "OP-0226", "226", "PV169") — sem busca vêm só as mais recentes.', input_schema: { type: 'object', properties: { busca: { type: 'string', description: 'Número da OP (OP-0226 ou 226) ou do pedido (PV169).' }, status: { type: 'string', enum: ['aguardando_material', 'a_iniciar', 'em_corte', 'em_producao', 'em_faccao', 'concluido'] }, limite: { type: 'integer' } } } },
         run: (empresaId, input) => this.producaoLista(empresaId, input),
       },
       {
@@ -587,9 +587,12 @@ export class AgenteService {
   private async detalharPedido(empresaId: number, input: Record<string, unknown>) {
     const p = await this.prisma.pedido.findFirst({
       where: /^\d+$/.test(String(input.pedido ?? '')) ? { id: Number(input.pedido), empresaId } : { numero: String(input.pedido ?? ''), empresaId },
-      include: { cliente: { select: { nome: true } }, itens: true },
+      include: { cliente: { select: { nome: true } }, itens: true, ops: { orderBy: { id: 'asc' } } },
     });
     if (!p) throw new NotFoundException(`Pedido "${input.pedido}" não encontrado.`);
+    const prodIds = [...new Set(p.ops.map((o) => o.produtoId).filter((x): x is number => !!x))];
+    const prods = prodIds.length ? await this.prisma.produto.findMany({ where: { id: { in: prodIds } }, select: { id: true, codigo: true, descricao: true } }) : [];
+    const pm = new Map(prods.map((x) => [x.id, x]));
     return {
       numero: p.numero,
       cliente: p.cliente?.nome,
@@ -599,6 +602,7 @@ export class AgenteService {
       observacoes: p.obs,
       valor_total: num(p.valorTotal),
       itens: p.itens.map((it) => ({ descricao: it.descricao, quantidade: it.quantidade, valor_unit: num(it.valorUnit), subtotal: Number((num(it.valorUnit) * it.quantidade).toFixed(2)) })),
+      ops: p.ops.map((o) => resumoOp({ ...o, pedido: null }, o.produtoId ? pm.get(o.produtoId) : undefined)),
     };
   }
 
@@ -631,8 +635,21 @@ export class AgenteService {
 
   private async producaoLista(empresaId: number, input: Record<string, unknown>) {
     const status = input.status as string | undefined;
-    const registros = await this.prisma.oP.findMany({ where: { ...(status ? { status: status as never } : {}) }, orderBy: { id: 'desc' }, take: clampLimite(input.limite, 30), select: { numero: true, quantidade: true, status: true, progresso: true, prioridade: true, setorAtual: true, entregaPrev: true } });
-    return registros.map((o) => ({ numero: o.numero, quantidade: o.quantidade, status: o.status, progresso_pct: o.progresso, prioridade: o.prioridade, setor_atual: o.setorAtual, entrega_prevista: o.entregaPrev ? o.entregaPrev.toISOString().slice(0, 10) : null }));
+    // Sem busca vinham só as 30 últimas: a OP-0226 do PV169 "não existia" para a Paty.
+    const busca = String(input.busca ?? '').trim();
+    const filtroBusca = filtroOpPorBusca(busca);
+    const registros = await this.prisma.oP.findMany({
+      where: { AND: [{ OR: [{ empresaId }, { pedido: { empresaId } }] }, ...(status ? [{ status: status as never }] : []), ...(filtroBusca ? [filtroBusca] : [])] },
+      orderBy: { id: 'desc' },
+      take: clampLimite(input.limite, busca ? 50 : 30),
+      include: { pedido: { select: { numero: true, cliente: { select: { nome: true, fantasia: true } } } } },
+    });
+    const prodIds = [...new Set(registros.map((o) => o.produtoId).filter((x): x is number => !!x))];
+    const produtos = prodIds.length ? await this.prisma.produto.findMany({ where: { id: { in: prodIds } }, select: { id: true, codigo: true, descricao: true } }) : [];
+    const prod = new Map(produtos.map((p) => [p.id, p]));
+    const lista = registros.map((o) => resumoOp(o, o.produtoId ? prod.get(o.produtoId) : undefined));
+    if (busca && !lista.length) return { encontradas: 0, aviso: `Nenhuma OP para "${busca}". Confira o número (OP-0226) ou o pedido (PV169).` };
+    return busca ? { encontradas: lista.length, ops: lista } : lista;
   }
 
   private async pilotosLista(empresaId: number, input: Record<string, unknown>) {
@@ -833,4 +850,65 @@ export class AgenteService {
     const filtrada = input.somente_vencidos ? lista.filter((c) => c.vencido) : lista;
     return { total_em_aberto: Number(filtrada.reduce((s, c) => s + c.saldo, 0).toFixed(2)), quantidade: filtrada.length, titulos: filtrada };
   }
+}
+
+type Grade = Record<string, number>;
+function grade(j: unknown): Grade {
+  const g: Grade = {};
+  if (j && typeof j === 'object') for (const [k, v] of Object.entries(j as Record<string, unknown>)) { const n = Number(v) || 0; if (n) g[k] = n; }
+  return g;
+}
+
+/** "OP-0226", "op 226", "226" → OP; "PV169", "pv 169" → pedido; número puro tenta os dois. */
+export function filtroOpPorBusca(busca: string): Record<string, unknown> | null {
+  const b = busca.trim();
+  if (!b) return null;
+  const pv = /^p\.?\s*v\.?\s*-?\s*(\d+(?:-\d+)?)$/i.exec(b);
+  if (pv) return { pedido: { numero: { equals: 'PV' + pv[1], mode: 'insensitive' } } };
+  const op = /^(?:o\.?\s*p\.?\s*-?\s*)?(\d+)$/i.exec(b);
+  if (op) {
+    const n = op[1];
+    const numeros = [...new Set([`OP-${n.padStart(4, '0')}`, `OP-${n}`])];
+    const soOp = /^o/i.test(b);
+    return soOp ? { numero: { in: numeros } } : { OR: [{ numero: { in: numeros } }, { pedido: { numero: { equals: 'PV' + n, mode: 'insensitive' } } }] };
+  }
+  return { numero: { contains: b, mode: 'insensitive' } };
+}
+
+/** A OP como a tela mostra: grade, cortado, etiquetado, o que falta por tamanho e onde cada tamanho está. */
+export function resumoOp(
+  o: { numero: string; quantidade: number; status: string; progresso: number; prioridade: string; setorAtual: string | null; entregaPrev: Date | null; cor: string | null; gradeTamanhos: unknown; gradeCortada: unknown; quantidadeCortada: number | null; gradeConcluida: unknown; quantidadeConcluida: number; gradeFases: unknown; corteObs?: string | null; pedido?: { numero: string; cliente?: { nome: string; fantasia: string | null } | null } | null },
+  produto?: { codigo: string; descricao: string },
+) {
+  const planejada = grade(o.gradeTamanhos);
+  const cortada = grade(o.gradeCortada);
+  const concluida = grade(o.gradeConcluida);
+  const base = o.quantidadeCortada ? cortada : planejada;
+  const faltam: Grade = {};
+  for (const [t, q] of Object.entries(base)) { const f = q - (concluida[t] ?? 0); if (f > 0) faltam[t] = f; }
+  const totalBase = o.quantidadeCortada || o.quantidade;
+  const fases: Record<string, Grade> = {};
+  if (o.gradeFases && typeof o.gradeFases === 'object') for (const [fase, g] of Object.entries(o.gradeFases as Record<string, unknown>)) { const gg = grade(g); if (Object.keys(gg).length) fases[fase] = gg; }
+  return {
+    numero: o.numero,
+    pedido: o.pedido?.numero ?? null,
+    cliente: o.pedido?.cliente ? (o.pedido.cliente.fantasia || o.pedido.cliente.nome) : null,
+    produto: produto ? `${produto.codigo} — ${produto.descricao}` : null,
+    cor: o.cor,
+    quantidade: o.quantidade,
+    grade_planejada: planejada,
+    cortado: o.quantidadeCortada ?? null,
+    grade_cortada: o.quantidadeCortada ? cortada : null,
+    etiquetado_concluido: o.quantidadeConcluida,
+    grade_etiquetada: concluida,
+    faltam: Math.max(0, totalBase - o.quantidadeConcluida),
+    faltam_por_tamanho: faltam,
+    status: o.status,
+    fase_atual: o.setorAtual,
+    onde_esta_cada_tamanho: Object.keys(fases).length ? fases : null,
+    progresso_pct: o.progresso,
+    prioridade: o.prioridade,
+    entrega_prevista: o.entregaPrev ? o.entregaPrev.toISOString().slice(0, 10) : null,
+    obs_corte: o.corteObs ?? null,
+  };
 }

@@ -478,7 +478,9 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
     }
 
     // Guarda a fala no histórico (contexto do grupo), respondida ou não.
-    if (texto) await this.guardar(chatId, autorNome, null, (porVoz ? '🎙️ ' : '') + texto);
+    const nArq = EquipeService.arquivosDa(msg).length;
+    const marcaArq = nArq ? `📎 [${nArq} ${nArq > 1 ? 'arquivos/fotos' : 'arquivo/foto'}] ` : '';
+    if (texto || nArq) await this.guardar(chatId, autorNome, null, marcaArq + (porVoz ? '🎙️ ' : '') + texto);
 
     // "EMITIR NF 1234": a confirmação é lida da mensagem da PESSOA, nunca da IA.
     const confNf = /\bemit(?:ir|e|a)\s+(?:a\s+)?n\.?\s?f\.?(?:-?e)?\s*(\d{4})\b/i.exec(texto);
@@ -495,9 +497,26 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
       if (!quem.length && chamada) quem = [chamada];
       if (!quem.length && this.ehDono(pessoa.user)) quem = chamouTodos(texto) ? [...ORDEM_PERSONAS] : ['diretor'];
     }
-    if (!quem.length) return; // conversa entre funcionários: só fica no histórico
+    const chaveArq = `${chatId}:${msg.from.id}`;
+    if (!quem.length) {
+      // Foto mandada sem chamar ninguém ("manda a foto, depois marca a Paty"):
+      // fica guardada e vai junto quando a mesma pessoa chamar um agente.
+      if (nArq) this.guardarArquivos(chaveArq, msg);
+      return; // conversa entre funcionários: só fica no histórico
+    }
 
-    const anexos = await this.anexosDaMensagem(bot, msg);
+    const daMensagem = await this.anexosDaMensagem(bot, msg);
+    // Respondeu em cima de uma foto/arquivo: ele vai junto.
+    const citada = msg.reply_to_message && EquipeService.arquivosDa(msg.reply_to_message).length
+      ? await this.anexosDaMensagem(bot, { ...msg.reply_to_message, agrupadas: undefined }) : [];
+    // Fotos que a pessoa mandou antes, sem chamar ninguém.
+    const antes = this.tirarArquivos(chaveArq);
+    const deAntes = antes.length ? (await Promise.all(antes.map((m) => this.anexosDaMensagem(bot, m)))).flat() : [];
+    const anexos = [...daMensagem, ...citada, ...deAntes].slice(0, 10)
+      .map((a, i, l) => (l.length > 1 && /^foto(-\d+)?\.jpg$/.test(a.nome) ? { ...a, nome: `foto-${i + 1}.jpg` } : a));
+    if (citada.length || deAntes.length) {
+      texto = texto + `\n\n(Junto com este pedido vão ${anexos.length} arquivo(s)/foto(s): ${[daMensagem.length && 'os desta mensagem', citada.length && 'o da mensagem respondida', deAntes.length && 'os que a pessoa mandou logo antes no chat'].filter(Boolean).join(', ')}. Leia as imagens com atenção: números de OP/pedido, quantidades, tamanhos e nomes que aparecem nelas valem como se a pessoa tivesse digitado.)`;
+    }
     if (!texto && !anexos.length) return;
     const fotos = anexos.filter((x) => x.mediaType.startsWith('image/')).length;
     const pedido = (texto || (anexos.length > 1 ? 'Veja os arquivos anexos.' : 'Veja o arquivo anexo.'))
@@ -621,6 +640,28 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
     const u = await this.prisma.usuario.findUnique({ where: { id: v.usuarioId }, select: { id: true, usuario: true, nome: true, acesso: true, empresaId: true, ativo: true } });
     if (!u || !u.ativo) return null;
     return { user: { sub: u.id, usuario: u.usuario, nome: u.nome, acesso: u.acesso, empresaId: u.empresaId }, nome: u.nome, username: v.username };
+  }
+
+  /** Fotos/arquivos de uma mensagem (inclusive as que vieram juntas num álbum). */
+  static arquivosDa(m: TgMessage): TgMessage[] {
+    return [m, ...(m.agrupadas ?? [])].filter((x) => x.photo?.length || x.document);
+  }
+
+  static ARQUIVOS_VALEM_MS = 20 * 60_000;
+  private readonly arquivosSoltos = new Map<string, { em: number; msgs: TgMessage[] }>();
+
+  private guardarArquivos(chave: string, msg: TgMessage) {
+    const agora = Date.now();
+    for (const [k, v] of this.arquivosSoltos) if (agora - v.em > EquipeService.ARQUIVOS_VALEM_MS) this.arquivosSoltos.delete(k);
+    const atual = this.arquivosSoltos.get(chave);
+    const msgs = [...(atual?.msgs ?? []), ...EquipeService.arquivosDa(msg).map((m) => ({ ...m, agrupadas: undefined }))].slice(-10);
+    this.arquivosSoltos.set(chave, { em: agora, msgs });
+  }
+
+  private tirarArquivos(chave: string): TgMessage[] {
+    const v = this.arquivosSoltos.get(chave);
+    this.arquivosSoltos.delete(chave);
+    return v && Date.now() - v.em <= EquipeService.ARQUIVOS_VALEM_MS ? v.msgs : [];
   }
 
   private async anexosDaMensagem(bot: TelegramBot, msg: TgMessage): Promise<AnexoIn[]> {
