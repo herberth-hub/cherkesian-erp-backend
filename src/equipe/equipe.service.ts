@@ -7,6 +7,7 @@ import { AuthUser } from '../auth/auth.types';
 import { AgenteService, AnexoIn, Ferramenta } from '../agente/agente.service';
 import { ExpedicoesService } from '../expedicoes/expedicoes.service';
 import { RespostaWhatsappEquipe, WhatsappService } from '../whatsapp/whatsapp.service';
+import { FiscalEquipeService } from './fiscal.service';
 import { perfilPodeAcessar, podeVerFinanceiro } from '../common/rbac/acesso.config';
 import { ACOES_ERP, ORDEM_PERSONAS, PERSONAS, PersonaId, agoraSP, chamouTodos, partirMensagem, personaChamada, personasChamadas, rotinasDaVez, textoTelegram } from './personas';
 import { TelegramBot, TgMessage, TgUpdate, segredoWebhook } from './telegram';
@@ -81,6 +82,7 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
     private readonly agente: AgenteService,
     private readonly expedicoes: ExpedicoesService,
     private readonly whatsapp: WhatsappService,
+    private readonly fiscal: FiscalEquipeService,
   ) {
     for (const id of ORDEM_PERSONAS) {
       const tk = this.config.get<string>(PERSONAS[id].envToken);
@@ -451,6 +453,10 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
     // Guarda a fala no histórico (contexto do grupo), respondida ou não.
     if (texto) await this.guardar(chatId, autorNome, null, (porVoz ? '🎙️ ' : '') + texto);
 
+    // "EMITIR NF 1234": a confirmação é lida da mensagem da PESSOA, nunca da IA.
+    const confNf = /\bemit(?:ir|e|a)\s+(?:a\s+)?n\.?\s?f\.?(?:-?e)?\s*(\d{4})\b/i.exec(texto);
+    if (confNf) return this.confirmarNf(confNf[1], pessoa.user, chatId, msg.message_id);
+
     // Quem responde: no privado, o robô da conversa. No grupo, todos os chamados pelo
     // nome, em sequência; "pessoal/todos" (do dono) chama a equipe inteira — é a
     // reunião por áudio no grupo. Sem nome, o Ricardo só responde ao DONO (login
@@ -481,6 +487,17 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
         const f = this.falaPor(quem[i]);
         await f?.bot.enviar(chatId, `${f.prefixo}Tive um problema de conexão agora e não consegui responder. Pode repetir?`, msg.message_id).catch(() => undefined);
       }
+    }
+  }
+
+  /** Pessoa confirmou a emissão com o código: emite e acompanha a SEFAZ. */
+  private async confirmarNf(codigo: string, user: AuthUser, chatId: string, responderA?: number) {
+    const f = this.falaPor('fiscal');
+    await f?.bot.digitando(chatId).catch(() => undefined);
+    const r = await this.fiscal.confirmar(codigo, user, chatId);
+    await this.postar('fiscal', chatId, r.texto, responderA);
+    if (r.pendente && r.notaId) {
+      void this.fiscal.acompanhar(r.notaId, user.empresaId, (t) => this.postar('fiscal', chatId, t)).catch((e) => this.logger.warn(`acompanhar NF: ${(e as Error).message}`));
     }
   }
 
@@ -710,9 +727,9 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
         areas: sempre,
         def: {
           name: 'delegar',
-          description: 'Delega uma tarefa a um agente da equipe (pcp = Paty, engenharia = Eduardo, atendente = Júlia). Ele executa em seguida e responde no chat com o resultado. Use para trabalho da área dele ou que leve mais de uma consulta.',
+          description: 'Delega uma tarefa a um agente da equipe (pcp = Paty, engenharia = Eduardo, atendente = Júlia, fiscal = Bia — nota fiscal). Ele executa em seguida e responde no chat com o resultado. Use para trabalho da área dele ou que leve mais de uma consulta.',
           input_schema: { type: 'object', properties: {
-            agente: { type: 'string', enum: ['pcp', 'engenharia', 'atendente'] },
+            agente: { type: 'string', enum: ['pcp', 'engenharia', 'atendente', 'fiscal'] },
             titulo: { type: 'string', description: 'Resumo curto da tarefa.' },
             instrucao: { type: 'string', description: 'O que exatamente fazer, com números de pedido/OP e o que devolver.' },
             prazo: { type: 'string', description: 'AAAA-MM-DD (opcional).' },
@@ -720,7 +737,7 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
         },
         run: async (_e, input) => {
           const agente = String(input.agente) as PersonaId;
-          if (!['pcp', 'engenharia', 'atendente'].includes(agente)) return { erro: 'Agente inválido.' };
+          if (!['pcp', 'engenharia', 'atendente', 'fiscal'].includes(agente)) return { erro: 'Agente inválido.' };
           const t = await this.prisma.equipeTarefa.create({ data: {
             empresaId: this.empresaId, titulo: String(input.titulo).slice(0, 200), descricao: String(input.instrucao).slice(0, 4000), agente,
             criadaPor: 'diretor', solicitanteId: Number(ctx.user.sub), chatId: ctx.chatId, prazo: this.data(input.prazo),
@@ -739,14 +756,14 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
           name: 'passar_a_palavra',
           description: 'Faz colegas da equipe falarem AGORA no grupo, um depois do outro, logo após a sua resposta (ex.: se apresentar, dar status rápido da área). Use em vez de marcar @ — robôs não leem mensagens de outros robôs.',
           input_schema: { type: 'object', properties: {
-            agentes: { type: 'array', items: { type: 'string', enum: ['pcp', 'engenharia', 'atendente'] }, description: 'Quem fala, na ordem.' },
+            agentes: { type: 'array', items: { type: 'string', enum: ['pcp', 'engenharia', 'atendente', 'fiscal'] }, description: 'Quem fala, na ordem.' },
             pedido: { type: 'string', description: 'O que cada um deve dizer/responder.' },
             em_audio: { type: 'boolean', description: 'true = respondem em nota de voz (quando pediram áudio ou a conversa é por voz).' },
           }, required: ['agentes', 'pedido'] },
         },
         run: async (_e, input) => {
           const quem = (Array.isArray(input.agentes) ? input.agentes : []).map(String)
-            .filter((a, i, l): a is PersonaId => ['pcp', 'engenharia', 'atendente'].includes(a) && l.indexOf(a) === i);
+            .filter((a, i, l): a is PersonaId => ['pcp', 'engenharia', 'atendente', 'fiscal'].includes(a) && l.indexOf(a) === i);
           if (!quem.length) return { erro: 'Diga quem fala: pcp, engenharia ou atendente.' };
           const pedido = String(input.pedido ?? '').slice(0, 1500);
           const audio = input.em_audio === undefined ? ctx.porVoz : !!input.em_audio;
@@ -764,6 +781,40 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
           return { ok: true, vaoFalar: quem.map((p) => PERSONAS[p].apelido), obs: 'Eles falam logo depois de você. Não repita o que vão dizer nem marque @.' };
         },
       });
+    }
+    if (ctx.persona === 'fiscal') {
+      lista.push(
+        {
+          areas: sempre,
+          def: {
+            name: 'nf_pendentes',
+            description: 'Expedições dos últimos 90 dias ainda SEM nota fiscal: número, pedido, cliente, peças e situação da conferência.',
+            input_schema: { type: 'object', properties: {} },
+          },
+          run: async (empresaId) => ({ expedicoes: await this.fiscal.pendentes(empresaId) }),
+        },
+        {
+          areas: sempre,
+          def: {
+            name: 'preparar_nf',
+            description: 'Prepara a NF-e de venda de uma expedição (ou do pedido, se ele tiver uma só expedição sem nota): confere o que vai na nota (só o que foi conferido/bipado), emitente, destinatário, valor, volumes e peso, e POSTA no chat o resumo com o código de confirmação. Não emite: a nota só sai quando uma pessoa com permissão escreve "EMITIR NF <código>". Se vier erro, explique o motivo e o que fazer.',
+            input_schema: { type: 'object', properties: {
+              referencia: { type: 'string', description: 'EXP-0217 ou PV116.' },
+              volumes: { type: 'number', description: 'Só se a pessoa disser outro número de volumes.' },
+              especie: { type: 'string', description: 'Caixa, Fardo… só se a pessoa disser.' },
+            }, required: ['referencia'] },
+          },
+          run: async (empresaId, input) => {
+            const r = await this.fiscal.preparar(empresaId, String(input.referencia ?? ''), ctx.chatId, {
+              volumes: input.volumes != null ? Number(input.volumes) : undefined, especie: input.especie ? String(input.especie) : undefined,
+            });
+            if (!r.ok) return { erro: r.erro, obs: 'NADA foi emitido. Explique o motivo em poucas palavras.' };
+            await this.postar('fiscal', ctx.chatId, `${r.resumo}\n\n${r.comoConfirmar}`);
+            ctx.registro.push(`🧾 NF preparada (${String(input.referencia)}) · código ${r.codigo}`);
+            return { ok: true, obs: 'O resumo e o código JÁ foram postados no chat. Responda só uma frase curta pedindo a conferência; não repita o resumo nem o código, e não diga que emitiu.' };
+          },
+        },
+      );
     }
     lista.push({
       areas: sempre,
@@ -975,7 +1026,9 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
       ctx.porVoz ? '- O pedido veio por ÁUDIO e a sua resposta vai ser FALADA (o texto vai junto). Escreva como quem fala: frases curtas e naturais, sem listas e sem símbolos, no máximo uns 40 segundos de fala.' : '',
       '- NUNCA invente números, prazos, preços, pesos, nomes ou status: consulte as ferramentas. Se o ERP não tem o dado, diga que não tem.',
       '- AUTONOMIA: suas ferramentas de ação EXECUTAM NA HORA e são definitivas. Execute quando o pedido estiver claro e os dados completos; se faltar algo essencial (cliente, item, quantidade, preço), faça UMA pergunta curta antes. Depois diga exatamente o que fez (número do PV, OP, tarefa).',
-      '- O que não tem ferramenta (emitir ou cancelar nota fiscal, pagar, mexer em banco, apagar coisas) você não faz: diga que ainda não tem acesso e quem deve fazer.',
+      ctx.persona === 'fiscal'
+        ? '- NF-e de venda de expedição: use preparar_nf; quem confirma é uma pessoa, escrevendo "EMITIR NF <código>". Cancelar nota, carta de correção, NF avulsa, remessa e devolução você ainda não faz: diga que é pelo ERP › Notas fiscais. Pagar, mexer em banco e apagar coisas também não.'
+        : '- Nota fiscal de venda de expedição quem emite é a Bia (fiscal)' + (ctx.persona === 'diretor' ? ': use delegar com agente fiscal.' : ': diga para chamar a Bia.') + ' O que não tem ferramenta (cancelar nota, pagar, mexer em banco, apagar coisas) você não faz: diga que ainda não tem acesso e quem deve fazer.',
       '- Cobrança de funcionário: só com pendência concreta (o quê, de qual pedido/OP/OC, até quando). Firme e educado, sem expor a pessoa.',
       ctx.persona === 'diretor' ? '- Como diretor: consultas rápidas você mesmo responde; trabalho da área de um colega, use delegar. Não diga "vou fazer" sem fazer ou delegar na mesma resposta.' : '- Se o pedido for claramente de outra área, faça o que estiver ao seu alcance e diga quem da equipe cuida do resto.',
       '',

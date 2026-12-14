@@ -38,6 +38,10 @@ export const VOZES: Record<PersonaId, { openai: string; jeito: string; google: {
     openai: 'shimmer', google: { nome: 'pt-BR-Neural2-C', tom: 2, ritmo: 1.02 },
     jeito: 'Mulher, atendente simpática. Português do Brasil. Tom acolhedor, sorridente e claro.',
   },
+  fiscal: {
+    openai: 'sage', google: { nome: 'pt-BR-Neural2-A', tom: -1, ritmo: 0.98 },
+    jeito: 'Mulher, analista fiscal. Português do Brasil. Tom calmo, preciso e seguro, pronúncia clara de números.',
+  },
 };
 
 const PROMPT_OUVIR = 'Conversa de fábrica de uniformes: pedido PV, OP, OC, expedição, PCP, malha, tecido, polo, calça, grade P M G GG, Paty, Ricardo, Eduardo, Júlia.';

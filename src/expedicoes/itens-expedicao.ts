@@ -18,6 +18,10 @@ import { Prisma, PrismaClient } from '@prisma/client';
  *   3. sem retrato, leva só uma parte  → vale o que foi CONFERIDO (bipado),
  *      casado com os itens do pedido. O que não casar vira PENDÊNCIA e trava
  *      a emissão — nunca mais "na dúvida, fatura o pedido inteiro".
+ *   4. tem retrato, mas a conferência parou no meio → vale o CONFERIDO. A
+ *      EXP-0217 nasceu com as 800 peças do PV116, só 306 foram bipadas e
+ *      saíram em 4 fardos, e a NF 1/002907 saiu com as 800 (R$ 36.400). O que
+ *      não foi bipado volta a "falta expedir" no pedido.
  */
 
 export type ItemExpedicao = {
@@ -51,7 +55,7 @@ export type ItemPedidoBase = {
   gradeExpedida: unknown;
 };
 
-export type OrigemItens = 'retrato' | 'pedido' | 'conferido' | 'indefinido';
+export type OrigemItens = 'retrato' | 'pedido' | 'conferido' | 'conferido-parcial' | 'indefinido';
 
 export type ItensResolvidos = {
   origem: OrigemItens;
@@ -59,6 +63,8 @@ export type ItensResolvidos = {
   /** Motivos pelos quais não dá para saber o que vai na nota. Vazio = pode emitir. */
   pendencias: string[];
   totalPedido: number;
+  /** Caso 4: o que estava no retrato e NÃO foi bipado — volta para o pedido. */
+  devolver?: ItemExpedicao[];
 };
 
 const norm = (s: unknown) => String(s ?? '').trim().toUpperCase().replace(/\s+/g, ' ');
@@ -240,7 +246,12 @@ export async function resolverItensDaExpedicao(
 ): Promise<ItensResolvidos> {
   const retrato = (exp.itens as ItemExpedicao[] | null) ?? [];
   const totalPedido = (pedido?.itens ?? []).reduce((s, i) => s + i.quantidade, 0);
-  if (retrato.length) return { origem: 'retrato', itens: retrato, pendencias: [], totalPedido };
+  if (retrato.length) {
+    const noRetrato = retrato.reduce((s, i) => s + (Number(i.quantidade) || 0), 0);
+    const parcial = exp.pecasConferidas > 0 && exp.pecasConferidas < noRetrato;
+    if (!parcial) return { origem: 'retrato', itens: retrato, pendencias: [], totalPedido };
+    return conferidoDoRetrato(db, exp, retrato, totalPedido);
+  }
   if (!pedido) return { origem: 'indefinido', itens: [], pendencias: [], totalPedido: 0 };
 
   const doPedido = (): ItemExpedicao[] => pedido.itens.map((i) => ({
@@ -270,6 +281,82 @@ export async function resolverItensDaExpedicao(
     pendencias.push(`Os volumes somam ${bipadas} peça(s), mas a conferência registra ${exp.pecasConferidas}.`);
   }
   return { origem: pendencias.length ? 'indefinido' : 'conferido', itens, pendencias, totalPedido };
+}
+
+/** Caso 4: conferência parcial sobre um retrato — vale o bipado, o resto volta ao pedido. */
+async function conferidoDoRetrato(db: Db, exp: ExpBase, retrato: ItemExpedicao[], totalPedido: number): Promise<ItensResolvidos> {
+  const conferido = await lerConferido(db, exp);
+  const bipadas = conferido.reduce((s, l) => s + l.qtd, 0);
+  if (!bipadas) {
+    return {
+      origem: 'indefinido', itens: [], totalPedido,
+      pendencias: [`${exp.numero} tem ${exp.pecasConferidas} peça(s) conferida(s), mas os volumes não dizem quais — não dá para saber o que a nota leva.`],
+    };
+  }
+  // Cada linha do retrato vira um "item" cujo saldo é o que ela leva.
+  const base: ItemPedidoBase[] = retrato.map((r, i) => ({
+    id: i + 1, produtoId: r.produtoId, descricao: r.descricao, cor: r.cor ?? null, quantidade: Number(r.quantidade) || 0,
+    quantidadeExpedida: 0, valorUnit: r.valorUnit, grade: r.grade ?? null, gradeExpedida: null,
+  }));
+  const ids = [...new Set([...retrato.map((i) => i.produtoId), ...conferido.map((l) => l.produtoId)].filter((x): x is number => x != null))];
+  const equiv = ids.length ? await db.produto.findMany({ where: { id: { in: ids } }, select: { id: true, equivalenteId: true } }) : [];
+  const mapa = new Map(equiv.map((p) => [p.id, p.equivalenteId ?? p.id]));
+  const canon = (id: number | null) => (id == null ? null : (mapa.get(id) ?? id));
+  const casado = casarConferidoComPedido(conferido, base, canon);
+  const pendencias = [...casado.pendencias];
+  if (bipadas !== exp.pecasConferidas) pendencias.push(`Os volumes somam ${bipadas} peça(s), mas a conferência registra ${exp.pecasConferidas}.`);
+
+  const porLinha = new Map(casado.itens.map((it) => [it.pedidoItemId as number, it]));
+  const itens: ItemExpedicao[] = [];
+  const devolver: ItemExpedicao[] = [];
+  retrato.forEach((r, i) => {
+    const vai = porLinha.get(i + 1);
+    if (vai) itens.push({ ...r, quantidade: vai.quantidade, grade: vai.grade ?? null });
+    const g = gradeDe(r.grade);
+    if (g) {
+      const resto: Record<string, number> = {};
+      for (const [t, q] of Object.entries(g)) { const d = (Number(q) || 0) - (Number(vai?.grade?.[t]) || 0); if (d > 0) resto[t] = d; }
+      const tot = Object.values(resto).reduce((a, b) => a + b, 0);
+      if (tot > 0) devolver.push({ ...r, quantidade: tot, grade: resto });
+    } else {
+      const d = (Number(r.quantidade) || 0) - (vai?.quantidade ?? 0);
+      if (d > 0) devolver.push({ ...r, quantidade: d, grade: null });
+    }
+  });
+  return { origem: pendencias.length ? 'indefinido' : 'conferido-parcial', itens, pendencias, totalPedido, devolver };
+}
+
+/**
+ * Caso 4, gravando: a expedição passa a levar só o bipado e o que não foi
+ * bipado volta para "falta expedir" no pedido (desfaz o abatimento do retrato).
+ */
+export async function reduzirAoConferido(
+  db: Db,
+  exp: { id: number },
+  itens: ItemExpedicao[],
+  devolver: ItemExpedicao[],
+  pedItens: ItemPedidoBase[],
+) {
+  for (const d of devolver) {
+    const it = (d.pedidoItemId != null ? pedItens.find((p) => p.id === d.pedidoItemId) : undefined)
+      ?? pedItens.find((p) => p.produtoId != null && p.produtoId === d.produtoId && corCombina(p.cor, d.cor ?? null))
+      ?? pedItens.find((p) => norm(p.descricao) === norm(d.descricao) && corCombina(p.cor, d.cor ?? null));
+    if (!it) continue;
+    let novaGrade: Record<string, number> | undefined;
+    if (d.grade) {
+      novaGrade = { ...(gradeDe(it.gradeExpedida) ?? {}) };
+      for (const [t, q] of Object.entries(d.grade)) {
+        const k = Object.keys(novaGrade).find((x) => normTamanho(x) === normTamanho(t)) ?? t;
+        novaGrade[k] = Math.max(0, (Number(novaGrade[k]) || 0) - (Number(q) || 0));
+      }
+    }
+    await db.pedidoItem.update({
+      where: { id: it.id },
+      data: { quantidadeExpedida: Math.max(0, (it.quantidadeExpedida ?? 0) - d.quantidade), ...(novaGrade ? { gradeExpedida: novaGrade as unknown as Prisma.InputJsonValue } : {}) },
+    });
+  }
+  const pecas = itens.reduce((s, i) => s + i.quantidade, 0);
+  return db.expedicao.update({ where: { id: exp.id }, data: { itens: itens as unknown as Prisma.InputJsonValue, pecas, parcial: true } });
 }
 
 /**
@@ -335,6 +422,12 @@ export async function garantirItensDaExpedicao(
   motivo: string,
 ): Promise<ItensResolvidos & { gravou: boolean }> {
   const r = await resolverItensDaExpedicao(prisma, exp, pedido);
+  if (r.origem === 'conferido-parcial' && pedido) {
+    await prisma.$transaction((tx) => reduzirAoConferido(tx, exp, r.itens, r.devolver ?? [], pedido.itens), { maxWait: 15_000, timeout: 30_000 });
+    const devolvidas = (r.devolver ?? []).reduce((s, i) => s + i.quantidade, 0);
+    await logRetrato(prisma, exp, r.itens, usuario, `${motivo}; conferência parcial: ${devolvidas} peça(s) não bipada(s) voltaram a "falta expedir"`);
+    return { ...r, gravou: true };
+  }
   if (r.origem !== 'conferido' || !pedido) return { ...r, gravou: false };
   await prisma.$transaction((tx) => gravarRetrato(tx, exp, r.itens, pedido.itens), { maxWait: 15_000, timeout: 30_000 });
   await logRetrato(prisma, exp, r.itens, usuario, motivo);

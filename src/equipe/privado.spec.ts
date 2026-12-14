@@ -39,7 +39,7 @@ describe('equipe: privado e dono', () => {
     };
     const config = { get: (k: string) => ({ ANTHROPIC_API_KEY: 'x', EQUIPE_ROTINAS: 'off' } as Record<string, string>)[k] };
     const agente = { ferramentasAutonomas: () => [], blocosAnexos: async () => [] };
-    const svc = new EquipeService(prisma as never, config as never, agente as never, {} as never, {} as never);
+    const svc = new EquipeService(prisma as never, config as never, agente as never, {} as never, {} as never, {} as never);
     const s = svc as unknown as Record<string, unknown>;
     (s.bots as Map<string, unknown>).set('diretor', bot);
     (s.usernames as Record<string, string>).diretor = 'cherkesian_ricardo_bot';

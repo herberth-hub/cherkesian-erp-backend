@@ -44,7 +44,7 @@ describe('equipe: vários chamados + rede', () => {
       usuario: { findMany: jest.fn(async () => []) },
     };
     const config = { get: (k: string) => ({ ANTHROPIC_API_KEY: 'x', EQUIPE_ROTINAS: 'off' } as Record<string, string>)[k] };
-    const svc = new EquipeService(prisma as never, config as never, { ferramentasAutonomas: () => [], blocosAnexos: async () => [] } as never, {} as never, {} as never);
+    const svc = new EquipeService(prisma as never, config as never, { ferramentasAutonomas: () => [], blocosAnexos: async () => [] } as never, {} as never, {} as never, {} as never);
     const s = svc as unknown as Record<string, unknown>;
     for (const [k, v] of bots) (s.bots as Map<string, unknown>).set(k, v);
     Object.assign(s.usernames as Record<string, string>, U);
@@ -70,7 +70,8 @@ describe('equipe: vários chamados + rede', () => {
   it('"pessoal" do dono chama os quatro; se um falhar, avisa e os outros seguem', async () => {
     const t = montar(['R', 'P', 'E', 'J'], 'pcp');
     await t.processar('Bom dia, pessoal. Cada um manda um áudio se apresentando.');
-    expect(t.enviados.map((e) => e.robo)).toEqual(['diretor', 'pcp', 'engenharia', 'atendente']);
+    // A Bia (fiscal) ainda sem robô próprio fala pelo robô do Ricardo.
+    expect(t.enviados.map((e) => e.robo)).toEqual(['diretor', 'pcp', 'engenharia', 'atendente', 'diretor']);
     expect(t.enviados[1].texto).toContain('problema de conexão');
   });
 });
@@ -93,7 +94,7 @@ describe('equipe: Ricardo passa a palavra', () => {
       usuario: { findMany: jest.fn(async () => []) },
     };
     const config = { get: (k: string) => ({ ANTHROPIC_API_KEY: 'x', EQUIPE_ROTINAS: 'off' } as Record<string, string>)[k] };
-    const svc = new EquipeService(prisma as never, config as never, { ferramentasAutonomas: () => [], blocosAnexos: async () => [] } as never, {} as never, {} as never);
+    const svc = new EquipeService(prisma as never, config as never, { ferramentasAutonomas: () => [], blocosAnexos: async () => [] } as never, {} as never, {} as never, {} as never);
     const s = svc as unknown as Record<string, unknown>;
     for (const [k, v] of bots) (s.bots as Map<string, unknown>).set(k, v);
     (s.voz as Record<string, unknown>) = { podeOuvir: true, podeFalar: true, falar: async () => Buffer.from('x') };
@@ -133,7 +134,7 @@ describe('equipe: várias fotos = uma resposta', () => {
     const config = { get: (k: string) => ({ ANTHROPIC_API_KEY: 'x', EQUIPE_ROTINAS: 'off' } as Record<string, string>)[k] };
     let blocosRecebidos = 0;
     const agente = { ferramentasAutonomas: () => [], blocosAnexos: async (a: unknown[]) => { blocosRecebidos = a.length; return a.map(() => ({ type: 'text', text: 'img' })); } };
-    const svc = new EquipeService(prisma as never, config as never, agente as never, {} as never, {} as never);
+    const svc = new EquipeService(prisma as never, config as never, agente as never, {} as never, {} as never, {} as never);
     const s = svc as unknown as Record<string, unknown>;
     (s.bots as Map<string, unknown>).set('diretor', bot);
     const pedidos: string[] = [];

@@ -10,7 +10,7 @@
  */
 import { Area } from '../common/rbac/acesso.config';
 
-export type PersonaId = 'diretor' | 'pcp' | 'engenharia' | 'atendente';
+export type PersonaId = 'diretor' | 'pcp' | 'engenharia' | 'atendente' | 'fiscal';
 
 export interface Persona {
   id: PersonaId;
@@ -77,12 +77,24 @@ export const PERSONAS: Record<PersonaId, Persona> = {
     jeito: 'Simpática, clara e rápida. Escreve como quem atende cliente pelo WhatsApp: frases curtas, sem termos técnicos.',
     cuida: 'Clientes: orçamentos, status de pedido, previsão de entrega, notas fiscais e segunda via. Monta orçamentos e cadastra clientes.',
   },
+  fiscal: {
+    id: 'fiscal',
+    nome: 'Beatriz Fonseca',
+    apelido: 'Bia',
+    cargo: 'Fiscal — Emissão de Notas Fiscais',
+    envToken: 'TELEGRAM_BOT_FISCAL',
+    acoes: [],
+    chamadas: ['bia', 'beatriz', 'fiscal'],
+    areas: ['dashboard', 'vendas', 'clientes', 'expedicao', 'cadastros'],
+    jeito: 'Cuidadosa e objetiva. Confere tudo antes: o que vai na nota, quem emite, para quem, valor, volumes. Fala em número de expedição, pedido e nota.',
+    cuida: 'Emite a NF-e de venda das expedições (o que foi conferido e embalado). Prepara a nota, mostra o resumo e só emite quando uma pessoa com permissão confirma com o código. Avisa quando a SEFAZ autoriza ou rejeita.',
+  },
 };
 
 /** Todas as ações do ERP que algum agente pode ter. */
 export const ACOES_ERP = new Set(['criar_cliente', 'criar_orcamento', 'aprovar_pedido', 'gerar_op']);
 
-export const ORDEM_PERSONAS: PersonaId[] = ['diretor', 'pcp', 'engenharia', 'atendente'];
+export const ORDEM_PERSONAS: PersonaId[] = ['diretor', 'pcp', 'engenharia', 'atendente', 'fiscal'];
 
 const semAcento = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 
