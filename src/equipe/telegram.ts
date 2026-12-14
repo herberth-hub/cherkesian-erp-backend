@@ -90,6 +90,18 @@ export class TelegramBot {
     if (!j.ok) throw new Error(`Telegram sendVoice: ${j.description || 'HTTP ' + r.status}`);
   }
 
+  /** Arquivo (PDF, planilha) no chat. Legenda até 1024 caracteres. */
+  async enviarArquivo(chatId: string | number, arquivo: Buffer, nome: string, tipo: string, legenda?: string, responderA?: number) {
+    const fd = new FormData();
+    fd.append('chat_id', String(chatId));
+    fd.append('document', new Blob([new Uint8Array(arquivo)], { type: tipo }), nome);
+    if (legenda) fd.append('caption', legenda.slice(0, 1024));
+    if (responderA) fd.append('reply_parameters', JSON.stringify({ message_id: responderA, allow_sending_without_reply: true }));
+    const r = await comRede(() => fetch(`${API}/bot${this.token}/sendDocument`, { method: 'POST', body: fd, signal: AbortSignal.timeout(60000) }));
+    const j = (await r.json().catch(() => ({}))) as { ok?: boolean; description?: string };
+    if (!j.ok) throw new Error(`Telegram sendDocument: ${j.description || 'HTTP ' + r.status}`);
+  }
+
   gravando(chatId: string | number) {
     return this.chamar('sendChatAction', { chat_id: chatId, action: 'record_voice' }).catch(() => undefined);
   }

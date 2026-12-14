@@ -9,6 +9,7 @@ import { ExpedicoesService } from '../expedicoes/expedicoes.service';
 import { RespostaWhatsappEquipe, WhatsappService } from '../whatsapp/whatsapp.service';
 import { FiscalEquipeService } from './fiscal.service';
 import { perfilPodeAcessar, podeVerFinanceiro } from '../common/rbac/acesso.config';
+import { SecaoRelatorio, nomeArquivo, relatorioPdf } from './relatorio-pdf';
 import { ACOES_ERP, ORDEM_PERSONAS, PERSONAS, PersonaId, agoraSP, chamouTodos, partirMensagem, personaChamada, personasChamadas, rotinasDaVez, textoTelegram } from './personas';
 import { TelegramBot, TgMessage, TgUpdate, segredoWebhook } from './telegram';
 import { CHAVES_VOZ, ChaveVoz, VozEquipe, formatoChaveVoz, testarChaveVoz } from './voz';
@@ -517,6 +518,22 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
     if (citada.length || deAntes.length) {
       texto = texto + `\n\n(Junto com este pedido vão ${anexos.length} arquivo(s)/foto(s): ${[daMensagem.length && 'os desta mensagem', citada.length && 'o da mensagem respondida', deAntes.length && 'os que a pessoa mandou logo antes no chat'].filter(Boolean).join(', ')}. Leia as imagens com atenção: números de OP/pedido, quantidades, tamanhos e nomes que aparecem nelas valem como se a pessoa tivesse digitado.)`;
     }
+    // Respondeu em cima de uma mensagem (inclusive o áudio de um agente, que só
+    // tem legenda): o agente precisa saber a QUAL mensagem "manda isso em PDF" se refere.
+    const rm = msg.reply_to_message;
+    let citadoTexto = (rm?.text ?? rm?.caption ?? '').trim().replace(/^\[[^\]]{1,60}\]\s*/, '');
+    if (rm?.from?.is_bot && citadoTexto.length < 40 && rm.date) {
+      // Áudio longo do agente vai sem legenda: o texto está no histórico, gravado na mesma hora.
+      const h = await this.prisma.equipeMensagem.findFirst({
+        where: { chatId, agente: { not: null }, criadoEm: { lte: new Date((rm.date + 30) * 1000), gte: new Date((rm.date - 120) * 1000) } },
+        orderBy: { criadoEm: 'desc' },
+      }).catch(() => null);
+      if (h?.texto) citadoTexto = h.texto.trim();
+    }
+    if (rm && citadoTexto && texto) {
+      const de = rm.from?.is_bot ? 'de um agente da equipe' : `de ${[rm.from?.first_name, rm.from?.last_name].filter(Boolean).join(' ') || 'alguém'}`;
+      texto = `${texto}\n\n(Isto foi uma RESPOSTA em cima desta mensagem ${de}: "${citadoTexto.slice(0, 2500)}")`;
+    }
     if (!texto && !anexos.length) return;
     const fotos = anexos.filter((x) => x.mediaType.startsWith('image/')).length;
     const pedido = (texto || (anexos.length > 1 ? 'Veja os arquivos anexos.' : 'Veja o arquivo anexo.'))
@@ -890,6 +907,39 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
         },
       );
     }
+    lista.push({
+      areas: sempre,
+      def: {
+        name: 'enviar_pdf',
+        description: 'Manda AQUI no chat um relatório em PDF (arquivo). Use quando pedirem "manda em PDF", "me manda o relatório", "quero imprimir". ' +
+          'PRIMEIRO consulte os dados com as outras ferramentas; o PDF só leva o que você consultou agora — nunca invente número. Prefira tabelas (uma linha por pedido/OP/item) e um resumo curto em texto. ' +
+          'No grupo valem as mesmas regras do chat: nada de valores a receber/pagar, comissões, salários, custos ou dados bancários (para isso, responder_no_privado). Depois de mandar, diga em uma frase o que foi.',
+        input_schema: { type: 'object', properties: {
+          titulo: { type: 'string', description: 'Ex.: "Pedidos INTS Bicas - situação".' },
+          subtitulo: { type: 'string', description: 'Opcional: filtro/período/observação.' },
+          secoes: { type: 'array', description: 'Blocos do relatório, em ordem.', items: { type: 'object', properties: {
+            titulo: { type: 'string' },
+            texto: { type: 'string', description: 'Parágrafos/resumo (sem emoji).' },
+            tabela: { type: 'object', properties: {
+              colunas: { type: 'array', items: { type: 'string' } },
+              linhas: { type: 'array', items: { type: 'array', items: { type: 'string' } } },
+            }, required: ['colunas', 'linhas'] },
+          } } },
+        }, required: ['titulo', 'secoes'] },
+      },
+      run: async (_e, input) => {
+        const p = PERSONAS[ctx.persona];
+        const secoes = (Array.isArray(input.secoes) ? input.secoes : []).slice(0, 40) as SecaoRelatorio[];
+        if (!secoes.length) return { erro: 'O relatório está vazio: passe ao menos uma seção com texto ou tabela.' };
+        const titulo = String(input.titulo ?? 'Relatório').slice(0, 150);
+        const pdf = await relatorioPdf({ titulo, subtitulo: input.subtitulo ? String(input.subtitulo).slice(0, 300) : undefined, autor: `${p.apelido} · ${p.cargo.split(' — ')[0]}`, secoes });
+        const f = this.falaPor(ctx.persona);
+        if (!f) return { erro: 'Sem robô para mandar o arquivo.' };
+        await f.bot.enviarArquivo(ctx.chatId, pdf, nomeArquivo(titulo), 'application/pdf', `${f.prefixo}📄 ${titulo}`.slice(0, 1024));
+        ctx.registro.push(`📄 PDF enviado: ${titulo}`);
+        return { ok: true, enviado: nomeArquivo(titulo), paginas_kb: Math.round(pdf.length / 1024), obs: 'O PDF já está no chat. Não repita o conteúdo; diga só em uma frase o que mandou.' };
+      },
+    });
     lista.push({
       areas: sempre,
       def: {
