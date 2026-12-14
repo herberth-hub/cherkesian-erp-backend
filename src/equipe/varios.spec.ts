@@ -114,3 +114,41 @@ describe('equipe: Ricardo passa a palavra', () => {
     expect(enviados.slice(1).every((e) => e.voz)).toBe(true);
   });
 });
+
+describe('equipe: várias fotos = uma resposta', () => {
+  it('4 fotos seguidas + texto: o agente responde uma vez, com as 4 fotos', async () => {
+    EquipeService.ESPERA_LOTE_MS = 60;
+    const enviados: string[] = [];
+    const bot = {
+      enviar: jest.fn(async (_c: unknown, t: string) => { enviados.push(t); }),
+      digitando: jest.fn(async () => undefined), gravando: jest.fn(async () => undefined),
+      baixar: jest.fn(async (id: string) => ({ base64: Buffer.from(id).toString('base64'), caminho: 'photos/' + id + '.jpg' })),
+    };
+    const prisma = {
+      equipeVinculo: { findFirst: jest.fn(async () => ({ tipo: 'grupo', telegramId: '-100', ativo: true })), findMany: jest.fn(async () => []) },
+      equipeMensagem: { create: jest.fn(async () => ({})), findMany: jest.fn(async () => []) },
+      equipeRobo: { findMany: jest.fn(async () => []) },
+      usuario: { findMany: jest.fn(async () => []) },
+    };
+    const config = { get: (k: string) => ({ ANTHROPIC_API_KEY: 'x', EQUIPE_ROTINAS: 'off' } as Record<string, string>)[k] };
+    let blocosRecebidos = 0;
+    const agente = { ferramentasAutonomas: () => [], blocosAnexos: async (a: unknown[]) => { blocosRecebidos = a.length; return a.map(() => ({ type: 'text', text: 'img' })); } };
+    const svc = new EquipeService(prisma as never, config as never, agente as never, {} as never);
+    const s = svc as unknown as Record<string, unknown>;
+    (s.bots as Map<string, unknown>).set('diretor', bot);
+    const pedidos: string[] = [];
+    s.client = { messages: { create: jest.fn(async (req: { messages: Array<{ content: unknown }> }) => {
+      pedidos.push(JSON.stringify(req.messages[0].content));
+      return { stop_reason: 'end_turn', content: [{ type: 'text', text: 'Analisei as 4 fotos.' }] };
+    }) } };
+    s.pessoa = async () => ({ user: { sub: 1, usuario: 'admin', nome: 'Herberth Cherkesian', acesso: 'total', empresaId: 1 }, nome: 'Herberth Cherkesian', username: null });
+    const foto = (n: number) => ({ update_id: n, message: { message_id: n, date: 0, media_group_id: 'g1', from: { id: 111, first_name: 'H' }, chat: { id: -100, type: 'group' }, photo: [{ file_id: 'f' + n }] } });
+    for (let n = 1; n <= 4; n++) svc.receber('diretor', foto(n) as never);
+    svc.receber('diretor', { update_id: 9, message: { message_id: 9, date: 0, from: { id: 111, first_name: 'H' }, chat: { id: -100, type: 'group' }, text: 'Ricardo, o que acha dessa polo?' } } as never);
+    await new Promise((r) => setTimeout(r, 300));
+    expect(enviados).toEqual(['Analisei as 4 fotos.']);
+    expect(blocosRecebidos).toBe(4);
+    expect(pedidos[0]).toContain('o que acha dessa polo');
+    expect(pedidos[0]).toContain('4 fotos');
+  });
+});

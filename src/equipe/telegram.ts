@@ -22,6 +22,9 @@ export interface TgMessage {
   voice?: { file_id: string; duration?: number };
   audio?: { file_id: string; file_name?: string; duration?: number };
   reply_to_message?: TgMessage;
+  media_group_id?: string;
+  /** Interno: fotos/arquivos mandados em sequência, juntados numa mensagem só. */
+  agrupadas?: TgMessage[];
 }
 export interface TgUpdate { update_id: number; message?: TgMessage }
 

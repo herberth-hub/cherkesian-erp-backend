@@ -308,7 +308,54 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
     if (this.vistos.has(chave)) return;
     this.vistos.add(chave);
     if (this.vistos.size > 2000) this.vistos.delete(this.vistos.values().next().value as string);
+    const msg = upd.message;
+    // Várias fotos/arquivos seguidos (álbum ou um atrás do outro) = UMA resposta,
+    // analisando todos. Espera uns segundos; um texto logo depois entra junto.
+    if (msg?.from && !msg.from.is_bot) {
+      const k = `${persona}:${msg.chat.id}:${msg.from.id}`;
+      const lote = this.lotes.get(k);
+      const temArquivo = !!(msg.photo?.length || msg.document);
+      if (temArquivo) {
+        if (lote) {
+          lote.msgs.push(msg);
+          clearTimeout(lote.timer);
+          lote.timer = setTimeout(() => this.soltarLote(k), EquipeService.ESPERA_LOTE_MS);
+        } else {
+          this.lotes.set(k, { persona, upd, msgs: [msg], timer: setTimeout(() => this.soltarLote(k), EquipeService.ESPERA_LOTE_MS) });
+        }
+        return;
+      }
+      if (lote && (msg.text || msg.voice || msg.audio) && !/^\//.test(msg.text ?? '')) {
+        lote.msgs.push(msg);
+        clearTimeout(lote.timer);
+        return this.soltarLote(k);
+      }
+      if (lote) this.soltarLote(k);
+    }
     void this.processar(persona, upd).catch((e) => this.logger.error(`equipe: ${(e as Error).message}`));
+  }
+
+  static ESPERA_LOTE_MS = 3500;
+  private readonly lotes = new Map<string, { persona: PersonaId; upd: TgUpdate; msgs: TgMessage[]; timer: NodeJS.Timeout }>();
+
+  /** Junta o lote numa mensagem só: legendas + texto, todos os anexos, e processa uma vez. */
+  private soltarLote(k: string) {
+    const lote = this.lotes.get(k);
+    if (!lote) return;
+    this.lotes.delete(k);
+    clearTimeout(lote.timer);
+    const [primeira, ...resto] = lote.msgs;
+    const voz = lote.msgs.find((m) => m.voice || m.audio);
+    const texto = lote.msgs.map((m) => (m.text ?? m.caption ?? '').trim()).filter(Boolean).join('\n');
+    const junta: TgMessage = {
+      ...primeira,
+      text: texto || undefined,
+      caption: undefined,
+      voice: voz?.voice, audio: voz?.audio,
+      reply_to_message: lote.msgs.find((m) => m.reply_to_message)?.reply_to_message,
+      agrupadas: resto.filter((m) => m.photo?.length || m.document),
+    };
+    void this.processar(lote.persona, { ...lote.upd, message: junta }).catch((e) => this.logger.error(`equipe: ${(e as Error).message}`));
   }
 
   private async processar(roboQueRecebeu: PersonaId, upd: TgUpdate) {
@@ -386,7 +433,9 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
 
     const anexos = await this.anexosDaMensagem(bot, msg);
     if (!texto && !anexos.length) return;
-    const pedido = texto || 'Veja o arquivo anexo.';
+    const fotos = anexos.filter((x) => x.mediaType.startsWith('image/')).length;
+    const pedido = (texto || (anexos.length > 1 ? 'Veja os arquivos anexos.' : 'Veja o arquivo anexo.'))
+      + (anexos.length > 1 ? `\n\n(Vieram ${anexos.length} arquivos${fotos ? ` (${fotos} fotos)` : ''} de uma vez: analise TODOS juntos e responda UMA vez só, cobrindo o conjunto.)` : '');
     for (let i = 0; i < quem.length; i++) {
       const entrada = quem.length > 1
         ? `${pedido}\n\n(Esta mensagem chamou ${quem.map((p) => PERSONAS[p].apelido).join(', ')}. Responda SÓ pela sua parte, curto; você é o ${i + 1}º de ${quem.length} a responder — não repita o que os colegas já disseram.)`
@@ -498,6 +547,11 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async anexosDaMensagem(bot: TelegramBot, msg: TgMessage): Promise<AnexoIn[]> {
+    if (msg.agrupadas?.length) {
+      const todas = [{ ...msg, agrupadas: undefined }, ...msg.agrupadas].slice(0, 10);
+      const listas = await Promise.all(todas.map((m) => this.anexosDaMensagem(bot, m)));
+      return listas.flat().map((a, i) => ({ ...a, nome: a.nome === 'foto.jpg' ? `foto-${i + 1}.jpg` : a.nome }));
+    }
     try {
       if (msg.photo?.length) {
         const maior = msg.photo[msg.photo.length - 1];
