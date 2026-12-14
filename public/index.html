@@ -2661,7 +2661,7 @@ function pedidosKanban(arr){
   const cols=window.__pedFeitos ? [['concluido','Concluído'],['cancelado','Cancelado']] : [...COLS.filter(c=>c[0]!=='concluido'),...extra];
   return `<div class="kanban">${cols.map(([et,lbl])=>{
     const items=arr.filter(p=>p.etapa===et);
-    return `<div class="kcol"><h4>${esc(lbl)} <span class="n">${items.length}</span></h4>${items.length?items.map(p=>`<div class="kcard" style="cursor:pointer" title="Abrir PDF do pedido" onclick="APP.gerarDoc('pedido',${p.id})">
+    return `<div class="kcol"><h4>${esc(lbl)} <span class="n">${items.length}</span></h4>${items.length?items.map(p=>`<div class="kcard" style="cursor:pointer" title="${p.etapa==='orcamento'?'Abrir PDF da proposta':'Abrir PDF do pedido'}" onclick="APP.gerarDoc('${p.etapa==='orcamento'?'proposta':'pedido'}',${p.id})">
         <div class="kt"><span class="mono gold">${esc(p.numero)}</span><span>${money(p.valorTotal)}</span></div>
         <div class="kmuted">${esc(p.cliente?p.cliente.nome:'—')}${p.unidadeNome?' · 📍 '+esc(p.unidadeNome):''}</div>
         <div class="kmuted">${(p.itens||[]).reduce((a,i)=>a+(Number(i.quantidade)||0),0)} pç${p.nfs&&p.nfs.length?(' · NF '+esc(p.nfs[0].numero)):''}</div>
