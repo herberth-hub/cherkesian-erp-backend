@@ -74,3 +74,43 @@ describe('equipe: vários chamados + rede', () => {
     expect(t.enviados[1].texto).toContain('problema de conexão');
   });
 });
+
+describe('equipe: Ricardo passa a palavra', () => {
+  it('passar_a_palavra faz Paty, Eduardo e Júlia falarem depois dele, em áudio', async () => {
+    const enviados: Array<{ robo: string; texto: string; voz?: boolean }> = [];
+    const bots = new Map<string, unknown>();
+    for (const p of ['diretor', 'pcp', 'engenharia', 'atendente']) {
+      bots.set(p, {
+        enviar: jest.fn(async (_c: unknown, texto: string) => { enviados.push({ robo: p, texto }); }),
+        enviarVoz: jest.fn(async (_c: unknown, _a: unknown, legenda: string) => { enviados.push({ robo: p, texto: legenda, voz: true }); }),
+        digitando: jest.fn(async () => undefined), gravando: jest.fn(async () => undefined),
+      });
+    }
+    const prisma = {
+      equipeVinculo: { findFirst: jest.fn(async () => ({ tipo: 'grupo', telegramId: '-100', ativo: true })), findMany: jest.fn(async () => []) },
+      equipeMensagem: { create: jest.fn(async () => ({})), findMany: jest.fn(async () => []) },
+      equipeRobo: { findMany: jest.fn(async () => []) },
+      usuario: { findMany: jest.fn(async () => []) },
+    };
+    const config = { get: (k: string) => ({ ANTHROPIC_API_KEY: 'x', EQUIPE_ROTINAS: 'off' } as Record<string, string>)[k] };
+    const svc = new EquipeService(prisma as never, config as never, { ferramentasAutonomas: () => [], blocosAnexos: async () => [] } as never, {} as never);
+    const s = svc as unknown as Record<string, unknown>;
+    for (const [k, v] of bots) (s.bots as Map<string, unknown>).set(k, v);
+    (s.voz as Record<string, unknown>) = { podeOuvir: true, podeFalar: true, falar: async () => Buffer.from('x') };
+    const respostas: Array<Record<string, unknown>> = [
+      { stop_reason: 'tool_use', content: [{ type: 'tool_use', id: 't1', name: 'passar_a_palavra', input: { agentes: ['pcp', 'engenharia', 'atendente'], pedido: 'se apresentar', em_audio: true } }] },
+      { stop_reason: 'end_turn', content: [{ type: 'text', text: 'Já chamo o pessoal.' }] },
+      { stop_reason: 'end_turn', content: [{ type: 'text', text: 'Sou a Paty.' }] },
+      { stop_reason: 'end_turn', content: [{ type: 'text', text: 'Sou o Eduardo.' }] },
+      { stop_reason: 'end_turn', content: [{ type: 'text', text: 'Sou a Júlia.' }] },
+    ];
+    s.client = { messages: { create: jest.fn(async () => respostas.shift()) } };
+    s.pessoa = async () => ({ user: { sub: 1, usuario: 'admin', nome: 'Herberth Cherkesian', acesso: 'total', empresaId: 1 }, nome: 'Herberth Cherkesian', username: null });
+    await (s.processar as (p: string, u: unknown) => Promise<void>).call(svc, 'diretor', {
+      update_id: 1, message: { message_id: 9, from: { id: 111, first_name: 'H' }, chat: { id: -100, type: 'group' }, text: 'Cadê' },
+    });
+    await new Promise((r) => setTimeout(r, 1900));
+    expect(enviados.map((e) => e.robo)).toEqual(['diretor', 'pcp', 'engenharia', 'atendente']);
+    expect(enviados.slice(1).every((e) => e.voz)).toBe(true);
+  });
+});

@@ -644,6 +644,39 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
         },
       });
     }
+    if (ctx.grupo && ctx.persona === 'diretor') {
+      lista.push({
+        areas: sempre,
+        def: {
+          name: 'passar_a_palavra',
+          description: 'Faz colegas da equipe falarem AGORA no grupo, um depois do outro, logo após a sua resposta (ex.: se apresentar, dar status rápido da área). Use em vez de marcar @ — robôs não leem mensagens de outros robôs.',
+          input_schema: { type: 'object', properties: {
+            agentes: { type: 'array', items: { type: 'string', enum: ['pcp', 'engenharia', 'atendente'] }, description: 'Quem fala, na ordem.' },
+            pedido: { type: 'string', description: 'O que cada um deve dizer/responder.' },
+            em_audio: { type: 'boolean', description: 'true = respondem em nota de voz (quando pediram áudio ou a conversa é por voz).' },
+          }, required: ['agentes', 'pedido'] },
+        },
+        run: async (_e, input) => {
+          const quem = (Array.isArray(input.agentes) ? input.agentes : []).map(String)
+            .filter((a, i, l): a is PersonaId => ['pcp', 'engenharia', 'atendente'].includes(a) && l.indexOf(a) === i);
+          if (!quem.length) return { erro: 'Diga quem fala: pcp, engenharia ou atendente.' };
+          const pedido = String(input.pedido ?? '').slice(0, 1500);
+          const audio = input.em_audio === undefined ? ctx.porVoz : !!input.em_audio;
+          const { user, chatId } = ctx;
+          // Depois da fala do Ricardo: cada colega responde em sequência.
+          setTimeout(() => void (async () => {
+            for (const p of quem) {
+              try {
+                await this.responder(p, user, chatId, true, `O Ricardo passou a palavra para você no grupo: ${pedido}`, [], undefined, audio);
+              } catch (e) {
+                this.logger.warn(`palavra (${p}): ${(e as Error).message}`);
+              }
+            }
+          })(), 1500);
+          return { ok: true, vaoFalar: quem.map((p) => PERSONAS[p].apelido), obs: 'Eles falam logo depois de você. Não repita o que vão dizer nem marque @.' };
+        },
+      });
+    }
     if (ctx.grupo) {
       lista.push({
         areas: sempre,
@@ -823,7 +856,7 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
       'Colegas da equipe virtual:', colegas,
       '',
       ctx.grupo
-        ? 'Você está no GRUPO da equipe: todos leem. Nunca traga aqui valores a receber/pagar, saldo, comissões, salários, custo de peça ou dados bancários. Para isso chame responder_no_privado (a resposta vai no privado de quem pediu) e no grupo diga só que mandou lá.'
+        ? 'Você está no GRUPO da equipe: todos leem. Nunca traga aqui valores a receber/pagar, saldo, comissões, salários, custo de peça ou dados bancários. Para isso chame responder_no_privado (a resposta vai no privado de quem pediu) e no grupo diga só que mandou lá.' + (ctx.persona === 'diretor' ? ' Robôs NÃO leem mensagens de outros robôs: marcar @ de um colega não faz ele falar. Para um colega falar agora no grupo (se apresentar, dar uma posição rápida), chame passar_a_palavra; para trabalho da área dele, delegar.' : '')
         : 'Você está numa conversa PRIVADA.',
       '',
       'Regras de trabalho:',
