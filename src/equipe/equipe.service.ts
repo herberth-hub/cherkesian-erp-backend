@@ -112,8 +112,24 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
 
   /** Tokens colados na tela valem mais que os do Render. */
   private async carregarRobosSalvos() {
-    const salvos = await this.prisma.equipeRobo.findMany({ where: { empresaId: this.empresaId } });
+    const salvos = await this.prisma.equipeRobo.findMany({ where: { empresaId: this.empresaId }, orderBy: { id: 'asc' } });
+    // Um robô do Telegram só serve a UM agente (o webhook é um só). Se o mesmo
+    // robô foi colado em dois agentes, vale o primeiro: o segundo é apagado e o
+    // webhook volta para o dono. Foi o caso do token da Júlia colado na Bia.
+    const donoDoRobo = new Map<string, PersonaId>();
+    const devolver = new Set<PersonaId>();
     for (const r of salvos) {
+      if (r.persona.startsWith(PREFIXO_CHAVE) || !r.username) continue;
+      const u = r.username.toLowerCase();
+      const dono = donoDoRobo.get(u);
+      if (!dono) { donoDoRobo.set(u, r.persona as PersonaId); continue; }
+      this.logger.warn(`robô @${r.username} estava em ${dono} e em ${r.persona}: fica com ${dono}; cole o robô certo do ${r.persona} na tela.`);
+      await this.prisma.equipeRobo.delete({ where: { id: r.id } }).catch(() => undefined);
+      r.persona = PREFIXO_CHAVE + 'ignorar';
+      devolver.add(dono);
+    }
+    for (const r of salvos) {
+      if (r.persona === PREFIXO_CHAVE + 'ignorar') continue;
       // Chaves de voz moram na mesma tabela, como "chave:GROQ_API_KEY".
       if (r.persona.startsWith(PREFIXO_CHAVE)) {
         const nome = r.persona.slice(PREFIXO_CHAVE.length) as ChaveVoz;
@@ -131,6 +147,11 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
       } catch (e) {
         this.logger.warn(`token salvo de ${r.persona} ilegível (segredo do servidor mudou?) — cole de novo na tela: ${(e as Error).message}`);
       }
+    }
+    const base = this.urlPublica();
+    for (const id of devolver) {
+      const bot = this.bots.get(id);
+      if (bot && base) await bot.configurarWebhook(`${base}/api/v1/equipe/telegram/${id}`).catch((e) => this.logger.warn(`webhook ${id}: ${(e as Error).message}`));
     }
   }
 
@@ -153,6 +174,10 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
     let username: string;
     try { username = (await bot.eu()).username ?? ''; } catch {
       throw new BadRequestException('O Telegram recusou esse token. Confira se copiou o token inteiro do @BotFather (ou gere outro com /token).');
+    }
+    const outro = ORDEM_PERSONAS.find((p) => p !== id && this.usernames[p]?.toLowerCase() === username.toLowerCase());
+    if (outro) {
+      throw new BadRequestException(`Esse token é do @${username}, que já é o robô do(a) ${PERSONAS[outro].apelido}. Cada agente precisa do robô dele: no @BotFather, abra o robô do(a) ${PERSONAS[id].apelido} › API Token e cole aquele.`);
     }
     await this.prisma.equipeRobo.upsert({
       where: { empresaId_persona: { empresaId: this.empresaId, persona: id } },
