@@ -9,8 +9,11 @@ import { ExpedicoesService } from '../expedicoes/expedicoes.service';
 import { perfilPodeAcessar, podeVerFinanceiro } from '../common/rbac/acesso.config';
 import { ACOES_ERP, ORDEM_PERSONAS, PERSONAS, PersonaId, agoraSP, partirMensagem, personaChamada, rotinasDaVez, textoTelegram } from './personas';
 import { TelegramBot, TgMessage, TgUpdate, segredoWebhook } from './telegram';
-import { VozEquipe } from './voz';
+import { CHAVES_VOZ, ChaveVoz, VozEquipe, formatoChaveVoz, testarChaveVoz } from './voz';
 import { cifrar, decifrar, pareceTokenTelegram } from './cofre';
+
+/** Linha da tabela EquipeRobo que guarda uma chave de voz, e não um robô. */
+const PREFIXO_CHAVE = 'chave:';
 
 /** Ferramentas que nunca rodam num GRUPO: o que aparece ali todo mundo do grupo lê. */
 const SO_NO_PRIVADO = new Set([
@@ -105,6 +108,15 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
   private async carregarRobosSalvos() {
     const salvos = await this.prisma.equipeRobo.findMany({ where: { empresaId: this.empresaId } });
     for (const r of salvos) {
+      // Chaves de voz moram na mesma tabela, como "chave:GROQ_API_KEY".
+      if (r.persona.startsWith(PREFIXO_CHAVE)) {
+        const nome = r.persona.slice(PREFIXO_CHAVE.length) as ChaveVoz;
+        if (!CHAVES_VOZ.includes(nome)) continue;
+        try { this.voz.definirChave(nome, decifrar(r.tokenCifrado)); } catch (e) {
+          this.logger.warn(`chave ${nome} salva ilegível — cole de novo na tela: ${(e as Error).message}`);
+        }
+        continue;
+      }
       if (!ORDEM_PERSONAS.includes(r.persona as PersonaId)) continue;
       try {
         this.bots.set(r.persona as PersonaId, new TelegramBot(decifrar(r.tokenCifrado)));
@@ -153,6 +165,32 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
     return { ok: true, username, webhook };
   }
 
+  /**
+   * Chave de voz colada na tela (Groq p/ ouvir, Google p/ falar): confere o
+   * formato, testa no provedor, guarda cifrada e liga na hora. Vazia = remove.
+   */
+  async salvarChaveVoz(user: AuthUser, nome: string, valor: string) {
+    if (!CHAVES_VOZ.includes(nome as ChaveVoz)) throw new BadRequestException('Chave desconhecida.');
+    const k = nome as ChaveVoz;
+    const v = String(valor ?? '').trim();
+    const persona = PREFIXO_CHAVE + k;
+    if (!v) {
+      await this.prisma.equipeRobo.deleteMany({ where: { empresaId: this.empresaId, persona } });
+      this.voz.definirChave(k, null);
+      return { ok: true, removido: true, origem: this.voz.origemChave(k) };
+    }
+    const fmt = formatoChaveVoz(k, v);
+    if (fmt) throw new BadRequestException(fmt);
+    try { await testarChaveVoz(k, v); } catch (e) { throw new BadRequestException((e as Error).message); }
+    await this.prisma.equipeRobo.upsert({
+      where: { empresaId_persona: { empresaId: this.empresaId, persona } },
+      create: { empresaId: this.empresaId, persona, tokenCifrado: cifrar(v), atualizadoPor: user.usuario },
+      update: { tokenCifrado: cifrar(v), atualizadoPor: user.usuario },
+    });
+    this.voz.definirChave(k, v);
+    return { ok: true, origem: 'erp', ouvir: this.voz.ouvinte, falar: this.voz.locutor };
+  }
+
   private urlPublica(): string {
     return (this.config.get<string>('EQUIPE_URL_PUBLICA') || this.config.get<string>('RENDER_EXTERNAL_URL') || '').replace(/\/+$/, '');
   }
@@ -193,6 +231,7 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
       vozConfigurada: this.voz.podeOuvir && this.voz.podeFalar,
       vozOuvir: this.voz.ouvinte,
       vozFalar: this.voz.locutor,
+      chavesVoz: Object.fromEntries(CHAVES_VOZ.map((k) => [k, this.voz.origemChave(k)])),
       modelo: this.model,
       agentes: ORDEM_PERSONAS.map((id) => ({
         id, nome: PERSONAS[id].nome, apelido: PERSONAS[id].apelido, cargo: PERSONAS[id].cargo,

@@ -17866,7 +17866,7 @@ async function viewEquipe(c){
       <ol style="font-size:12.5px;line-height:1.7;margin:0 0 10px 18px;padding:0">
         <li>No Telegram, fale com <b>@BotFather</b> e crie um robô para cada agente (/newbot). Comece pelo do Ricardo; os outros são opcionais — sem robô próprio o agente fala pelo do Ricardo.</li>
         <li>Copie o token que o BotFather mostrar (a linha <span class="mono">123456789:ABC…</span>), cole abaixo no agente certo e clique em <b>Salvar</b>. O robô liga na hora. Nunca mande o token por mensagem.</li>
-        <li>Voz (opcional): <span class="mono">GROQ_API_KEY</span> para os agentes ouvirem áudio (plano gratuito do Groq) e <span class="mono">GOOGLE_TTS_API_KEY</span> para responderem falando (cota gratuita do Google Cloud). Sem elas, respondem por texto.</li>
+        <li>Voz (opcional): cole abaixo, em <b>Voz da equipe</b>, a chave do <b>Groq</b> para os agentes ouvirem áudio (grátis) e a do <b>Google</b> para responderem falando (cota grátis do Google Cloud). Sem elas, respondem por texto.</li>
         <li>Crie o grupo da equipe, adicione os robôs e torne o <b>Ricardo administrador</b> do grupo (assim ele lê o grupo todo). Mande <span class="mono">/grupo</span> no grupo.</li>
         <li>Cada funcionário entra nesta tela, gera o código e manda <span class="mono">/vincular CÓDIGO</span> ao Ricardo.</li>
       </ol>
@@ -17875,8 +17875,14 @@ async function viewEquipe(c){
         <input type="password" id="eq_tk_${a.id}" placeholder="cole aqui o token do @BotFather" autocomplete="off" style="flex:1;min-width:200px">
         <button class="btn-sm" onclick="APP.eqSalvarToken('${a.id}')">Salvar</button>${a.origem==='erp'?`<button class="btn-sm" title="Apagar o token guardado no ERP" onclick="APP.eqSalvarToken('${a.id}',true)">Remover</button>`:''}
       </div>`).join('')}<div id="eq_tk_msg" style="font-size:12px;margin-top:4px"></div></div>
+      <div style="border:1px solid #e3e3e3;border-radius:10px;padding:8px 12px;margin-bottom:10px"><div style="font-weight:700;font-size:13px;margin:2px 0 4px">Voz da equipe</div>${[["GROQ_API_KEY","🎧 Ouvir áudio","Groq · console.groq.com › API Keys (gsk_…)"],["GOOGLE_TTS_API_KEY","🔊 Falar","Google Cloud · Text-to-Speech (AIza…)"]].map(([k,lbl,dica])=>{ const o=(st.chavesVoz||{})[k];
+        return `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:6px 0">
+        <div style="min-width:170px"><b>${lbl}</b> <span class="muted" style="font-size:11.5px">${o?('✅ ligada'+(o==='env'?' · Render':'')):'opcional'}</span><div class="muted" style="font-size:10.5px">${esc(dica)}</div></div>
+        <input type="password" id="eq_vz_${k}" placeholder="cole aqui a chave" autocomplete="off" style="flex:1;min-width:200px">
+        <button class="btn-sm" onclick="APP.eqSalvarChaveVoz('${k}')">Salvar</button>${o==='erp'?`<button class="btn-sm" title="Apagar a chave guardada no ERP" onclick="APP.eqSalvarChaveVoz('${k}',true)">Remover</button>`:''}
+      </div>`; }).join('')}<div id="eq_vz_msg" style="font-size:12px;margin-top:4px"></div></div>
       <button class="btn-ghost" onclick="APP.eqConfigurar()" title="Reaponta todos os robôs para este servidor">🔌 Reconectar robôs</button> <span id="eq_cfg" class="muted" style="font-size:12px"></span>
-      <div style="margin-top:12px;font-size:12.5px">Grupo da equipe: ${st.grupo?('<b>'+esc(st.grupo.nome||'registrado')+'</b>'):'<span style="color:#8a5a00">ainda não registrado (/grupo)</span>'} · IA: ${st.iaConfigurada?'ok':'<span style="color:#c14a34">sem chave</span>'} · modelo: <span class="mono">${esc(st.modelo||'—')}</span> · ouvir áudio: ${st.vozOuvir?('<b>'+(st.vozOuvir==='groq'?'Groq (grátis)':'OpenAI')+'</b>'):'<span style="color:#8a5a00">falta GROQ_API_KEY</span>'} · falar: ${st.vozFalar?('<b>'+(st.vozFalar==='google'?'Google':'OpenAI')+'</b>'):'<span style="color:#8a5a00">só texto (falta GOOGLE_TTS_API_KEY)</span>'} · rotinas automáticas: ${esc(st.rotinas)}</div>
+      <div style="margin-top:12px;font-size:12.5px">Grupo da equipe: ${st.grupo?('<b>'+esc(st.grupo.nome||'registrado')+'</b>'):'<span style="color:#8a5a00">ainda não registrado (/grupo)</span>'} · IA: ${st.iaConfigurada?'ok':'<span style="color:#c14a34">sem chave</span>'} · modelo: <span class="mono">${esc(st.modelo||'—')}</span> · ouvir áudio: ${st.vozOuvir?('<b>'+(st.vozOuvir==='groq'?'Groq (grátis)':'OpenAI')+'</b>'):'<span style="color:#8a5a00">falta a chave do Groq</span>'} · falar: ${st.vozFalar?('<b>'+(st.vozFalar==='google'?'Google':'OpenAI')+'</b>'):'<span style="color:#8a5a00">só texto (falta a chave do Google)</span>'} · rotinas automáticas: ${esc(st.rotinas)}</div>
       ${(st.vinculados||[]).length?`<table class="tbl" style="margin-top:10px"><thead><tr><th>Telegram</th><th>Pessoa</th><th>Login</th><th>Perfil</th></tr></thead><tbody>${st.vinculados.map(v=>`<tr><td>${esc(v.telegram||'—')}</td><td>${esc(v.nome)}</td><td class="mono">${esc(v.login)}</td><td>${esc(v.perfil)}</td></tr>`).join('')}</tbody></table>`:'<div class="muted" style="font-size:12px;margin-top:6px">Ninguém vinculado ainda.</div>'}
     </div>`:'';
   c.innerHTML = toolbar('Equipe virtual','','','')
@@ -17907,6 +17913,19 @@ async function eqSalvarToken(id, remover){
     const r=await api('/equipe/robo',{method:'POST',body:{persona:id,token}});
     if(inp) inp.value='';
     toast(remover?'Token removido.':('Robô @'+r.username+' ligado.'+(r.webhook&&r.webhook.ok?'':' Webhook: '+(r.webhook&&r.webhook.erro||'pendente'))), r.webhook&&r.webhook.ok===false&&!remover?'err':'ok');
+    loadRoute();
+  }catch(e){ if(msg) msg.innerHTML='<span style="color:#c14a34">'+esc(e.message)+'</span>'; }
+}
+async function eqSalvarChaveVoz(nome, remover){
+  const inp=$('eq_vz_'+nome), msg=$('eq_vz_msg');
+  const valor=remover?'':String(inp&&inp.value||'').trim();
+  if(!remover&&!valor){ toast('Cole a chave primeiro.','err'); return; }
+  if(remover&&!confirm('Remover esta chave de voz guardada no ERP?')) return;
+  if(msg) msg.textContent=remover?'removendo…':'testando a chave…';
+  try{
+    await api('/equipe/voz-chave',{method:'POST',body:{nome,valor}});
+    if(inp) inp.value='';
+    toast(remover?'Chave removida.':(nome==='GROQ_API_KEY'?'Pronto: a equipe já ouve áudio.':'Pronto: a equipe já responde falando.'),'ok');
     loadRoute();
   }catch(e){ if(msg) msg.innerHTML='<span style="color:#c14a34">'+esc(e.message)+'</span>'; }
 }
@@ -20419,7 +20438,7 @@ async function anomAnexo(ev,id,eventoId){
 }
 
 // ---------- API pública p/ onclick ----------
-window.APP = { eqCodigo, eqConfigurar, eqSalvarToken, tecAplicarSugestao, tecManual,
+window.APP = { eqCodigo, eqConfigurar, eqSalvarToken, eqSalvarChaveVoz, tecAplicarSugestao, tecManual,
   pcAba, pcAbrir, pcSoGrupos, pcAplicar, pcPeriodoRapido, pcCsv, pcBusca, pcFormConta, pcSalvarConta, pcExcluirConta, pcFiltroCat, pcVincOpcoes, pcFormVinculo, pcSalvarVinculo, pcConfirmar, pcConfirmarTodas, pcDesvincular,
   mkBaseUpload, mkBaseCarregar, mkPintarBase, mkBaseDesenhar, mkConta, mkCanvasPick, mkParteSet, mkParteDel, mkParteReset, mkPartesUI, mkSalvarBase,
   login(){ doLogin(val('l_user'), $('l_pass').value); },

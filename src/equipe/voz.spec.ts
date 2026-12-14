@@ -1,4 +1,4 @@
-import { VozEquipe, textoParaFala } from './voz';
+import { VozEquipe, formatoChaveVoz, testarChaveVoz, textoParaFala } from './voz';
 
 describe('voz da equipe', () => {
   const orig = global.fetch;
@@ -71,5 +71,33 @@ describe('voz da equipe', () => {
     process.env.GROQ_API_KEY = 'gsk';
     global.fetch = (async () => new Response(JSON.stringify({ error: { message: 'rate limit' } }), { status: 429 })) as unknown as typeof fetch;
     await expect(new VozEquipe().transcrever(Buffer.from('x'))).rejects.toThrow('limite/crédito esgotado');
+  });
+
+  it('chave colada na tela vale mais que a do Render e pode ser removida', () => {
+    process.env.GOOGLE_TTS_API_KEY = 'AIza-do-render';
+    const v = new VozEquipe();
+    expect(v.origemChave('GOOGLE_TTS_API_KEY')).toBe('env');
+    expect(v.origemChave('GROQ_API_KEY')).toBeNull();
+    v.definirChave('GROQ_API_KEY', 'gsk_tela');
+    expect(v.ouvinte).toBe('groq');
+    expect(v.origemChave('GROQ_API_KEY')).toBe('erp');
+    v.definirChave('GROQ_API_KEY', null);
+    expect(v.podeOuvir).toBe(false);
+  });
+
+  it('formato: recusa chave trocada (Google no campo do Groq e vice-versa)', () => {
+    expect(formatoChaveVoz('GROQ_API_KEY', 'gsk_' + 'a'.repeat(40))).toBeNull();
+    expect(formatoChaveVoz('GROQ_API_KEY', 'AIza' + 'a'.repeat(35))).toMatch(/Groq/);
+    expect(formatoChaveVoz('GOOGLE_TTS_API_KEY', 'AIza' + 'a'.repeat(35))).toBeNull();
+    expect(formatoChaveVoz('GOOGLE_TTS_API_KEY', 'gsk_' + 'a'.repeat(40))).toMatch(/Google/);
+  });
+
+  it('teste da chave do Google explica API desativada e falta de faturamento', async () => {
+    global.fetch = (async () => new Response(JSON.stringify({ error: { message: 'Cloud Text-to-Speech API has not been used in project 1 before or it is disabled.' } }), { status: 403 })) as unknown as typeof fetch;
+    await expect(testarChaveVoz('GOOGLE_TTS_API_KEY', 'AIzaX')).rejects.toThrow('não está ativada');
+    global.fetch = (async () => new Response(JSON.stringify({ error: { message: 'This API method requires billing to be enabled.' } }), { status: 403 })) as unknown as typeof fetch;
+    await expect(testarChaveVoz('GOOGLE_TTS_API_KEY', 'AIzaX')).rejects.toThrow('faturamento');
+    global.fetch = (async () => new Response('{}', { status: 401 })) as unknown as typeof fetch;
+    await expect(testarChaveVoz('GROQ_API_KEY', 'gsk_x')).rejects.toThrow('recusou');
   });
 });

@@ -48,6 +48,14 @@ export class EquipeController {
     return this.equipe.salvarRobo(user, String(body?.persona ?? ''), String(body?.token ?? ''));
   }
 
+  /** Chave de voz colada na tela (GROQ_API_KEY / GOOGLE_TTS_API_KEY). Vazia remove. */
+  @Post('voz-chave')
+  @HttpCode(HttpStatus.OK)
+  vozChave(@CurrentUser() user: AuthUser, @Body() body: { nome?: string; valor?: string }) {
+    if (user.acesso !== 'total') throw new ForbiddenException('Só o administrador configura a voz.');
+    return this.equipe.salvarChaveVoz(user, String(body?.nome ?? ''), String(body?.valor ?? ''));
+  }
+
   @Get('tarefas')
   tarefas(@CurrentUser() user: AuthUser, @Query('status') status?: string) {
     return this.equipe.tarefas(user, status);
