@@ -49,7 +49,8 @@ interface Contexto {
  *   robô do Diretor com o nome na frente — dá para começar com um robô só.
  * - Mensagens do GRUPO chegam pelo robô do Diretor (que precisa ver o grupo todo:
  *   admin do grupo ou modo privacidade desligado). Quem responde é o agente
- *   chamado pelo nome; sem nome, o Diretor — mas só se quem escreveu é o dono.
+ *   chamado pelo nome; sem nome, o Diretor — mas só se quem escreveu é o dono
+ *   (login admin ou EQUIPE_DONOS). Pedido sensível no grupo vai para o privado.
  *   Conversa entre funcionários fica no histórico e não é respondida.
  * - Quem fala precisa estar VINCULADO a um login do ERP (/vincular CÓDIGO). O agente
  *   trabalha com as permissões desse login: nada além do que a pessoa faria no ERP.
@@ -371,12 +372,42 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
     if (texto) await this.guardar(chatId, autorNome, null, (porVoz ? '🎙️ ' : '') + texto);
 
     let persona: PersonaId | null = grupo ? chamada : roboQueRecebeu;
-    if (grupo && !persona && pessoa.user.acesso === 'total') persona = 'diretor';
+    // Sem nome, o Ricardo só responde ao DONO (login admin ou EQUIPE_DONOS) — não a
+    // qualquer um com acesso total, senão ele entra em todo "show"/"grato" do grupo.
+    if (grupo && !persona && this.ehDono(pessoa.user)) persona = 'diretor';
     if (!persona) return; // conversa entre funcionários: só fica no histórico
 
     const anexos = await this.anexosDaMensagem(bot, msg);
     if (!texto && !anexos.length) return;
     await this.responder(persona, pessoa.user, chatId, grupo, texto || 'Veja o arquivo anexo.', anexos, msg.message_id, porVoz);
+  }
+
+  /** Dono da equipe: login admin, ou os logins em EQUIPE_DONOS (separados por vírgula). */
+  private ehDono(u: AuthUser): boolean {
+    const donos = (this.config.get<string>('EQUIPE_DONOS') || 'admin').split(',').map((x) => x.trim().toLowerCase()).filter(Boolean);
+    return donos.includes(String(u.usuario || '').toLowerCase());
+  }
+
+  /**
+   * Pedido sensível feito no GRUPO (financeiro, salário…): o agente responde no
+   * PRIVADO de quem pediu. O Telegram só deixa o robô escrever no privado de quem
+   * já abriu conversa com ele — se não abriu, avisa no grupo como fazer.
+   */
+  private async levarAoPrivado(ctx: Contexto, pedido: string) {
+    const v = await this.prisma.equipeVinculo.findFirst({ where: { empresaId: this.empresaId, tipo: 'usuario', usuarioId: Number(ctx.user.sub), ativo: true } });
+    if (!v) return { erro: 'Quem pediu não está vinculado.' };
+    const { persona, user, porVoz, chatId } = ctx;
+    setTimeout(() => void (async () => {
+      try {
+        await this.responder(persona, user, v.telegramId, false, pedido, [], undefined, porVoz, true);
+      } catch (e) {
+        this.logger.warn(`privado (${persona} → ${user.usuario}): ${(e as Error).message}`);
+        const f = this.falaPor(persona);
+        const robo = this.bots.has(persona) ? this.usernames[persona] : this.usernames.diretor;
+        await f?.bot.enviar(chatId, `${f.prefixo}${user.nome.split(' ')[0]}, não consegui te chamar no privado: o Telegram só deixa depois que você abre a conversa comigo. Abra @${robo ?? 'o robô'}, toque em Iniciar e me peça de novo lá.`).catch(() => undefined);
+      }
+    })(), 300);
+    return { ok: true, obs: 'A resposta completa vai no privado em instantes. No grupo diga só que mandou no privado — sem nenhum valor.' };
   }
 
   private personaDoRobo(m: TgMessage): PersonaId | null {
@@ -469,11 +500,13 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
 
   // ===================== O agente trabalhando =====================
 
-  private async responder(persona: PersonaId, user: AuthUser, chatId: string, grupo: boolean, texto: string, anexos: AnexoIn[], responderA?: number, porVoz = false) {
+  private async responder(persona: PersonaId, user: AuthUser, chatId: string, grupo: boolean, texto: string, anexos: AnexoIn[], responderA?: number, porVoz = false, deveChegar = false) {
     const f = this.falaPor(persona);
     if (!f) return;
     if (!this.client) return void f.bot.enviar(chatId, 'A IA da equipe está sem chave (ANTHROPIC_API_KEY). Avise o administrador.', responderA);
-    await (porVoz ? f.bot.gravando(chatId) : f.bot.digitando(chatId));
+    // Privado puxado do grupo: testa ANTES de gastar a IA se o robô consegue escrever lá.
+    if (deveChegar) await (porVoz ? f.bot.gravando(chatId) : f.bot.digitando(chatId));
+    else await (porVoz ? f.bot.gravando(chatId) : f.bot.digitando(chatId)).catch(() => undefined);
     const resposta = await this.rodarAgente({ persona, user, chatId, grupo, registro: [], porVoz }, texto, anexos);
     await this.postar(persona, chatId, resposta, responderA, porVoz);
   }
@@ -589,6 +622,19 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
           setTimeout(() => void this.executarTarefa(t.id).catch((e) => this.logger.error(`tarefa ${t.id}: ${(e as Error).message}`)), 1500);
           return { ok: true, tarefa: t.id, agente: PERSONAS[agente].apelido, obs: 'Ela/ele já vai começar e responde no chat. Não repita o trabalho.' };
         },
+      });
+    }
+    if (ctx.grupo) {
+      lista.push({
+        areas: sempre,
+        def: {
+          name: 'responder_no_privado',
+          description: 'Leva o pedido de quem está falando para a conversa PRIVADA dele com você e responde lá, com acesso completo (financeiro, comissões, RH, dados bancários). Use SEMPRE que no grupo pedirem algo sensível — nunca prometa mandar no privado sem chamar esta ferramenta.',
+          input_schema: { type: 'object', properties: {
+            pedido: { type: 'string', description: 'O pedido completo, com período e detalhes, como a pessoa pediu (ex.: "quanto tenho a receber esta semana, por cliente e vencimento").' },
+          }, required: ['pedido'] },
+        },
+        run: async (_e, input) => this.levarAoPrivado(ctx, String(input.pedido ?? '').slice(0, 2000)),
       });
     }
     lista.push(
@@ -757,7 +803,7 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
       'Colegas da equipe virtual:', colegas,
       '',
       ctx.grupo
-        ? 'Você está no GRUPO da equipe: todos leem. Nunca traga aqui valores a receber/pagar, saldo, comissões, salários, custo de peça ou dados bancários — diga que manda no privado.'
+        ? 'Você está no GRUPO da equipe: todos leem. Nunca traga aqui valores a receber/pagar, saldo, comissões, salários, custo de peça ou dados bancários. Para isso chame responder_no_privado (a resposta vai no privado de quem pediu) e no grupo diga só que mandou lá.'
         : 'Você está numa conversa PRIVADA.',
       '',
       'Regras de trabalho:',
