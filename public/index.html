@@ -2885,6 +2885,10 @@ function pedAcoesGrupos(p){
       // mora aqui e resolve a expedição sozinho.
       {ic:'🏷',lbl:'Etiquetas por peça',fn:()=>pedidoEtiquetasPeca(p.id,p.numero),
        off:orc?'O orçamento precisa ser aprovado antes de etiquetar':canc?'Pedido cancelado':null},
+      // Romaneio de separação de TUDO que falta expedir, direto do pedido — sem
+      // precisar abrir a expedição parcial e digitar quantidades.
+      {ic:'🧾',lbl:'Romaneio de separação',fn:()=>pedidoRomaneioSeparacao(p.id,p.numero),
+       off:orc?'O orçamento precisa ser aprovado antes de separar':canc?'Pedido cancelado':et==='concluido'?'Pedido concluído — não há o que separar':null},
     ]],
     ['PRODUÇÃO',[
       {ic:'⚙️',lbl:'Gerar OP',fn:()=>gerarOp(p.id),
@@ -2936,7 +2940,7 @@ function pedAcoesGrupos(p){
   // VENDEDOR: expedir, etiquetar, gerar OP e excluir não são dele — a API nega.
   // Somem do menu (não ficam cinza): cinza é "agora não dá", e aqui é "não é seu".
   if(!ehVendedorUI()) return grupos;
-  const NAO_VEND=new Set(['Expedir tudo','Expedição parcial','Etiquetas por peça','Gerar OP','OP complementar','Excluir pedido']);
+  const NAO_VEND=new Set(['Expedir tudo','Expedição parcial','Etiquetas por peça','Romaneio de separação','Gerar OP','OP complementar','Excluir pedido']);
   return grupos.map(([g,its])=>[g,its.filter(i=>!NAO_VEND.has(i.lbl))]).filter(([,its])=>its.length);
 }
 /** Botão principal da linha: a ação óbvia da etapa. */
@@ -3143,7 +3147,7 @@ async function formExpParcial(pedidoId){
         const ec = estColor(avail,res);
         return `<div style="display:inline-flex;flex-direction:column;align-items:center;margin:0 10px 8px 0">
           <span style="font-size:9px;letter-spacing:.5px;color:#6b6b72;text-transform:uppercase">${esc(t)} · resid ${res}</span>
-          <input type="number" min="0" max="${res}" value="${val0}" data-disp="${avail}" ${res>0?'':'disabled'} class="expg" data-item="${it.id}" data-tam="${esc(t)}" data-prod="${it.produtoId||''}" data-cor="${esc(it.cor||'')}" style="width:56px;text-align:center;padding:4px;margin-top:2px;${res>0?'':'background:#f2f2f2'}">
+          <input type="number" min="0" max="${res}" value="${val0}" data-disp="${avail}" ${res>0?'':'disabled'} class="expg" data-item="${it.id}" data-desc="${esc(nomeProdLimpo(it.descricao))}" data-tam="${esc(t)}" data-prod="${it.produtoId||''}" data-cor="${esc(it.cor||'')}" style="width:56px;text-align:center;padding:4px;margin-top:2px;${res>0?'':'background:#f2f2f2'}">
           <span title="${esc((dd.tips[normTam(t)]||[]).join(' · ')||'sem estoque nesta cor')}" style="font-size:9px;margin-top:2px;font-weight:700;color:${ec}">📦 ${avail}</span>
         </div>`;
       }).join('');
@@ -3156,7 +3160,7 @@ async function formExpParcial(pedidoId){
     const avail = dd.total; const val0=Math.min(res>0?res:0, avail); const ec=estColor(avail,res);
     return `<div style="padding:10px 12px;border:1px solid #e7e3d8;border-radius:8px;margin-bottom:8px;background:#fff;display:flex;justify-content:space-between;align-items:center;gap:12px">
       <div><div style="font-weight:700;font-size:13px">${esc(nomeProdLimpo(it.descricao))}${corTag(it)}</div><div class="muted" style="font-size:11px">Residual: ${res} de ${it.quantidade} · <span style="font-weight:700;color:${ec}">📦 estoque ${avail}</span></div></div>
-      <input type="number" min="0" max="${res}" value="${val0}" data-disp="${avail}" ${res>0?'':'disabled'} class="expq" data-item="${it.id}" data-prod="${it.produtoId||''}" data-cor="${esc(it.cor||'')}" style="width:74px;text-align:center;padding:5px"></div>`;
+      <input type="number" min="0" max="${res}" value="${val0}" data-disp="${avail}" ${res>0?'':'disabled'} class="expq" data-item="${it.id}" data-desc="${esc(nomeProdLimpo(it.descricao))}" data-prod="${it.produtoId||''}" data-cor="${esc(it.cor||'')}" style="width:74px;text-align:center;padding:5px"></div>`;
   }).join('');
   const temEstoque=(disp||[]).length>0;
   openModal(`<h3>📦 Expedição parcial · <span class="mono gold">${esc(ped.numero)}</span></h3>
@@ -3186,39 +3190,90 @@ function expListaSeparacao(numeroPedido){
   document.querySelectorAll('.expg,.expq').forEach(inp=>{
     const q = Number(inp.value||0); if(q<=0) return;
     const prod = Number(inp.dataset.prod||0); if(!prod) return;
-    pedidos.push({ prod, cor: inp.dataset.cor||'', tam: inp.dataset.tam||'', q });
+    pedidos.push({ prod, cor: inp.dataset.cor||'', tam: inp.dataset.tam||'', q, desc: inp.dataset.desc||'' });
   });
   if(!pedidos.length){ toast('Digite as quantidades que vai separar primeiro.','err'); return; }
+  imprimirListaSeparacao(numeroPedido, pedidos, _expDisp, {titulo:'Lista de separação'});
+}
 
+/**
+ * ROMANEIO DE SEPARAÇÃO pelo pedido: tudo o que ainda falta expedir, já com a
+ * etiqueta e o endereço de cada peça que está na prateleira. O que não tem peça
+ * etiquetada em estoque aparece no resumo como "da produção" — não se separa.
+ */
+async function pedidoRomaneioSeparacao(pedidoId, numero){
+  let ped; try{ ped=await api('/pedidos/'+pedidoId); }catch(e){ toast(e.message,'err'); return; }
+  const itens = ped.itens||[];
+  const pedidos = [];
+  itens.forEach(it=>{
+    const desc = nomeProdLimpo(it.descricao);
+    const grade = it.grade && Object.keys(it.grade).length ? it.grade : null;
+    if(grade){
+      const ja = it.gradeExpedida||{};
+      Object.entries(grade).sort((x,y)=>ordemTam(x[0],y[0])).forEach(([t,q])=>{
+        const res = Number(q) - Number(ja[t]||0);
+        if(res>0) pedidos.push({ prod: it.produtoId||0, cor: it.cor||'', tam: t, q: res, desc });
+      });
+    } else {
+      const res = Number(it.quantidade||0) - Number(it.quantidadeExpedida||0);
+      if(res>0) pedidos.push({ prod: it.produtoId||0, cor: it.cor||'', tam: '', q: res, desc });
+    }
+  });
+  if(!pedidos.length){ toast('Nada a separar: tudo deste pedido já foi expedido.','ok'); return; }
+  const pids = [...new Set(pedidos.map(p=>p.prod).filter(Boolean))];
+  let disp = [];
+  if(pids.length){
+    try{ disp = await api('/estoque/pronta-entrega?produtos='+pids.join(',')+'&pedido='+pedidoId); }
+    catch(e){ toast('Não consegui ler o estoque: '+e.message,'err'); return; }
+  }
+  imprimirListaSeparacao(numero||ped.numero, pedidos, disp, {titulo:'Romaneio de separação', resumo:true, cliente: ped.cliente?(ped.cliente.fantasia||ped.cliente.nome):''});
+}
+
+/**
+ * Monta e abre a lista: cada etiqueta indicada uma única vez, agrupada por
+ * endereço (uma volta só pelo armazém). `pedidos` = [{prod,cor,tam,q,desc}].
+ */
+function imprimirListaSeparacao(numeroPedido, pedidos, disp, opt){
+  opt = opt||{};
+  const titulo = opt.titulo||'Lista de separação';
   // Cada etiqueta só pode ser indicada uma vez, mesmo que dois itens do pedido
   // caiam no mesmo produto+cor+tamanho.
   const usadas = new Set();
   const porEndereco = {}; let semEtiqueta = 0;
+  const resumo = [];
   pedidos.forEach(p=>{
-    const linhas = (_expDisp||[]).filter(d=>d.produtoId===p.prod && corMatch(p.cor,d.cor)
-      && (!p.tam || normTam(d.tamanho)===normTam(p.tam)));
+    const linhas = p.prod ? (disp||[]).filter(d=>d.produtoId===p.prod && corMatch(p.cor,d.cor)
+      && (!p.tam || normTam(d.tamanho)===normTam(p.tam))) : [];
     let faltam = p.q;
     linhas.forEach(d=>{
       (d.etiquetas||[]).forEach(e=>{
         if(faltam<=0 || usadas.has(e.codigo)) return;
         usadas.add(e.codigo); faltam--;
         const k = e.endereco || 'sem endereço';
-        (porEndereco[k] = porEndereco[k] || []).push({ codigo: e.codigo, tam: d.tamanho||p.tam||'ÚNICO', cor: d.cor||p.cor||'' });
+        (porEndereco[k] = porEndereco[k] || []).push({ codigo: e.codigo, desc: p.desc||'', tam: d.tamanho||p.tam||'ÚNICO', cor: d.cor||p.cor||'' });
       });
     });
     if(faltam>0) semEtiqueta += faltam;
+    resumo.push({ desc: p.desc||'—', cor: p.cor||'', tam: p.tam||'ÚNICO', q: p.q, prat: p.q-faltam, prod: faltam });
   });
 
+  const temDesc = pedidos.some(p=>p.desc);
   const blocos = Object.keys(porEndereco).sort().map(end=>{
     const its = porEndereco[end];
     return `<div class="bloco"><div class="end">📍 ${esc(end)} <span class="qt">${its.length} peça(s)</span></div>
-      <table><thead><tr><th>✔</th><th>Etiqueta</th><th>Tam</th><th>Cor</th></tr></thead><tbody>
-      ${its.map(i=>`<tr><td class="bx">☐</td><td class="mono">${esc(i.codigo)}</td><td><b>${esc(i.tam)}</b></td><td>${esc(i.cor||'—')}</td></tr>`).join('')}
+      <table><thead><tr><th>✔</th><th>Etiqueta</th>${temDesc?'<th>Produto</th>':''}<th>Tam</th><th>Cor</th></tr></thead><tbody>
+      ${its.map(i=>`<tr><td class="bx">☐</td><td class="mono">${esc(i.codigo)}</td>${temDesc?`<td>${esc(i.desc||'—')}</td>`:''}<td><b>${esc(i.tam)}</b></td><td>${esc(i.cor||'—')}</td></tr>`).join('')}
       </tbody></table></div>`;
   }).join('');
+  const totQ = resumo.reduce((s,r)=>s+r.q,0), totP = resumo.reduce((s,r)=>s+r.prat,0);
+  const tabResumo = opt.resumo ? `<div class="bloco"><div class="end">Resumo do que falta expedir</div>
+      <table><thead><tr><th>Produto</th><th>Cor</th><th>Tam</th><th style="text-align:center">Falta</th><th style="text-align:center">Na prateleira</th><th style="text-align:center">Da produção</th></tr></thead><tbody>
+      ${resumo.map(r=>`<tr><td>${esc(r.desc)}</td><td>${esc(r.cor||'—')}</td><td><b>${esc(r.tam)}</b></td><td style="text-align:center">${r.q}</td><td style="text-align:center">${r.prat}</td><td style="text-align:center${r.prod?';color:#b03a2e;font-weight:700':''}">${r.prod||'—'}</td></tr>`).join('')}
+      <tr style="font-weight:700"><td colspan="3" style="text-align:right">Total</td><td style="text-align:center">${totQ}</td><td style="text-align:center">${totP}</td><td style="text-align:center">${totQ-totP||'—'}</td></tr>
+      </tbody></table></div>` : '';
 
-  const w = abrirJanelaDoc('Lista de separação');
-  w.document.write(`<html><head><meta charset=utf-8><title>Lista de separação ${esc(numeroPedido||'')}</title><style>
+  const w = abrirJanelaDoc(titulo);
+  w.document.write(`<html><head><meta charset=utf-8><title>${esc(titulo)} ${esc(numeroPedido||'')}</title><style>
     body{font-family:Arial,Helvetica,sans-serif;margin:18px;color:#181A1F}
     h2{margin:0 0 2px;font-size:17px} .sub{color:#666;font-size:11.5px;margin-bottom:12px}
     .bloco{border:1px solid #ddd;border-radius:8px;margin-bottom:10px;overflow:hidden;page-break-inside:avoid}
@@ -3230,11 +3285,13 @@ function expListaSeparacao(numeroPedido){
     .av{background:#fff6e5;border:1px solid #e0a94a;border-radius:8px;padding:8px 10px;font-size:11.5px;margin-bottom:10px}
     @media print{.noprint{display:none}}
   </style></head><body>
-    <h2>Lista de separação${numeroPedido?' · '+esc(numeroPedido):''}</h2>
-    <div class="sub">${usadas.size} peça(s) a retirar · ${Object.keys(porEndereco).length} endereço(s) · ${new Date().toLocaleString('pt-BR')}</div>
-    ${semEtiqueta?`<div class="av"><b>${semEtiqueta} peça(s) sem etiqueta indicada.</b> Essa quantidade foi digitada acima do que o estoque tem etiquetado — ela sai da produção, não da prateleira.</div>`:''}
-    ${blocos||'<div class="av">Nada a separar: as quantidades digitadas não têm etiqueta em estoque.</div>'}
+    <h2>${esc(titulo)}${numeroPedido?' · '+esc(numeroPedido):''}</h2>
+    <div class="sub">${opt.cliente?esc(opt.cliente)+' · ':''}${usadas.size} peça(s) a retirar · ${Object.keys(porEndereco).length} endereço(s) · ${new Date().toLocaleString('pt-BR')}</div>
+    ${tabResumo}
+    ${semEtiqueta?`<div class="av"><b>${semEtiqueta} peça(s) sem etiqueta em estoque.</b> ${opt.resumo?'Essa quantidade':'Essa quantidade foi digitada acima do que o estoque tem etiquetado — ela'} sai da produção, não da prateleira.</div>`:''}
+    ${blocos||`<div class="av">Nada a retirar da prateleira: ${opt.resumo?'o que falta deste pedido':'as quantidades digitadas'} não tem etiqueta em estoque.</div>`}
     <div class="av">Não achou a peça no endereço? <b>Não separe</b> — devolva no sistema (gaveta do estoque) e deixe a OP produzir essa peça.</div>
+    <p style="margin-top:18px;font-size:12px">Separado por: __________________________  ·  Conferido por: __________________________  ·  Data: ____ / ____ / ______</p>
     <div class="noprint" style="margin-top:12px"><button onclick="window.print()">🖨 Imprimir</button></div>
   </body></html>`);
   w.document.close();
@@ -20380,7 +20437,7 @@ window.APP = { eqCodigo, eqConfigurar, eqSalvarToken, tecAplicarSugestao, tecMan
   closeModal, _winMin, _winClose, _winRestore, _winMax, viewRepresentantes, repMover, formCliente, saveCliente, cliFiltrar, cliUniAdd, cliUniDel, buscarCnpjCliente, nfeCompletarCliente, buscarCnpjUnidade, buscarCepUnidade, buscarCnpjFilial, buscarCepFilial, buscarCepCliente, buscarCnpjForn, buscarCepForn, buscarCepDestAvulso, maskDoc, clienteResumo, formAcessoPortal, apSugereLogin, apVoltar, renderCliPortal, saveAcessoPortal, formCreditoConfig, renderCreditoConfig, creditoCfgToggle, saveCreditoConfig, creditoTestar, consultarCredito, liberarCredito, cadProdDeLivre, formProduto, saveProduto, prodTipoToggle, formProdutoRevenda, saveProdutoRevenda, tecPick, tecDD, tecDDHide, tecDDPick, tecTamToggle, pesoTamToggle, codTamToggle, formEmbalagens, embSalvar, embDel,
   formReceita, recToggle, recAddMaterial, recSalvarLinha, recSalvarCusto, recPrevia, recSalvarFaccao, recFilialSel, recAliq, recMargemAlvo, recIndustrialDetalhe, recIndPctLigar, recIndPct, recSalvarPorTamanho, recLimparPorTamanho, recRemover, recCompAdd, recCompQtd, recCompDel, recSalvarComponentes, recAplicAdd, recAplicSet, recAplicDel, recAplicSalvar,
   formMaterial, saveMaterial, renderMatCores, addCorArtigo, formFornecedor, saveFornecedor, fornRender, fornFiltrar, fornecedorResumo, fornServRender, fornServAba, fornServForm, fornServCancelar, fornServDD, fornServDDHide, fornServPick, fornServSalvar, fornServDel, recUsarServicos, fornAbrirMaterial, fornNovoMaterial, fornAbrirProduto, fornNovoProduto, cliNovoProduto, verCatalogoForn, uploadCatalogoForn, uploadCatalogoFornGo, fornecedorCredito, saveFornCredito, fornecedorSituacaoReceita,
-  renderPedidos, pedMontar, pedLimparFiltros, pedToggleView, pedToggleFeitos, pedEncerrado, formPedido, pedidoCopiar, pedPrefillCliente, pedCliPick, pedCliDD, pedCliDDHide, pedCliDDPick, calcVenc, pedComis, pedOcSel, pedOcDel, pedOcAbrir, pedEntregaToggle, pedEntregaCep, pedEntregaPadraoIdent, pedEntregaLimpar, pedEntregaSalvarPadrao, addItem, rmItem, itemGradeInp, itemSync, itemCor, itemCorPick, itemProd, itemDD, itemDDHide, itemDDPick, itemQty, savePedido, aprovarPedido, pedAcoesMenu, pedAcoesRun, pedAcoesFechar, pedObs, pedObsSalvar, pedidoExpedir, retificarPedido, pedBonificar, pedParciais, pedResidual, imprimirResidual, formExpParcial, saveExpParcial, expUsarEstoque, expUsarResidual, expZerar, expListaSeparacao, excluirPedido, cancelarPedido, pedToggleAll, pedSelInfo, pedCancelarSel, pedExcluirSel, pedBaixarSel, pedEmailSel, gerarOp, avisoSemReceita, avisoProntaEntrega, prodFiltrar, prodView, prodGrupo, prodGaleria, prodTabela, prodMargem, prodMargemSelo, prodFotoBox, prodFotosObservar, prodPainel, prodPainelFechar, prodMais, prodDuplicar, menuFlutuante, corHex,
+  renderPedidos, pedMontar, pedLimparFiltros, pedToggleView, pedToggleFeitos, pedEncerrado, formPedido, pedidoCopiar, pedPrefillCliente, pedCliPick, pedCliDD, pedCliDDHide, pedCliDDPick, calcVenc, pedComis, pedOcSel, pedOcDel, pedOcAbrir, pedEntregaToggle, pedEntregaCep, pedEntregaPadraoIdent, pedEntregaLimpar, pedEntregaSalvarPadrao, addItem, rmItem, itemGradeInp, itemSync, itemCor, itemCorPick, itemProd, itemDD, itemDDHide, itemDDPick, itemQty, savePedido, aprovarPedido, pedAcoesMenu, pedAcoesRun, pedAcoesFechar, pedObs, pedObsSalvar, pedidoExpedir, retificarPedido, pedBonificar, pedParciais, pedResidual, imprimirResidual, formExpParcial, saveExpParcial, expUsarEstoque, expUsarResidual, expZerar, expListaSeparacao, pedidoRomaneioSeparacao, excluirPedido, cancelarPedido, pedToggleAll, pedSelInfo, pedCancelarSel, pedExcluirSel, pedBaixarSel, pedEmailSel, gerarOp, avisoSemReceita, avisoProntaEntrega, prodFiltrar, prodView, prodGrupo, prodGaleria, prodTabela, prodMargem, prodMargemSelo, prodFotoBox, prodFotosObservar, prodPainel, prodPainelFechar, prodMais, prodDuplicar, menuFlutuante, corHex,
   pcorAbrir, pcorAdicionar, pcorRemover, pcorMockupSel, pcorMockupDel, mockupIA, miaFiltrar, miaProd, miaRefs, miaRefDel, miaGerar, miaSalvar, miaBaixar, itemOutraCor, pedTotais, pedPendencias,
   prodAba, prodMargemLive,
   formReceber, saveReceber, formPagar, savePagar, baixar, baixaTotal, confirmBaixar, copiarPix, copiarPixForn, pagarFiltrar, pagarPreset, pagarEmp, pagarSelCount, pagarToggleAll, pagarExcluirSel, pagarPagarSel, receberFiltrar, receberPreset, receberEmp, receberSelCount, receberToggleAll, receberExcluirSel, receberReceberSel, imprimirCobranca, viewCobranca, cobrancaToggleAll, cobrancaSalvarConfig, cobrancaPreview, cobrancaEnviarSel, cobrancaEnviar, formRecorrentes, saveRecorrente, recorToggle, recorDel,
