@@ -100,4 +100,16 @@ describe('voz da equipe', () => {
     global.fetch = (async () => new Response('{}', { status: 401 })) as unknown as typeof fetch;
     await expect(testarChaveVoz('GROQ_API_KEY', 'gsk_x')).rejects.toThrow('recusou');
   });
+
+  it('Groq: se o modelo turbo foi aposentado, transcreve com o whisper-large-v3', async () => {
+    process.env.GROQ_API_KEY = 'gsk_x';
+    const modelos: string[] = [];
+    global.fetch = (async (_u: string, init: RequestInit) => {
+      const m = String((init.body as FormData).get('model')); modelos.push(m);
+      if (m === 'whisper-large-v3-turbo') return new Response(JSON.stringify({ error: { code: 'model_decommissioned', message: 'The model has been decommissioned' } }), { status: 400 });
+      return new Response(JSON.stringify({ text: 'oi Paty' }), { status: 200 });
+    }) as unknown as typeof fetch;
+    await expect(new VozEquipe().transcrever(Buffer.from('x'))).resolves.toBe('oi Paty');
+    expect(modelos).toEqual(['whisper-large-v3-turbo', 'whisper-large-v3']);
+  });
 });

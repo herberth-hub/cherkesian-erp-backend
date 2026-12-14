@@ -143,12 +143,20 @@ export class VozEquipe {
     const [url, chave, modelo] = quem === 'groq'
       ? ['https://api.groq.com/openai/v1/audio/transcriptions', this.env('GROQ_API_KEY'), this.env('GROQ_STT_MODEL') || 'whisper-large-v3-turbo']
       : ['https://api.openai.com/v1/audio/transcriptions', this.env('OPENAI_API_KEY'), this.env('OPENAI_STT_MODEL') || 'gpt-4o-transcribe'];
-    const fd = new FormData();
-    fd.append('model', modelo);
-    fd.append('language', 'pt');
-    fd.append('prompt', PROMPT_OUVIR);
-    fd.append('file', new Blob([new Uint8Array(audio)], { type: 'audio/ogg' }), nome.replace(/\.oga$/i, '.ogg'));
-    const r = await fetch(url, { method: 'POST', headers: { authorization: `Bearer ${chave}` }, body: fd, signal: AbortSignal.timeout(90_000) });
+    const enviar = (m: string) => {
+      const fd = new FormData();
+      fd.append('model', m);
+      fd.append('language', 'pt');
+      fd.append('prompt', PROMPT_OUVIR);
+      fd.append('file', new Blob([new Uint8Array(audio)], { type: 'audio/ogg' }), nome.replace(/\.oga$/i, '.ogg'));
+      return fetch(url, { method: 'POST', headers: { authorization: `Bearer ${chave}` }, body: fd, signal: AbortSignal.timeout(90_000) });
+    };
+    let r = await enviar(modelo);
+    // O Groq aposenta modelos de tempos em tempos: se o turbo sair do ar, cai no large v3.
+    if (!r.ok && quem === 'groq' && modelo !== 'whisper-large-v3' && (r.status === 404 || r.status === 400)) {
+      const j = (await r.clone().json().catch(() => ({}))) as { error?: { code?: string; message?: string } };
+      if (j.error?.code === 'model_not_found' || j.error?.code === 'model_decommissioned' || /model/i.test(String(j.error?.message || ''))) r = await enviar('whisper-large-v3');
+    }
     if (!r.ok) await this.erro(r, `transcrição (${quem})`);
     const j = (await r.json()) as { text?: string };
     return String(j.text ?? '').trim();
