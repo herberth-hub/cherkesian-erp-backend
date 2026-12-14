@@ -1854,49 +1854,136 @@ export class ExpedicoesService {
     return { ok: true, mensagem: `Expedição ${exp.numero} estornada — pedido liberado para reexpedir (parcial ou total).` };
   }
 
-  /** Gera uma etiqueta UNITÁRIA por peça (código único + código de barras) p/ bipagem 1-a-1. */
-  async etiquetasUnitarias(id: number, empresaId: number) {
+  /**
+   * Etiquetas por peça do que AINDA FALTA conferir nesta expedição.
+   *
+   * A conferência só aceita etiqueta de peça REAL (UnidadeEstoque). Antes isto
+   * imprimia códigos "EXP0217-001" que a bipagem recusava, e só até 500 peças.
+   * Agora lê a conferência (esperado × já bipado, por produto/cor/tamanho) e,
+   * para o que falta, nesta ordem:
+   *   1. reimprime as peças já reservadas a este pedido (inclusive as que esta
+   *      mesma tela gerou antes) — reimprimir não duplica nada: o código é o mesmo
+   *      e a conferência conta cada código uma vez só;
+   *   2. reimprime peças já etiquetadas e SEM pedido (reservadas, sem expedição)
+   *      do mesmo produto/cor/tamanho, e as prende a este pedido — a peça existe,
+   *      não se cria outra;
+   *   3. só o que sobrar vira peça nova, reservada a este pedido.
+   * Peça de prateleira (em estoque) e peça de outro pedido nunca entram.
+   */
+  async etiquetasUnitarias(id: number, empresaId: number, usuario = 'sistema') {
     const exp = await this.getExp(id, empresaId);
+    if (exp.conferenciaStatus === 'despachado') throw new ConflictException(`${exp.numero} já foi despachada — não há peça a etiquetar.`);
+    const conf = await this.conferencia(id, empresaId);
     const pedido = exp.pedidoId ? await this.prisma.pedido.findUnique({ where: { id: exp.pedidoId }, include: { itens: true, filial: true } }) : null;
-    const prodIds = (pedido?.itens ?? []).map((i) => i.produtoId).filter((x): x is number => !!x);
-    const produtos = prodIds.length ? await this.prisma.produto.findMany({ where: { id: { in: prodIds } }, select: { id: true, codigo: true, codigosPorTamanho: true } }) : [];
-    const codMap = new Map(produtos.map((p) => [p.id, p.codigo]));
-    const codsTamMap = new Map(produtos.map((p) => [p.id, (p.codigosPorTamanho && typeof p.codigosPorTamanho === 'object') ? (p.codigosPorTamanho as Record<string, string>) : null]));
-    const codBip = String(exp.numero).replace(/[^A-Za-z0-9]/g, '').toUpperCase();
-    // Código do cliente daquele produto/tamanho (ex.: VIVARA) — vai na etiqueta unitária.
-    const codCli = (produtoId: number | null, tam: string) => {
-      if (!produtoId) return '';
-      const m = codsTamMap.get(produtoId); if (!m) return '';
-      return String(m[tam.toUpperCase()] ?? m[tam] ?? '').trim();
+
+    // Linhas esperadas (snapshot da expedição; se vazio, itens do pedido) com produtoId.
+    type Linha = { produtoId: number | null; descricao: string; cor: string | null; grade: Record<string, number> | null; quantidade: number };
+    let base = ((exp.itens as Array<Partial<Linha>> | null) ?? []).map((i) => ({
+      produtoId: i.produtoId ?? null, descricao: String(i.descricao ?? ''), cor: i.cor ?? null,
+      grade: i.grade && typeof i.grade === 'object' && Object.keys(i.grade).length ? i.grade : null, quantidade: Number(i.quantidade) || 0,
+    }));
+    if (!base.length) base = (pedido?.itens ?? []).map((i) => ({
+      produtoId: i.produtoId, descricao: i.descricao, cor: i.cor, quantidade: i.quantidade,
+      grade: (i.grade as Record<string, number> | null) && Object.keys(i.grade as object).length ? (i.grade as Record<string, number>) : null,
+    }));
+    if (!base.length) throw new BadRequestException('Sem itens nesta expedição para gerar etiquetas.');
+
+    // Falta por (linha, tamanho), lida da grade da conferência.
+    const norm = (v: unknown) => String(v ?? '').trim().toUpperCase();
+    const faltaDe = (desc: string, cor: string | null, tam: string) => {
+      const r = conf.grade.find((g) => norm(g.descricao) === norm(desc) && norm(g.tamanho) === norm(tam) && this.corCombina(cor, g.cor ?? cor));
+      return r ? r.falta : 0;
     };
+    const alvos: Array<{ produtoId: number | null; descricao: string; cor: string | null; tamanho: string; falta: number }> = [];
+    for (const l of base) {
+      if (l.grade) for (const t of Object.keys(l.grade)) { const fl = faltaDe(l.descricao, l.cor, t); if (fl > 0) alvos.push({ produtoId: l.produtoId, descricao: l.descricao, cor: l.cor, tamanho: norm(t), falta: fl }); }
+      else { const fl = faltaDe(l.descricao, l.cor, '—'); if (fl > 0) alvos.push({ produtoId: l.produtoId, descricao: l.descricao, cor: l.cor, tamanho: '', falta: fl }); }
+    }
+    const totalFalta = alvos.reduce((a, x) => a + x.falta, 0);
+    if (!totalFalta) throw new BadRequestException(`${exp.numero}: todas as peças já foram bipadas (${conf.conferidas}/${conf.esperadas}). Não há etiqueta a imprimir.`);
+    if (totalFalta > 2000) throw new BadRequestException(`${totalFalta} peças faltando — gere em partes (máx. 2.000 por vez).`);
 
-    const pecas: Array<{ produto: string; codCliente: string; descricao: string; tamanho: string }> = [];
-    for (const it of pedido?.itens ?? []) {
-      const g = it.grade as Record<string, number> | null;
-      const prod = it.produtoId ? codMap.get(it.produtoId) ?? '—' : '—';
-      if (g && Object.keys(g).length) {
-        for (const [tam, q] of Object.entries(g)) { const cc = codCli(it.produtoId, tam); for (let k = 0; k < Number(q); k++) pecas.push({ produto: prod, codCliente: cc, descricao: it.descricao, tamanho: tam.toUpperCase() }); }
-      } else {
-        for (let k = 0; k < it.quantidade; k++) pecas.push({ produto: prod, codCliente: '', descricao: it.descricao, tamanho: '—' });
+    // Candidatas: peças deste pedido ainda não bipadas + peças etiquetadas sem pedido.
+    const prodIds = [...new Set(alvos.map((a) => a.produtoId).filter((x): x is number => x != null))];
+    const candidatas = prodIds.length ? await this.prisma.unidadeEstoque.findMany({
+      where: {
+        empresaId, produtoId: { in: prodIds }, status: 'reservado', expedicaoId: null,
+        OR: [{ pedidoId: exp.pedidoId ?? -1 }, { pedidoId: null }],
+      },
+      orderBy: [{ pedidoId: { sort: 'desc', nulls: 'last' } }, { codigo: 'asc' }],
+      select: { id: true, codigo: true, produtoId: true, cor: true, tamanho: true, pedidoId: true },
+    }) : [];
+    const usadas = new Set<number>();
+    const reimprimir: Array<{ id: number; codigo: string; alvo: (typeof alvos)[number]; prender: boolean }> = [];
+    const criar: Array<{ alvo: (typeof alvos)[number]; qtd: number }> = [];
+    for (const a of alvos) {
+      let resta = a.falta;
+      for (const u of candidatas) {
+        if (!resta) break;
+        if (usadas.has(u.id) || u.produtoId !== a.produtoId || this.normTamanho(u.tamanho) !== this.normTamanho(a.tamanho) || !this.corCombina(a.cor, u.cor)) continue;
+        usadas.add(u.id); resta--;
+        reimprimir.push({ id: u.id, codigo: u.codigo, alvo: a, prender: u.pedidoId == null });
       }
+      if (resta > 0) criar.push({ alvo: a, qtd: resta });
     }
-    if (!pecas.length) throw new BadRequestException('Sem itens no pedido para gerar etiquetas unitárias.');
-    if (pecas.length > 500) throw new BadRequestException(`${pecas.length} peças — muitas etiquetas unitárias (máx. 500). Use a conferência por kit.`);
 
-    const cliente = await this.prisma.cliente.findUnique({ where: { id: exp.clienteId } });
-    const out: Array<{ produto: string; codCliente: string; descricao: string; tamanho: string; codigo: string; barcode: string }> = [];
-    let seq = 0;
-    for (const p of pecas) {
-      seq++;
-      const codigo = `${codBip}-${String(seq).padStart(3, '0')}`;
-      const bc = await bwipjs.toBuffer({ bcid: 'code128', text: codigo, scale: 2, height: 12, includetext: false, padding: 0 });
-      out.push({ ...p, codigo, barcode: 'data:image/png;base64,' + bc.toString('base64') });
+    // Grava: prende as sem pedido a este pedido; cria só o que sobrou.
+    const produtos = prodIds.length ? await this.prisma.produto.findMany({ where: { id: { in: prodIds } }, select: { id: true, codigo: true, descricao: true, codigosPorTamanho: true } }) : [];
+    const pMap = new Map(produtos.map((p) => [p.id, p]));
+    const novas: Array<{ codigo: string; alvo: (typeof alvos)[number] }> = [];
+    const prender = reimprimir.filter((r) => r.prender).map((r) => r.id);
+    const nCriar = criar.reduce((a, c) => a + c.qtd, 0);
+    await this.prisma.$transaction(async (tx) => {
+      if (prender.length && exp.pedidoId) {
+        await tx.unidadeEstoque.updateMany({ where: { id: { in: prender }, pedidoId: null, status: 'reservado', expedicaoId: null }, data: { pedidoId: exp.pedidoId } });
+      }
+      if (!nCriar) return;
+      const ymd = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+      const ultimo = await tx.unidadeEstoque.findFirst({ where: { codigo: { startsWith: `UN-${ymd}-` } }, orderBy: { codigo: 'desc' }, select: { codigo: true } });
+      let seq = ultimo ? Number(ultimo.codigo.slice(-6)) || 0 : 0;
+      const linhas: Prisma.UnidadeEstoqueCreateManyInput[] = [];
+      for (const c of criar) {
+        const p = c.alvo.produtoId != null ? pMap.get(c.alvo.produtoId) : undefined;
+        for (let k = 0; k < c.qtd; k++) {
+          const codigo = `UN-${ymd}-${String(++seq).padStart(6, '0')}`;
+          novas.push({ codigo, alvo: c.alvo });
+          linhas.push({
+            empresaId, codigo, tipo: 'produto', produtoId: c.alvo.produtoId, descricao: p?.descricao ?? c.alvo.descricao,
+            cor: c.alvo.cor, tamanho: c.alvo.tamanho || null, origem: 'expedicao', status: 'reservado',
+            pedidoId: exp.pedidoId, loteEntrada: `ETQ-${exp.numero}`, criadoPor: usuario,
+          });
+        }
+      }
+      await tx.unidadeEstoque.createMany({ data: linhas });
+    }, { maxWait: 15_000, timeout: 30_000 });
+
+    // Etiquetas: reimpressas + novas, agrupadas por produto e tamanho.
+    const codCli = (produtoId: number | null, tam: string) => {
+      const m = produtoId != null ? (pMap.get(produtoId)?.codigosPorTamanho as Record<string, string> | null) : null;
+      return m && typeof m === 'object' ? String(m[tam.toUpperCase()] ?? m[tam] ?? '').trim() : '';
+    };
+    const todas = [...reimprimir.map((r) => ({ codigo: r.codigo, alvo: r.alvo })), ...novas];
+    const ordemTam = (t: string) => ['PP', 'P', 'M', 'G', 'GG', 'XG', 'EG', 'G1', 'G2', 'G3', 'G4', 'G5'].indexOf(t);
+    todas.sort((a, b) => a.alvo.descricao.localeCompare(b.alvo.descricao) || ordemTam(a.alvo.tamanho) - ordemTam(b.alvo.tamanho) || a.codigo.localeCompare(b.codigo));
+    const pecas = [];
+    for (const t of todas) {
+      const bc = await bwipjs.toBuffer({ bcid: 'code128', text: t.codigo, scale: 2, height: 12, includetext: false, padding: 0 });
+      pecas.push({
+        produto: (t.alvo.produtoId != null ? pMap.get(t.alvo.produtoId)?.codigo : null) ?? '—',
+        codCliente: codCli(t.alvo.produtoId, t.alvo.tamanho), descricao: t.alvo.descricao, tamanho: t.alvo.tamanho || '—',
+        codigo: t.codigo, barcode: 'data:image/png;base64,' + bc.toString('base64'),
+      });
     }
-    const emp = pedido?.filial;
+    const cliente = await this.prisma.cliente.findUnique({ where: { id: exp.clienteId } });
     return {
-      empresa: emp ? { nome: emp.nome } : { nome: 'GRUPO CHERKESIAN' },
+      empresa: pedido?.filial ? { nome: pedido.filial.nome } : { nome: 'GRUPO CHERKESIAN' },
       numero: exp.numero, nf: exp.nf, pedido: pedido?.numero ?? '—',
-      destino: cliente?.nome ?? '—', total: out.length, pecas: out,
+      destino: cliente?.nome ?? '—', total: pecas.length, pecas,
+      resumo: {
+        esperadas: conf.esperadas, jaBipadas: conf.conferidas, faltam: totalFalta,
+        reimpressas: reimprimir.length, novas: novas.length,
+        porTamanho: alvos.map((a) => ({ descricao: a.descricao, tamanho: a.tamanho || '—', faltam: a.falta })),
+      },
     };
   }
 

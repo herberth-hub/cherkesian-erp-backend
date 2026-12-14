@@ -16698,7 +16698,7 @@ async function etiquetasUnitariasExp(id){
       <div class="bar"><b style="align-self:center">Imprimir:</b>
         <button onclick="setUL('z50')">🏷 Zebra 100×50 (1 por etiqueta)</button>
         <button onclick="setUL('a4')">📄 Folha A4 (grade)</button>
-        <span style="align-self:center;color:#666">${n} etiqueta(s)</span></div>
+        <span style="align-self:center;color:#666">${n} etiqueta(s)${d.resumo?` · só o que falta bipar: ${d.resumo.faltam} de ${d.resumo.esperadas} (já bipadas ${d.resumo.jaBipadas})${d.resumo.reimpressas?` · ${d.resumo.reimpressas} reimpressa(s) de peça já etiquetada`:''}`:''}</span></div>
       <div class="wrap">${pages}</div>
       <script>function setUL(s){var z=s!=='a4';document.body.className=z?'z50mode':'a4mode';document.getElementById('upsz').textContent=z?'@page{size:100mm 50mm;margin:0}':'@page{size:A4;margin:8mm}';setTimeout(function(){window.print()},150);}<\/script>
       </body></html>`);
