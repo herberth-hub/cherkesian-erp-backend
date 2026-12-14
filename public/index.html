@@ -14969,11 +14969,13 @@ async function saveCaixas(print){
     if(print) await imprimirEtiquetasCaixas(X.expId); else { closeModal(); loadRoute(); }
   }catch(e){ toast(e.message,'err'); }
 }
+function ordTamanho(t){ const o=['PP','P','M','G','GG','XG','EG','EXG','G1','G2','G3','G4','G5']; const i=o.indexOf(String(t||'').toUpperCase()); return i<0?99:i; }
 async function imprimirEtiquetasCaixas(expId){
   let d; try{ d=await api('/expedicoes/'+expId+'/caixas/etiquetas'); }catch(e){ toast(e.message,'err'); return; }
   const pages=(d.etiquetas||[]).map(et=>{
-    const conteudo=et.conteudo||[];
-    const linhas=conteudo.map(l=>`<tr><td>${esc(l.tamanho||'ÚNICO')}</td><td>${esc(l.cor||'—')}</td><td style="text-align:right">${l.qtd}</td></tr>`).join('');
+    // Produto em cada linha: caixa com calça e camiseta do mesmo tamanho/cor não pode sair sem dizer o que é.
+    const conteudo=(et.conteudo||[]).slice().sort((a,b)=>String(a.descricao||'').localeCompare(String(b.descricao||''))||ordTamanho(a.tamanho)-ordTamanho(b.tamanho));
+    const linhas=conteudo.map(l=>`<tr><td>${esc(l.tamanho||'ÚNICO')}</td><td><span class="cxd">${esc(l.descricao||'—')}</span><span class="cxc">${esc(l.cor||'—')}</span></td><td style="text-align:right">${l.qtd}</td></tr>`).join('');
     // A etiqueta é uma página FIXA de 100×150mm. Com muitas linhas (caixa
     // sortida) a tabela estourava a altura e empurrava o total e o código de
     // barras para fora do papel. A fonte da tabela encolhe conforme o número
@@ -14982,7 +14984,7 @@ async function imprimirEtiquetasCaixas(expId){
     const dens = n<=6 ? '' : n<=9 ? ' d2' : n<=13 ? ' d3' : n<=18 ? ' d4' : ' d5';
     return `<div class="page"><div class="cxtop"><div><div class="cxnum">CX ${et.caixaNum}/${et.totalCaixas}</div><div class="cxexp">${esc(et.expedicao)}${et.nf?(' · NF '+esc(et.nf)):''}${et.pedido?(' · '+esc(et.pedido)):''}</div></div><img class="cxqr" src="${et.qr}"></div>
       <div class="cxcli">${esc(et.cliente)} — ${esc(et.cidadeUf||'')}</div>
-      <div class="cxbody"><table class="cxt${dens}"><thead><tr><th>Tam</th><th>Cor</th><th style="text-align:right">Qtd</th></tr></thead><tbody>${linhas}</tbody></table></div>
+      <div class="cxbody"><table class="cxt${dens}"><thead><tr><th>Tam</th><th>Peça · Cor</th><th style="text-align:right">Qtd</th></tr></thead><tbody>${linhas}</tbody></table></div>
       <div class="cxtot">Total da caixa: <b>${et.pecas}</b> peça(s)${et.peso?(' · '+et.peso+' kg'):''}${n>6?` · ${n} itens`:''}</div>
       <img class="cxbc" src="${et.barcode}"><div class="cxcod">${esc(et.codigo)}</div></div>`;
   }).join('');
@@ -14996,6 +14998,8 @@ async function imprimirEtiquetasCaixas(expId){
     .cxnum{font-size:24pt;font-weight:900;line-height:1} .cxexp{font-size:8.5pt;color:#333;margin-top:2mm;word-break:break-word}
     .cxqr{width:24mm;height:24mm;flex:0 0 auto} .cxcli{font-size:10.5pt;font-weight:700;margin:3mm 0 2mm;border-top:1px solid #000;padding-top:2mm}
     .cxt{width:100%;border-collapse:collapse;font-size:10.5pt;table-layout:fixed} .cxt th,.cxt td{border:1px solid #999;padding:1.6mm 2mm;text-align:left;overflow:hidden} .cxt th{background:#eee;font-size:8.5pt}
+    .cxt .cxd{display:block;font-weight:800;line-height:1.15} .cxt .cxc{display:block;font-size:.85em;color:#333}
+    .cxt.d3 .cxd,.cxt.d4 .cxd,.cxt.d5 .cxd,.cxt.d3 .cxc,.cxt.d4 .cxc,.cxt.d5 .cxc{display:inline;white-space:nowrap} .cxt.d3 .cxc:before,.cxt.d4 .cxc:before,.cxt.d5 .cxc:before{content:" · "}
     .cxt th:first-child,.cxt td:first-child{width:16mm} .cxt th:last-child,.cxt td:last-child{width:14mm;text-align:right}
     /* Área da tabela: ela cede espaço, nunca o total nem o código de barras —
        antes a tabela crescia e empurrava os dois para fora do papel. */
