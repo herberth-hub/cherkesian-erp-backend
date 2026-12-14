@@ -75,6 +75,7 @@ export class WhatsappController {
       }
       // Z-API
       const z = body as any;
+      if (z?.fromMe || z?.isGroup || z?.isNewsletter) return { received: true };
       if (z?.phone && (z?.text?.message || z?.message)) {
         await this.service.receberMensagem(empresaId, z.phone, z.text?.message || z.message, z.senderName);
         return { received: true };

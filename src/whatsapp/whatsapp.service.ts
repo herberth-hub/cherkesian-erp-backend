@@ -11,9 +11,15 @@ import { proximoSequencial } from '../common/utils/codigo.util';
  * orçamento com os PREÇOS DO CONTRATO e, ao aprovar, cria o Pedido no ERP.
  * Canal de saída = adapter (simulado | meta | zapi).
  */
+/** Conversa aberta por um agente da equipe (Telegram): a resposta volta para ele, não para o robô comercial. */
+export interface RotaEquipe { persona: string; chatId: string; solicitanteId: number }
+export interface RespostaWhatsappEquipe extends RotaEquipe { telefone: string; nome: string | null; texto: string }
+
 @Injectable()
 export class WhatsappService {
   private readonly logger = new Logger('WhatsApp');
+  /** Ligado pela EquipeService: recebe as respostas das conversas que um agente abriu. */
+  ouvinteEquipe?: (ev: RespostaWhatsappEquipe) => Promise<void>;
   private readonly client: Anthropic | null;
   private readonly model: string;
 
@@ -113,6 +119,15 @@ export class WhatsappService {
       update: { ...(nome ? { nome } : {}) },
     });
     await this.registrar(conversa.id, 'cliente', texto);
+
+    // Conversa aberta por um agente da equipe: devolve a resposta para ele.
+    if (conversa.estado === 'equipe') {
+      const rota = await this.rotaEquipe(conversa.id);
+      if (rota && this.ouvinteEquipe) {
+        void this.ouvinteEquipe({ ...rota, telefone: tel, nome: conversa.nome, texto }).catch((e) => this.logger.error(`resposta p/ equipe: ${String(e)}`));
+        return { estado: 'equipe', resposta: null };
+      }
+    }
 
     // Conversa com humano no comando: robô não responde.
     if (conversa.estado === 'humano') return { estado: 'humano', resposta: null };
@@ -322,29 +337,76 @@ export class WhatsappService {
 
   // ===== Canal de saída (adapter) =====
   private async enviar(empresaId: number, telefone: string, texto: string): Promise<void> {
+    const r = await this.enviarComResultado(empresaId, telefone, texto);
+    if (!r.ok && !r.simulado) this.logger.error(`Falha ao enviar WhatsApp: ${r.erro}`);
+  }
+
+  /** Envia e diz se o provedor aceitou (o robô comercial ignora; a equipe precisa saber). */
+  private async enviarComResultado(empresaId: number, telefone: string, texto: string): Promise<{ ok: boolean; simulado?: boolean; erro?: string }> {
     const cfg = await this.prisma.whatsAppConfig.findUnique({ where: { empresaId } });
     const prov = cfg?.provedor ?? 'simulado';
     if (prov === 'simulado' || !cfg?.token || !cfg?.phoneId) {
       this.logger.log(`[SIMULADO→${telefone}] ${texto}`);
-      return;
+      return { ok: false, simulado: true, erro: 'WhatsApp ainda não está conectado a um número (ERP › WhatsApp está em modo simulado).' };
     }
     try {
+      let res: Response | null = null;
       if (prov === 'meta') {
-        await fetch(`https://graph.facebook.com/v20.0/${cfg.phoneId}/messages`, {
+        res = await fetch(`https://graph.facebook.com/v20.0/${cfg.phoneId}/messages`, {
           method: 'POST',
           headers: { 'content-type': 'application/json', authorization: `Bearer ${cfg.token}` },
           body: JSON.stringify({ messaging_product: 'whatsapp', to: telefone, type: 'text', text: { body: texto } }),
         });
       } else if (prov === 'zapi') {
-        await fetch(`https://api.z-api.io/instances/${cfg.phoneId}/token/${cfg.token}/send-text`, {
+        const clientToken = this.config.get<string>('ZAPI_CLIENT_TOKEN');
+        res = await fetch(`https://api.z-api.io/instances/${cfg.phoneId}/token/${cfg.token}/send-text`, {
           method: 'POST',
-          headers: { 'content-type': 'application/json' },
+          headers: { 'content-type': 'application/json', ...(clientToken ? { 'client-token': clientToken.trim() } : {}) },
           body: JSON.stringify({ phone: telefone, message: texto }),
         });
       }
+      if (!res) return { ok: false, erro: `Provedor "${prov}" desconhecido.` };
+      if (!res.ok) return { ok: false, erro: `O provedor recusou (${prov} HTTP ${res.status}): ${(await res.text().catch(() => '')).slice(0, 300)}` };
+      return { ok: true };
     } catch (e) {
-      this.logger.error(`Falha ao enviar WhatsApp (${prov}): ${String(e)}`);
+      return { ok: false, erro: `Sem conexão com o provedor (${prov}): ${String(e)}` };
     }
+  }
+
+  // ===== Equipe virtual (Telegram) =====
+  /** Telefone BR: só dígitos, com 55 na frente quando vier só DDD + número. */
+  static normalizarTelefone(t: string): string {
+    const d = String(t ?? '').replace(/\D/g, '').replace(/^0+/, '');
+    return d.length === 10 || d.length === 11 ? '55' + d : d;
+  }
+
+  /**
+   * Um agente da equipe escreve para alguém de fora (oficina, fornecedor, cliente).
+   * A conversa fica marcada como da equipe: a resposta volta para o agente no
+   * Telegram (ouvinteEquipe), não para o robô comercial.
+   */
+  async enviarPelaEquipe(empresaId: number, dto: RotaEquipe & { telefone: string; nome?: string | null; texto: string }) {
+    const tel = WhatsappService.normalizarTelefone(dto.telefone);
+    if (tel.length < 12 || tel.length > 13) return { ok: false, erro: `Telefone inválido: "${dto.telefone}". Use DDD + número.` };
+    const texto = String(dto.texto ?? '').trim();
+    if (!texto) return { ok: false, erro: 'Mensagem vazia.' };
+    const r = await this.enviarComResultado(empresaId, tel, texto);
+    if (!r.ok) return { ok: false, erro: r.erro };
+    const conversa = await this.prisma.whatsAppConversa.upsert({
+      where: { empresaId_telefone: { empresaId, telefone: tel } },
+      create: { empresaId, telefone: tel, nome: dto.nome?.trim() || null, estado: 'equipe' },
+      update: { estado: 'equipe', ...(dto.nome?.trim() ? { nome: dto.nome.trim() } : {}) },
+    });
+    const rota: RotaEquipe = { persona: dto.persona, chatId: dto.chatId, solicitanteId: dto.solicitanteId };
+    await this.registrar(conversa.id, 'sistema', 'equipe:' + JSON.stringify(rota));
+    await this.registrar(conversa.id, 'equipe', texto);
+    return { ok: true, telefone: tel, conversaId: conversa.id };
+  }
+
+  private async rotaEquipe(conversaId: number): Promise<RotaEquipe | null> {
+    const m = await this.prisma.whatsAppMensagem.findFirst({ where: { conversaId, origem: 'sistema', texto: { startsWith: 'equipe:' } }, orderBy: { id: 'desc' } });
+    if (!m) return null;
+    try { const r = JSON.parse(m.texto.slice(7)) as RotaEquipe; return r?.persona && r?.chatId ? r : null; } catch { return null; }
   }
 
   private async registrar(conversaId: number, origem: string, texto: string) {

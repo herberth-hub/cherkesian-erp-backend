@@ -6,6 +6,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { AuthUser } from '../auth/auth.types';
 import { AgenteService, AnexoIn, Ferramenta } from '../agente/agente.service';
 import { ExpedicoesService } from '../expedicoes/expedicoes.service';
+import { RespostaWhatsappEquipe, WhatsappService } from '../whatsapp/whatsapp.service';
 import { perfilPodeAcessar, podeVerFinanceiro } from '../common/rbac/acesso.config';
 import { ACOES_ERP, ORDEM_PERSONAS, PERSONAS, PersonaId, agoraSP, chamouTodos, partirMensagem, personaChamada, personasChamadas, rotinasDaVez, textoTelegram } from './personas';
 import { TelegramBot, TgMessage, TgUpdate, segredoWebhook } from './telegram';
@@ -79,6 +80,7 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
     private readonly config: ConfigService,
     private readonly agente: AgenteService,
     private readonly expedicoes: ExpedicoesService,
+    private readonly whatsapp: WhatsappService,
   ) {
     for (const id of ORDEM_PERSONAS) {
       const tk = this.config.get<string>(PERSONAS[id].envToken);
@@ -93,6 +95,7 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
   }
 
   async onModuleInit() {
+    this.whatsapp.ouvinteEquipe = async (ev) => this.chegouWhatsapp(ev);
     await this.carregarRobosSalvos().catch((e) => this.logger.warn(`robôs salvos: ${(e as Error).message}`));
     this.iniciarRotinas();
     void this.carregarUsernames();
@@ -336,6 +339,36 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
   }
 
   static ESPERA_LOTE_MS = 3500;
+  /** Respostas de WhatsApp em sequência (a pessoa manda 3 balões seguidos) viram uma rodada só. */
+  static ESPERA_WHATSAPP_MS = 8000;
+  private readonly filaWhatsapp = new Map<string, { ev: RespostaWhatsappEquipe; textos: string[]; timer: NodeJS.Timeout }>();
+
+  /** Chegou resposta numa conversa de WhatsApp que um agente abriu: junta os balões e devolve a ele. */
+  chegouWhatsapp(ev: RespostaWhatsappEquipe) {
+    const k = ev.telefone;
+    const atual = this.filaWhatsapp.get(k);
+    if (atual) { clearTimeout(atual.timer); atual.textos.push(ev.texto); }
+    const item = atual ?? { ev, textos: [ev.texto], timer: undefined as unknown as NodeJS.Timeout };
+    item.timer = setTimeout(() => {
+      this.filaWhatsapp.delete(k);
+      void this.respostaWhatsapp(item.ev, item.textos).catch((e) => this.logger.error(`whatsapp → equipe: ${(e as Error).message}`));
+    }, EquipeService.ESPERA_WHATSAPP_MS);
+    this.filaWhatsapp.set(k, item);
+  }
+
+  async respostaWhatsapp(ev: RespostaWhatsappEquipe, textos: string[]) {
+    const persona = (ORDEM_PERSONAS as readonly string[]).includes(ev.persona) ? (ev.persona as PersonaId) : 'diretor';
+    const u = await this.prisma.usuario.findUnique({ where: { id: ev.solicitanteId }, select: { id: true, usuario: true, nome: true, acesso: true, empresaId: true, ativo: true } });
+    if (!u) return;
+    const ctx: Contexto = { persona, user: { sub: u.id, usuario: u.usuario, nome: u.nome, acesso: u.acesso, empresaId: u.empresaId }, chatId: ev.chatId, grupo: ev.chatId.startsWith('-'), registro: [] };
+    const quem = ev.nome ? `${ev.nome} (${ev.telefone})` : ev.telefone;
+    await this.falaPor(persona)?.bot.digitando(ev.chatId).catch(() => undefined);
+    const resposta = await this.rodarAgente(ctx,
+      `Chegou resposta no WhatsApp de ${quem}, na conversa que você abriu:\n${textos.map((t) => '"' + t + '"').join('\n')}\n\n` +
+      'Se precisar continuar a conversa com ela/ele, responda com enviar_whatsapp (mesmo número). Depois conte aqui no chat, em poucas frases, o que a pessoa disse e qual é o próximo passo. Registre no ERP o que tiver ferramenta para registrar.');
+    await this.postar(persona, ev.chatId, resposta);
+  }
+
   private readonly lotes = new Map<string, { persona: PersonaId; upd: TgUpdate; msgs: TgMessage[]; timer: NodeJS.Timeout }>();
 
   /** Junta o lote numa mensagem só: legendas + texto, todos os anexos, e processa uma vez. */
@@ -732,6 +765,29 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
         },
       });
     }
+    lista.push({
+      areas: sempre,
+      def: {
+        name: 'enviar_whatsapp',
+        description: 'Manda uma mensagem de WhatsApp, pelo número da empresa, para alguém de fora (oficina, fornecedor, cliente, transportadora). A resposta da pessoa volta para você aqui no chat e você continua a conversa com esta mesma ferramenta. ' +
+          `Na primeira mensagem para alguém, apresente-se como ${PERSONAS[ctx.persona].apelido}, assistente virtual da HC Quality, e diga em uma frase por que está escrevendo. ` +
+          'Escreva curto e educado, uma pergunta por vez. Nunca mande valores a receber/pagar, dados bancários, salários ou dados de outros clientes.',
+        input_schema: { type: 'object', properties: {
+          telefone: { type: 'string', description: 'Número com DDD (ex.: 11 91234-5678).' },
+          nome: { type: 'string', description: 'Nome da pessoa ou empresa.' },
+          texto: { type: 'string', description: 'A mensagem exatamente como vai ser enviada.' },
+        }, required: ['telefone', 'texto'] },
+      },
+      run: async (empresaId, input) => {
+        const r = await this.whatsapp.enviarPelaEquipe(empresaId, {
+          telefone: String(input.telefone ?? ''), nome: input.nome ? String(input.nome) : null, texto: String(input.texto ?? '').slice(0, 3000),
+          persona: ctx.persona, chatId: ctx.chatId, solicitanteId: Number(ctx.user.sub),
+        });
+        if (!r.ok) return { erro: r.erro, obs: 'NÃO foi enviado. Diga isso claramente a quem pediu; não diga que mandou.' };
+        ctx.registro.push(`📤 WhatsApp para ${input.nome ? String(input.nome) + ' ' : ''}(${r.telefone}): ${String(input.texto ?? '').slice(0, 300)}`);
+        return { ok: true, enviadoPara: r.telefone, obs: 'Enviado. Quando a pessoa responder, a resposta chega para você aqui no chat.' };
+      },
+    });
     if (ctx.grupo) {
       lista.push({
         areas: sempre,
