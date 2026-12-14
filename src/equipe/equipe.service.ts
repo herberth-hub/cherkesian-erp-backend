@@ -535,7 +535,8 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
   async postar(persona: PersonaId, chatId: string, texto: string, responderA?: number, porVoz = false) {
     const f = this.falaPor(persona);
     if (!f || !texto.trim()) return;
-    const limpo = textoTelegram(texto);
+    // O histórico marca falas com 🔊/🎙️ e o agente às vezes copia: tira do começo.
+    const limpo = textoTelegram(texto).replace(/^(?:\s*(?:🔊|🎙️|🎙)\s*)+/u, '');
     if (porVoz && this.voz.podeFalar) {
       try {
         const audio = await this.voz.falar(limpo, persona);
