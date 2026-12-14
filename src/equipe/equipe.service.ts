@@ -42,6 +42,8 @@ interface Contexto {
   registro: string[];
   /** Pedido chegou por áudio: a resposta sai falada (e também em texto). */
   porVoz?: boolean;
+  /** Colegas que ESTA mensagem já chamou: vão responder sozinhos, ninguém passa a palavra a eles. */
+  jaChamados?: PersonaId[];
 }
 
 /**
@@ -505,7 +507,7 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
         ? `${pedido}\n\n(Esta mensagem chamou ${quem.map((p) => PERSONAS[p].apelido).join(', ')}. Responda SÓ pela sua parte, curto; você é o ${i + 1}º de ${quem.length} a responder — não repita o que os colegas já disseram.)`
         : pedido;
       try {
-        await this.responder(quem[i], pessoa.user, chatId, grupo, entrada, anexos, msg.message_id, porVoz);
+        await this.responder(quem[i], pessoa.user, chatId, grupo, entrada, anexos, msg.message_id, porVoz, false, quem);
       } catch (e) {
         // Um agente falhar não cala os outros; e quem pediu fica sabendo.
         this.logger.error(`equipe (${quem[i]}): ${(e as Error).message}`);
@@ -649,14 +651,14 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
 
   // ===================== O agente trabalhando =====================
 
-  private async responder(persona: PersonaId, user: AuthUser, chatId: string, grupo: boolean, texto: string, anexos: AnexoIn[], responderA?: number, porVoz = false, deveChegar = false) {
+  private async responder(persona: PersonaId, user: AuthUser, chatId: string, grupo: boolean, texto: string, anexos: AnexoIn[], responderA?: number, porVoz = false, deveChegar = false, jaChamados: PersonaId[] = []) {
     const f = this.falaPor(persona);
     if (!f) return;
     if (!this.client) return void f.bot.enviar(chatId, 'A IA da equipe está sem chave (ANTHROPIC_API_KEY). Avise o administrador.', responderA);
     // Privado puxado do grupo: testa ANTES de gastar a IA se o robô consegue escrever lá.
     if (deveChegar) await (porVoz ? f.bot.gravando(chatId) : f.bot.digitando(chatId));
     else await (porVoz ? f.bot.gravando(chatId) : f.bot.digitando(chatId)).catch(() => undefined);
-    const resposta = await this.rodarAgente({ persona, user, chatId, grupo, registro: [], porVoz }, texto, anexos);
+    const resposta = await this.rodarAgente({ persona, user, chatId, grupo, registro: [], porVoz, jaChamados }, texto, anexos);
     await this.postar(persona, chatId, resposta, responderA, porVoz);
   }
 
@@ -789,7 +791,13 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
         run: async (_e, input) => {
           const quem = (Array.isArray(input.agentes) ? input.agentes : []).map(String)
             .filter((a, i, l): a is PersonaId => ['pcp', 'engenharia', 'atendente', 'fiscal'].includes(a) && l.indexOf(a) === i);
-          if (!quem.length) return { erro: 'Diga quem fala: pcp, engenharia ou atendente.' };
+          // "Todos on-line?" já chama a equipe inteira: passar a palavra de novo
+          // fazia cada um responder duas vezes.
+          const jaVao = quem.filter((a) => ctx.jaChamados?.includes(a));
+          const faltam = quem.filter((a) => !jaVao.includes(a));
+          if (!faltam.length && jaVao.length) return { ok: true, aviso: `${jaVao.map((a) => PERSONAS[a].apelido).join(', ')} já foram chamados nesta mensagem e vão responder por conta própria. Não precisa passar a palavra nem anunciar.` };
+          if (!quem.length) return { erro: 'Diga quem fala: pcp, engenharia, atendente ou fiscal.' };
+          quem.splice(0, quem.length, ...faltam);
           const pedido = String(input.pedido ?? '').slice(0, 1500);
           const audio = input.em_audio === undefined ? ctx.porVoz : !!input.em_audio;
           const { user, chatId } = ctx;
