@@ -784,6 +784,61 @@ export class ExpedicoesService {
   }
 
   /**
+   * Expedição das peças que a produção acabou de etiquetar com destino EXPEDIÇÃO.
+   *
+   * Antes a tela só reservava as peças e, com a OP inteira fechada, ainda
+   * PERGUNTAVA se criava a expedição (do saldo todo do pedido). Resultado: a peça
+   * ia "para a expedição" e nunca aparecia no painel do Adriano. Agora a ordem
+   * nasce na hora, com exatamente o que foi etiquetado — parcial inclusive.
+   *
+   * A OP não guarda o item do pedido: o item é o do mesmo produto/cor em que
+   * TODOS os tamanhos ainda cabem no saldo a expedir (no PV227 há dois itens do
+   * mesmo jaleco branco, um PP–GG e outro G1–G3).
+   */
+  async criarDaOp(opId: number, gradeRaw: Record<string, unknown>, empresaId: number): Promise<Expedicao> {
+    const op = await this.prisma.oP.findUnique({ where: { id: opId }, select: { numero: true, pedidoId: true, produtoId: true, cor: true } });
+    if (!op) throw new NotFoundException(`OP ${opId} não encontrada.`);
+    if (!op.pedidoId) throw new BadRequestException(`A ${op.numero} não é de pedido: as peças ficam no estoque.`);
+    const grade: Record<string, number> = {};
+    for (const [t, q] of Object.entries(gradeRaw ?? {})) {
+      const n = Math.floor(Number(q) || 0);
+      if (n > 0) grade[String(t).trim().toUpperCase()] = (grade[String(t).trim().toUpperCase()] ?? 0) + n;
+    }
+    const total = Object.values(grade).reduce((s, q) => s + q, 0);
+    if (!total) throw new BadRequestException('Informe as peças que vão para a expedição.');
+    const pedido = await this.pedidoParaExpedir(op.pedidoId, empresaId);
+    const norm = (s?: string | null) => String(s ?? '').trim().toUpperCase();
+    const semTamanho = Object.keys(grade).every((t) => !t);
+    const residual = (it: (typeof pedido.itens)[number]) => it.quantidade - (it.quantidadeExpedida ?? 0);
+    const gradeDo = (it: (typeof pedido.itens)[number]) => {
+      const g = it.grade as Record<string, number> | null;
+      return g && Object.keys(g).length ? g : null;
+    };
+    const cabe = (it: (typeof pedido.itens)[number]) => {
+      const g = gradeDo(it);
+      if (!g || semTamanho) return residual(it) >= total;
+      const ja = (it.gradeExpedida as Record<string, number> | null) ?? {};
+      const gU = Object.fromEntries(Object.entries(g).map(([t, q]) => [norm(t), Number(q)]));
+      const jaU = Object.fromEntries(Object.entries(ja).map(([t, q]) => [norm(t), Number(q)]));
+      return Object.entries(grade).every(([t, q]) => Number(gU[t] ?? 0) - Number(jaU[t] ?? 0) >= q);
+    };
+    const item = pedido.itens.find((it) => it.produtoId === op.produtoId && (!op.cor || !it.cor || norm(it.cor) === norm(op.cor)) && cabe(it));
+    if (!item) {
+      const lista = Object.entries(grade).map(([t, q]) => `${t || 'sem tam'}: ${q}`).join(', ');
+      throw new ConflictException(`O ${pedido.numero} não tem saldo a expedir para estas peças (${lista}) — pode já existir uma expedição com elas. Confira na Expedição.`);
+    }
+    // A grade da remessa usa os tamanhos como o PEDIDO escreve (a NF quebra por eles).
+    const g = gradeDo(item);
+    let gradeShip: Record<string, number> | undefined;
+    if (g && !semTamanho) {
+      const porNorm = new Map(Object.keys(g).map((t) => [norm(t), t]));
+      gradeShip = Object.fromEntries(Object.entries(grade).map(([t, q]) => [porNorm.get(t) ?? t, q]));
+    }
+    const sobra = pedido.itens.some((it) => residual(it) - (it.id === item.id ? total : 0) > 0);
+    return this.criarExpedicao(pedido, [{ item, qtd: total, gradeShip }], sobra);
+  }
+
+  /**
    * Itens da expedição em formato EDITÁVEL (admin): quantidade DESTA remessa por
    * tamanho + o máximo que pode virar (limite do pedido descontando o que já foi
    * expedido em OUTRAS remessas).

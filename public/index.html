@@ -9821,8 +9821,8 @@ async function opConcluirEtiquetas(id, limite){
         <span id="oc_aviso" class="muted" style="margin-left:8px"></span></div></div>
     <div class="mrow"><label class="fl">Destino das peças *</label>
       <select id="oc_dest" class="inp" onchange="APP.opConcluirDestino()">
-        <option value="estoque">📦 Estocar (endereçar depois)</option>
-        <option value="expedicao">🚚 Ir direto pra expedição (despachar pro cliente)</option>
+        <option value="estoque">📦 Estoque — fica no estoque para endereçar</option>
+        <option value="expedicao">🚚 Expedição — vai na hora para o Painel da Expedição</option>
         <option value="sem_etiqueta">🚫 Não gerar etiqueta — só dar baixa na OP (peça já entregue)</option>
       </select></div>
     <div id="oc_sem" style="display:none">
@@ -9836,7 +9836,7 @@ async function opConcluirEtiquetas(id, limite){
       <div class="grid2">${field('oc_ref','Ref (código do produto)','value="'+esc(refProd)+'"')}<div><label class="fl">Cor <span class="muted" style="font-weight:400">(puxada do pedido)</span></label><input id="oc_cor" class="inp" value="${esc(d.cor&&d.cor!=='-'?d.cor:'')}" readonly title="A cor vem do cadastro/pedido e não pode ser alterada aqui" style="background:#f4f2ed;color:#3a2f08;font-weight:600;cursor:not-allowed"></div></div>
       ${(!d.cor||d.cor==='-')?'<div class="card" style="background:#fff5e6;border-color:#f0c987;color:#8a5a00;font-size:11.5px;margin:-2px 0 8px">⚠️ Este produto está <b>sem cor</b> no cadastro. Cadastre a cor no produto para a etiqueta sair correta.</div>':''}
       ${field('oc_desc','Nome da peça (descrição)','value="'+esc(descProd)+'"')}
-      <div class="muted" style="font-size:11px;margin:2px 0 8px">Gera 1 etiqueta única por peça (ref + nome + tamanho + código de barras). Estoque: ficam "aguardando endereço". Expedição: já saem reservadas ao pedido.</div>
+      <div class="muted" style="font-size:11px;margin:2px 0 8px">Gera 1 etiqueta única por peça (ref + nome + tamanho + código de barras). Estoque: ficam "aguardando endereço" para endereçar. Expedição: saem reservadas ao pedido e a ordem de expedição é criada na hora, só com estas peças — já aparece no Painel da Expedição.</div>
     </div>
     <div class="mactions"><button class="btn-sm" onclick="APP.closeModal()">Cancelar</button>
       <button class="btn-primary" id="oc_ok" onclick='APP.opConcluirGerar(${id}, ${JSON.stringify(paresRest)}, ${d.quantidade}, ${d.pedidoId||'null'}, ${d.produtoId||'null'}, ${JSON.stringify(d.gradeObj||{})})'>Gerar etiquetas</button></div>`);
@@ -9932,6 +9932,7 @@ async function opConcluirGerar(id, pares, qtdTotal, pedidoId, produtoId, gradePe
   try{
     toast('Gerando etiquetas…','ok');
     const todas = [];
+    const gradeExp = {}; // peças RESERVADAS ao pedido que viram a ordem de expedição
     let falhou = null;
     for(const l of entradas){
       const body = { tipo:'produto', descricao:descricao.slice(0,160), ref:ref||undefined, cor:cor||undefined, tamanho:l.tamanho||undefined,
@@ -9946,7 +9947,7 @@ async function opConcluirGerar(id, pares, qtdTotal, pedidoId, produtoId, gradePe
         // Mostrava "TAM GG · 50 un" em cada uma das 50 etiquetas, como se cada
         // etiqueta valesse 50 peças. O backend só preenche qtdLote em granel
         // (rolo de tecido), que é o caso em que a medida faz sentido no rótulo.
-        (r.pecas||[]).forEach(p=>{ todas.push(p); });
+        (r.pecas||[]).forEach(p=>{ todas.push(p); if(l.reservar){ const t=(p.tamanho||l.tamanho||''); gradeExp[t]=(gradeExp[t]||0)+1; } });
       }catch(e){ falhou={tamanho:l.tamanho||'(sem tam)', quantidade:l.quantidade, msg:(e.message||e)}; break; }
     }
     // Etiqueta que já nasceu EXISTE no estoque. Antes um erro no meio da grade
@@ -9966,9 +9967,15 @@ async function opConcluirGerar(id, pares, qtdTotal, pedidoId, produtoId, gradePe
       + (totalExtra>0?' · '+totalExtra+' excedente(s) p/ estoque livre':'')
       + (fim && fim.finalizada ? ' · OP finalizada.' : falta ? ' · OP segue na fase atual, faltam '+falta : ''),'ok');
     imprimirEtqUnidades(todas, {loteEntrada:'OP-'+id});
-    // Concluir a OP reserva as peças, mas NÃO cria a expedição — e sem ela o
-    // pedido não aparece na tela de Expedição para conferir. Era o que faltava.
-    if(destino==='expedicao' && pedidoId && fim && fim.finalizada) await opOferecerExpedicao(pedidoId);
+    // Destino EXPEDIÇÃO: a ordem nasce na hora, só com as peças desta rodada
+    // (parcial inclusive). Antes só reservava e, com a OP inteira fechada,
+    // perguntava — a peça "ia para a expedição" e não aparecia no painel.
+    if(destino==='expedicao' && pedidoId && Object.keys(gradeExp).length){
+      try{
+        const e=await api('/expedicoes/da-op/'+id,{method:'POST',body:{grade:gradeExp}});
+        toast('🚚 '+e.numero+' criada com '+e.pecas+' peça(s) · já está no Painel da Expedição.','ok');
+      }catch(err){ toast('Etiquetas geradas, mas a ordem de expedição não foi criada: '+(err.message||err),'err'); }
+    }
     loadRoute();
   }catch(e){ toast(e.message,'err'); }
 }

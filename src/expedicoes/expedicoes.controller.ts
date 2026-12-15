@@ -72,6 +72,22 @@ export class ExpedicoesController {
     return this.expedicoesService.criarParcial(pedidoId, dto, user.empresaId);
   }
 
+  /**
+   * Peças que a PRODUÇÃO acabou de etiquetar com destino "Expedição": vira a
+   * ordem no Painel da Expedição na hora, só com essas peças (decisão do
+   * Herberth, 15/12/2026). Por isso a área da produção também chama.
+   */
+  @Areas('pcp', 'producao', 'expedicao')
+  @Post('da-op/:opId')
+  @HttpCode(HttpStatus.CREATED)
+  criarDaOp(
+    @Param('opId', ParseIntPipe) opId: number,
+    @Body() dto: { grade?: Record<string, unknown> },
+    @CurrentUser() user: AuthUser,
+  ) {
+    return this.expedicoesService.criarDaOp(opId, dto?.grade ?? {}, user.empresaId);
+  }
+
   /** Etiqueta de expedição (QR + código de barras) preenchida do pedido. */
   @Get(':id/etiqueta')
   etiqueta(@Param('id', ParseIntPipe) id: number, @CurrentUser() user: AuthUser) {
