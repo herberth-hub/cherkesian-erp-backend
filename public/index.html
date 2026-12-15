@@ -17982,6 +17982,12 @@ async function eqSalvarChaveVoz(nome, remover){
   if(remover&&!confirm('Remover esta chave de voz guardada no ERP?')) return;
   if(msg) msg.textContent=remover?'removendo…':'testando a chave…';
   try{
+    await api('/equipe/voz-chave',{method:'POST',body:{nome,valor}});
+    if(inp) inp.value='';
+    toast(remover?'Chave removida.':(nome==='GROQ_API_KEY'?'Pronto: a equipe já ouve áudio.':nome==='OPENAI_API_KEY'?'Pronto: chave da OpenAI ligada (voz da equipe e Mockup com IA).':'Pronto: a equipe já responde falando.'),'ok');
+    loadRoute();
+  }catch(e){ if(msg) msg.innerHTML='<span style="color:#c14a34">'+esc(e.message)+'</span>'; }
+}
 async function eqSalvarChaveVetor(nome, remover){
   const inp=$('eq_vt_'+nome), msg=$('eq_vt_msg');
   const valor=remover?'':String(inp&&inp.value||'').trim();
@@ -17992,12 +17998,6 @@ async function eqSalvarChaveVetor(nome, remover){
     const r=await api('/equipe/vetor-chave',{method:'POST',body:{nome,valor}});
     if(inp) inp.value='';
     toast(remover?'Chave removida.':(r&&r.pronto?(r.testado?'Pronto: chaves conferidas no Vectorizer.AI — o Eduardo já vetoriza.':'Pronto: o Eduardo já vetoriza.'):'Guardada. Cole a outra chave para ligar.'),'ok');
-    loadRoute();
-  }catch(e){ if(msg) msg.innerHTML='<span style="color:#c14a34">'+esc(e.message)+'</span>'; }
-}
-    await api('/equipe/voz-chave',{method:'POST',body:{nome,valor}});
-    if(inp) inp.value='';
-    toast(remover?'Chave removida.':(nome==='GROQ_API_KEY'?'Pronto: a equipe já ouve áudio.':nome==='OPENAI_API_KEY'?'Pronto: chave da OpenAI ligada (voz da equipe e Mockup com IA).':'Pronto: a equipe já responde falando.'),'ok');
     loadRoute();
   }catch(e){ if(msg) msg.innerHTML='<span style="color:#c14a34">'+esc(e.message)+'</span>'; }
 }
