@@ -355,11 +355,22 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
       if (temArquivo) {
         if (lote) {
           lote.msgs.push(msg);
+          lote.anuncio = false;
           clearTimeout(lote.timer);
           lote.timer = setTimeout(() => this.soltarLote(k), EquipeService.ESPERA_LOTE_MS);
         } else {
           this.lotes.set(k, { persona, upd, msgs: [msg], timer: setTimeout(() => this.soltarLote(k), EquipeService.ESPERA_LOTE_MS) });
         }
+        return;
+      }
+      // "Segue as fotos" chega ANTES das fotos (elas ainda estão subindo do celular):
+      // espera elas chegarem e responde uma vez só, com tudo. Sem foto em 45 s, segue só o texto.
+      if (lote?.anuncio && msg.text && !/^\//.test(msg.text)) {
+        lote.msgs.push(msg);
+        return;
+      }
+      if (!lote && msg.text && !/^\//.test(msg.text) && anunciaArquivos(msg.text)) {
+        this.lotes.set(k, { persona, upd, msgs: [msg], anuncio: true, timer: setTimeout(() => this.soltarLote(k), EquipeService.ESPERA_ANUNCIO_MS) });
         return;
       }
       if (lote && (msg.text || msg.voice || msg.audio) && !/^\//.test(msg.text ?? '')) {
@@ -373,6 +384,11 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
   }
 
   static ESPERA_LOTE_MS = 3500;
+  /** "Segue as fotos" sem foto ainda: quanto tempo esperar o upload do celular. */
+  static ESPERA_ANUNCIO_MS = 45_000;
+  /** No grupo, mensagem sem nome continua com o agente com quem a pessoa falava (fotos, "segue…"). */
+  static CONVERSA_VALE_MS = 10 * 60_000;
+  private readonly conversas = new Map<string, { persona: PersonaId; em: number }>();
   /** Respostas de WhatsApp em sequência (a pessoa manda 3 balões seguidos) viram uma rodada só. */
   static ESPERA_WHATSAPP_MS = 8000;
   private readonly filaWhatsapp = new Map<string, { ev: RespostaWhatsappEquipe; textos: string[]; timer: NodeJS.Timeout }>();
@@ -403,7 +419,7 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
     await this.postar(persona, ev.chatId, resposta);
   }
 
-  private readonly lotes = new Map<string, { persona: PersonaId; upd: TgUpdate; msgs: TgMessage[]; timer: NodeJS.Timeout }>();
+  private readonly lotes = new Map<string, { persona: PersonaId; upd: TgUpdate; msgs: TgMessage[]; timer: NodeJS.Timeout; anuncio?: boolean }>();
 
   /** Junta o lote numa mensagem só: legendas + texto, todos os anexos, e processa uma vez. */
   private soltarLote(k: string) {
@@ -495,11 +511,23 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
     // nome, em sequência; "pessoal/todos" (do dono) chama a equipe inteira — é a
     // reunião por áudio no grupo. Sem nome, o Ricardo só responde ao DONO (login
     // admin ou EQUIPE_DONOS), senão ele entra em todo "show"/"grato" do grupo.
+    // Conversa em andamento: "Eduardo, vou mandar as fotos" e depois as fotos SEM nome
+    // vão para o Eduardo (não para o Ricardo). Vale 10 min; para o dono, qualquer mensagem;
+    // para os outros, só foto/arquivo (senão o agente entra em toda conversa do grupo).
     let quem: PersonaId[] = [];
+    const chaveConversa = `${chatId}:${msg.from.id}`;
     if (!grupo) quem = [roboQueRecebeu];
     else {
       quem = personasChamadas(texto, this.usernames);
       if (!quem.length && chamada) quem = [chamada];
+      if (quem.length === 1) this.conversas.set(chaveConversa, { persona: quem[0], em: Date.now() });
+      if (!quem.length && !chamouTodos(texto)) {
+        const c = this.conversas.get(chaveConversa);
+        if (c && Date.now() - c.em <= EquipeService.CONVERSA_VALE_MS && (this.ehDono(pessoa.user) || nArq > 0)) {
+          quem = [c.persona];
+          c.em = Date.now();
+        }
+      }
       if (!quem.length && this.ehDono(pessoa.user)) quem = chamouTodos(texto) ? [...ORDEM_PERSONAS] : ['diretor'];
     }
     const chaveArq = `${chatId}:${msg.from.id}`;
@@ -709,7 +737,8 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
 
   private async anexosDaMensagem(bot: TelegramBot, msg: TgMessage): Promise<AnexoIn[]> {
     if (msg.agrupadas?.length) {
-      const todas = [{ ...msg, agrupadas: undefined }, ...msg.agrupadas].slice(0, 10);
+      // Só as que têm arquivo: "segue as fotos" + 10 fotos não pode perder a 10ª.
+      const todas = [{ ...msg, agrupadas: undefined }, ...msg.agrupadas].filter((m) => m.photo?.length || m.document).slice(0, 10);
       const listas = await Promise.all(todas.map((m) => this.anexosDaMensagem(bot, m)));
       return listas.flat().map((a, i) => ({ ...a, nome: a.nome === 'foto.jpg' ? `foto-${i + 1}.jpg` : a.nome }));
     }
@@ -1201,6 +1230,7 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
       '- Português do Brasil. Mensagens curtas, como no WhatsApp: sem tabelas, sem markdown, sem títulos. Listas só com • quando ajudar.',
       ctx.porVoz ? '- O pedido veio por ÁUDIO e a sua resposta vai ser FALADA (o texto vai junto). Escreva como quem fala: frases curtas e naturais, sem listas e sem símbolos, no máximo uns 40 segundos de fala.' : '',
       '- NUNCA invente números, prazos, preços, pesos, nomes ou status: consulte as ferramentas. Se o ERP não tem o dado, diga que não tem.',
+      '- Você ENXERGA fotos, PDFs e planilhas mandados no chat: eles chegam junto com a mensagem. Se a pessoa fala de fotos/arquivos e nada veio junto, diga que ainda não chegaram aqui e que você analisa assim que chegarem (ou peça para reenviar). Nunca diga que não consegue ver imagens.',
       '- AUTONOMIA: suas ferramentas de ação EXECUTAM NA HORA e são definitivas. Execute quando o pedido estiver claro e os dados completos; se faltar algo essencial (cliente, item, quantidade, preço), faça UMA pergunta curta antes. Depois diga exatamente o que fez (número do PV, OP, tarefa).',
       ctx.persona === 'fiscal'
         ? '- NF-e de venda de expedição: use preparar_nf; quem confirma é uma pessoa, escrevendo "EMITIR NF <código>". Cancelar nota, carta de correção, NF avulsa, remessa e devolução você ainda não faz: diga que é pelo ERP › Notas fiscais. Pagar, mexer em banco e apagar coisas também não.'
@@ -1227,4 +1257,11 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
       { type: 'text', text: variavel },
     ];
   }
+}
+
+/** Texto que anuncia fotos/arquivos chegando agora ("segue as fotos", "mandando os prints"). */
+export function anunciaArquivos(texto: string): boolean {
+  const t = texto.toLowerCase();
+  if (t.length > 300) return false;
+  return /\b(segue|seguem|mandando|enviando|a[ií] v[aã]o|vou (te )?(mandar|enviar) agora|j[aá] (te )?(mando|envio))\b[^.!?\n]{0,40}\b(fotos?|imagens?|prints?|arquivos?|pdfs?|book|planilhas?|modelos?|v[ií]deos?)\b/.test(t);
 }
