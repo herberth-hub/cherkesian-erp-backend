@@ -59,6 +59,14 @@ Normas citadas no mercado mas **não previstas na portaria para camisa/calça/ma
 | PRD-CAM-0190 | Camisa FR antichamas NR-10 — Ideal Work | revenda | 46.003 | Revenda de produto do titular: coerente. Conferir validade no CAEPI |
 | PRD-CAL-0052 | Calça FR antichamas NR-10 — Ideal Work | revenda | 46.002 | O PDF do CA no repositório está marcado como **versão antiga** → conferir validade e risco |
 
+**Decisão M0-5 (15/12/2026):** os CAs 41.739/41.740 são de outro fornecedor (DORI), e a HC **não** vai usá-los. A linha FR passa a ser **revenda dos produtos da Ideal Work, com o CA da Ideal Work, como distribuidor** (PRD-CAM-0190 / PRD-CAL-0052). Nenhum produto FR de produção própria por enquanto; o roteiro da seção 7 fica para quando a diretoria decidir ter CA próprio (marco M3). PRD-CAM-0152 e PRD-CAL-0039 não têm nenhum pedido; o cadastro ainda diz "produção" e "CA DORI" — a retirada aguarda a decisão do diretor.
+
+Regras para revender como distribuidor (entram no módulo como FR-15…FR-18):
+- **FR-15** — Revender só a peça fabricada pela Ideal Work, com a marcação dela (fabricante, CA, lote). A HC não fabrica nem manda fabricar peça com o CA da Ideal Work (NR-6 6.9.4).
+- **FR-16** — Antes de cada proposta e de cada expedição, conferir no CAEPI se o CA está válido e registrar a consulta (data, situação, validade). CA vencido ou suspenso bloqueia a venda.
+- **FR-17** — Bordado, silk, patch ou qualquer alteração na peça FR só com **anuência por escrito da Ideal Work**, porque pode mudar o desempenho certificado.
+- **FR-18** — Guardar, por lote vendido, a NF de compra da Ideal Work. A NF de venda é ligada a esse lote, para rastrear a peça até o fabricante.
+
 Lacunas de dados para FR: **nenhum** material marcado como FR; 0 laudos, 0 certificados, 0 CAs estruturados; CA só em texto livre; tecido FR (88% algodão / 12% poliamida, conforme descrição) sem fabricante, artigo e lote vinculados.
 
 ## 5. Matriz por modelo de produto (campos obrigatórios — estrutura do módulo)
@@ -99,7 +107,7 @@ Lacunas de dados para FR: **nenhum** material marcado como FR; 0 laudos, 0 certi
 6. Etiqueta/marcação com campo reservado para o nº do CA; manual em português.
 7. Solicitar acesso ao sistema (e-mail `epi.sit@trabalho.gov.br`), petição via SEI/MTE com certificado ICP-Brasil.
 
-**Pendências de confirmação:** texto do DOU da Consolidada 2/2026; se um mesmo CA pode cobrir várias famílias (perguntar ao OCP); titularidade dos CAs 41.739/41.740.
+**Pendências de confirmação:** texto do DOU da Consolidada 2/2026; se um mesmo CA pode cobrir várias famílias (perguntar ao OCP). (Titularidade dos CAs 41.739/41.740: resolvida em 15/12/2026 — são da DORI e não serão usados.)
 
 ## 8. Fontes
 
