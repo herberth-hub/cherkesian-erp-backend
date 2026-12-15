@@ -12,10 +12,12 @@ import { EmailEquipeService } from './email/email-equipe.service';
 import { DocumentosModule } from '../documentos/documentos.module';
 import { FinanceiroModule } from '../financeiro/financeiro.module';
 import { EngenhariaModule } from '../engenharia/engenharia.module';
+import { NotasEntradaModule } from '../notas-entrada/notas-entrada.module';
+import { NfEntradaEquipeService } from './nf-entrada.service';
 
 @Module({
-  imports: [AgenteModule, ExpedicoesModule, WhatsappModule, NfeModule, EmbalagensModule, DocumentosModule, FinanceiroModule, EngenhariaModule],
+  imports: [AgenteModule, ExpedicoesModule, WhatsappModule, NfeModule, EmbalagensModule, DocumentosModule, FinanceiroModule, EngenhariaModule, NotasEntradaModule],
   controllers: [EquipeController],
-  providers: [EquipeService, FiscalEquipeService, AuditoriaEquipeService, EmailEquipeService],
+  providers: [EquipeService, FiscalEquipeService, AuditoriaEquipeService, EmailEquipeService, NfEntradaEquipeService],
 })
 export class EquipeModule {}

@@ -5,5 +5,6 @@ import { NotasEntradaController } from './notas-entrada.controller';
 @Module({
   controllers: [NotasEntradaController],
   providers: [NotasEntradaService],
+  exports: [NotasEntradaService],
 })
 export class NotasEntradaModule {}

@@ -97,9 +97,37 @@ export function horaDeVarrer(d = new Date()): boolean {
 
 export type Aprovacao =
   | { tipo: 'enviar_orcamento'; codigo: string; canal: 'email' | 'whatsapp' | null }
-  | { tipo: 'incluir_conta'; codigo: string };
+  | { tipo: 'incluir_conta'; codigo: string }
+  | { tipo: 'entrada_nf'; codigo: string; pago: boolean; forma: string; vencimento: string | null; semEstoque: boolean };
+
+/**
+ * "ENTRADA NF 123456 PAGO PIX Itaú" / "ENTRADA NF 123456 A PAGAR BOLETO 20/01/2027".
+ * Regra do Herberth (15/12/2026): a Bia só dá entrada em NF de fornecedor depois
+ * que ELE diz se já está paga e qual foi a forma de pagamento.
+ */
+function lerEntradaNf(texto: string): Extract<Aprovacao, { tipo: 'entrada_nf' }> | null {
+  const m = /\bentrada\s+(?:da\s+)?(?:nf|nota)\s+(\d{6})\s+(?:j[aá]\s+)?(pag[oa]|a\s+pagar|em\s+aberto)\b(.*)$/im.exec(String(texto ?? ''));
+  if (!m) return null;
+  const pago = !/pagar|aberto/i.test(m[2]);
+  let resto = m[3];
+  const semEstoque = /\bsem\s+estoque\b/i.test(resto);
+  resto = resto.replace(/\bsem\s+estoque\b/gi, ' ');
+  let vencimento: string | null = null;
+  const d = /\b(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?\b/.exec(resto);
+  if (d) {
+    const ano = d[3] ? (d[3].length === 2 ? 2000 + Number(d[3]) : Number(d[3])) : new Date().getFullYear();
+    const iso = `${ano}-${d[2].padStart(2, '0')}-${d[1].padStart(2, '0')}`;
+    const dt = new Date(iso + 'T12:00:00Z');
+    if (!Number.isNaN(dt.getTime()) && dt.toISOString().slice(0, 10) === iso) vencimento = iso;
+    resto = resto.replace(d[0], ' ');
+  }
+  const forma = resto.replace(/\s+/g, ' ').replace(/^[\s,.;:–-]+|[\s,.;:–-]+$/g, '').slice(0, 80);
+  return { tipo: 'entrada_nf', codigo: m[1], pago, forma, vencimento, semEstoque };
+}
 
 export function lerAprovacao(texto: string): Aprovacao | null {
+  const entrada = lerEntradaNf(texto);
+  if (entrada) return entrada;
   const t = String(texto ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '');
   const env = /\benvi(?:ar|e|a)\s+(?:o\s+)?orcamento\s+(\d{6})\b(?:[^\n]*?\b(e-?mail|whats(?:app|ap)?|zap)\b)?/i.exec(t);
   if (env) {

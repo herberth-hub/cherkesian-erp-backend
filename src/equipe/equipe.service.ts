@@ -2,6 +2,7 @@ import Anthropic from '@anthropic-ai/sdk';
 import { randomInt } from 'crypto';
 import { BadRequestException, Injectable, Logger, OnModuleDestroy, OnModuleInit, Optional } from '@nestjs/common';
 import { MockupIaService } from '../engenharia/mockup-ia.service';
+import { NfEntradaEquipeService } from './nf-entrada.service';
 import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuthUser } from '../auth/auth.types';
@@ -113,6 +114,7 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
     private readonly fiscal: FiscalEquipeService,
     private readonly auditoria: AuditoriaEquipeService,
     @Optional() private readonly mockup?: MockupIaService,
+    @Optional() private readonly nfEntrada?: NfEntradaEquipeService,
   ) {
     for (const id of ORDEM_PERSONAS) {
       const tk = this.config.get<string>(PERSONAS[id].envToken);
@@ -1083,6 +1085,46 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
           },
         },
       );
+      // Entrada de NF de fornecedor: valores de compra, então só no privado e
+      // para quem vê o financeiro. Quem LANÇA é a resposta do dono (email/regras.ts).
+      if (this.nfEntrada && !ctx.grupo && podeVerFinanceiro(ctx.user)) {
+        const nfEntrada = this.nfEntrada;
+        lista.push(
+          {
+            areas: sempre,
+            def: {
+              name: 'nfs_entrada_pendentes',
+              description: 'NF-e de FORNECEDORES emitidas contra o nosso CNPJ (lista da SEFAZ) que ainda NÃO tiveram entrada no ERP: número, fornecedor, valor, data e chave.',
+              input_schema: { type: 'object', properties: {} },
+            },
+            run: async (empresaId) => nfEntrada.pendentes(empresaId),
+          },
+          {
+            areas: sempre,
+            def: {
+              name: 'preparar_entrada_nf',
+              description: 'Prepara a ENTRADA de uma NF de fornecedor (compra) no ERP — itens no estoque + título no contas a pagar, igual à tela Notas de Entrada. Fonte: o XML mandado junto no chat, a chave de 44 dígitos ou o número da NF (se estiver na lista da SEFAZ). ' +
+                'POSTA no chat o resumo com um código. NÃO lança nada: só o Herberth lança, respondendo se a nota JÁ ESTÁ PAGA ou A PAGAR e a FORMA de pagamento. Nunca suponha nem responda o pagamento por ele.',
+              input_schema: { type: 'object', properties: {
+                chave: { type: 'string', description: 'Chave de acesso de 44 dígitos (se tiver).' },
+                numero: { type: 'string', description: 'Número da NF, quando não houver chave nem XML.' },
+              } },
+            },
+            run: async (empresaId, input) => {
+              const anexo = (ctx.anexos ?? []).find((a) => /xml/i.test(a.mediaType) || /\.xml$/i.test(a.nome));
+              const r = await nfEntrada.preparar(empresaId, {
+                chave: input.chave ? String(input.chave) : undefined,
+                numero: input.numero ? String(input.numero) : undefined,
+                xml: anexo ? Buffer.from(anexo.data, 'base64').toString('utf8') : undefined,
+              }, ctx.chatId);
+              if (!r.ok) return { erro: r.erro, obs: 'NADA foi lançado. Explique o motivo em poucas palavras.' };
+              await this.postar('fiscal', ctx.chatId, `${r.resumo}\n\n${r.comoConfirmar}`);
+              ctx.registro.push(`🧾 Entrada de NF preparada · código ${r.codigo}`);
+              return { ok: true, obs: 'O resumo e o código JÁ foram postados no chat. Responda só uma frase curta pedindo ao Herberth para confirmar se já está pago e a forma de pagamento; não repita o resumo nem o código e não diga que lançou.' };
+            },
+          },
+        );
+      }
     }
     if ((ctx.persona === 'atendente' || ctx.persona === 'fiscal') && this.leitorEmail) {
       const caixas = ctx.persona === 'atendente' ? 'contato@ e herberth@' : 'financeiro@';
@@ -1457,7 +1499,7 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
       '- Você ENXERGA fotos, PDFs e planilhas mandados no chat: eles chegam junto com a mensagem. Se a pessoa fala de fotos/arquivos e nada veio junto, diga que ainda não chegaram aqui e que você analisa assim que chegarem (ou peça para reenviar). Nunca diga que não consegue ver imagens.',
       '- AUTONOMIA: suas ferramentas de ação EXECUTAM NA HORA e são definitivas. Execute quando o pedido estiver claro e os dados completos; se faltar algo essencial (cliente, item, quantidade, preço), faça UMA pergunta curta antes. Depois diga exatamente o que fez (número do PV, OP, tarefa).',
       ctx.persona === 'fiscal'
-        ? '- NF-e de venda de expedição: use preparar_nf; quem confirma é uma pessoa, escrevendo "EMITIR NF <código>". Cancelar nota, carta de correção, NF avulsa, remessa e devolução você ainda não faz: diga que é pelo ERP › Notas fiscais. Contas a pagar, a receber e compras você CONSULTA (títulos, vencidos, ordens de compra) e avisa; valores só no privado. Pagar, dar baixa, mexer em banco e apagar coisas você não faz.'
+        ? '- NF-e de venda de expedição: use preparar_nf; quem confirma é uma pessoa, escrevendo "EMITIR NF <código>". Cancelar nota, carta de correção, NF avulsa, remessa e devolução você ainda não faz: diga que é pelo ERP › Notas fiscais. NF de FORNECEDOR (compra) para dar entrada: use preparar_entrada_nf (nfs_entrada_pendentes lista as que faltam na SEFAZ); SEMPRE pergunte ao Herberth se já está paga e qual a forma de pagamento — quem lança é ele, respondendo "ENTRADA NF <código> PAGO <forma>" ou "A PAGAR <forma>"; você nunca supõe o pagamento. Contas a pagar, a receber e compras você CONSULTA (títulos, vencidos, ordens de compra) e avisa; valores só no privado. Pagar, dar baixa, mexer em banco e apagar coisas você não faz.'
         : '- Nota fiscal de venda de expedição quem emite é a Bia (fiscal)' + (ctx.persona === 'diretor' ? ': use delegar com agente fiscal.' : ': diga para chamar a Bia.') + ' O que não tem ferramenta (cancelar nota, pagar, mexer em banco, apagar coisas) você não faz: diga que ainda não tem acesso e quem deve fazer.',
       ctx.persona === 'qualidade'
         ? '- AUDITORIA: os achados vêm SÓ de auditar_pedido/auditoria_geral (regras fixas). Você explica o fato, a evidência que falta e o risco, e sugere o que fazer. Você NÃO aprova, NÃO bloqueia, NÃO altera nada no ERP e NUNCA diz que algo está "conforme", "aprovado" ou "certificado" — sem achado quer dizer só que as checagens automáticas não acharam nada. Decisão e assinatura são do Herberth.'

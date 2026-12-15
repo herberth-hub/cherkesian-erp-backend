@@ -755,8 +755,27 @@ export class NotasEntradaService {
     return null;
   }
 
+  /**
+   * XML COMPLETO de uma NF-e recebida, pela chave (a Bia usa para dar entrada
+   * pelo Telegram). Mesma ciência da operação que a tela faz ao puxar da SEFAZ:
+   * sem ela a SEFAZ só entrega o resumo, sem itens.
+   */
+  async xmlRecebida(empresaId: number, chave: string): Promise<string | null> {
+    const { token, host } = await this.tokenEmpresa(empresaId);
+    const ch = digitos(chave);
+    const headers = this.focusHeaders(token);
+    await fetch(`https://${host}/v2/nfes_recebidas/${ch}/manifesto`, {
+      method: 'POST',
+      headers: { ...headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ tipo: 'ciencia' }),
+    }).catch(() => null);
+    const res = await fetch(`https://${host}/v2/nfes_recebidas/${ch}.json?completa=1`, { headers }).catch(() => null);
+    const body = res && res.ok ? ((await res.json().catch(() => ({}))) as Record<string, unknown>) : {};
+    return this.baixarXmlRecebida(host, headers, ch, body);
+  }
+
   /** Extrai os itens (produtos) de um XML de NF-e: descrição, qtd, unidade, valor, NCM. */
-  private extrairItensXml(xml: string): Array<{ codigo?: string; descricao: string; ncm?: string; quantidade: number; unidade: string; valorUnit: number; valorTotal?: number }> {
+  extrairItensXml(xml: string): Array<{ codigo?: string; descricao: string; ncm?: string; quantidade: number; unidade: string; valorUnit: number; valorTotal?: number }> {
     const dets = [...xml.matchAll(/<det\b[^>]*>([\s\S]*?)<\/det>/g)];
     const tag = (seg: string, t: string) => new RegExp(`<${t}>([\\s\\S]*?)</${t}>`).exec(seg)?.[1]?.trim();
     return dets.map((m) => {

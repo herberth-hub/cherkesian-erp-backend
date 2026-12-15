@@ -1,6 +1,6 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { randomInt } from 'crypto';
-import { BadRequestException, Injectable, Logger, NotFoundException, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, NotFoundException, OnModuleDestroy, OnModuleInit, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AuthUser } from '../../auth/auth.types';
@@ -10,6 +10,7 @@ import { ContasPagarService } from '../../financeiro/contas-pagar.service';
 import { WhatsappService } from '../../whatsapp/whatsapp.service';
 import { EquipeService } from '../equipe.service';
 import { PersonaId } from '../personas';
+import { NfEntradaEquipeService } from '../nf-entrada.service';
 import { cifrar, decifrar } from '../cofre';
 import { AnexoGmail, CredenciaisOAuth, GmailApi, GmailRest, MensagemCompleta, ResumoMensagem, renovarAcesso, revogar, trocarCodigo, urlAutorizacao, ESCOPO_GMAIL } from './gmail';
 import { NfeLida, lerNfeXml, linhaDigitavel } from './nfe-xml';
@@ -72,6 +73,7 @@ export class EmailEquipeService implements OnModuleInit, OnModuleDestroy {
     private readonly documentos: DocumentosService,
     private readonly contasPagar: ContasPagarService,
     private readonly whatsapp: WhatsappService,
+    @Optional() private readonly nfEntrada?: NfEntradaEquipeService,
   ) {
     const key = this.config.get<string>('ANTHROPIC_API_KEY');
     this.ia = key ? (new Anthropic({ apiKey: key }) as unknown as IaCliente) : null;
@@ -648,13 +650,21 @@ export class EmailEquipeService implements OnModuleInit, OnModuleDestroy {
     if (!a || a.empresaId !== user.empresaId || a.tipo !== ap.tipo) { await falar(`Não achei o código ${ap.codigo}${a && a.tipo !== ap.tipo ? ' para isso' : ''}.`); return true; }
     if (a.estado !== 'aguardando') { await falar(`O código ${ap.codigo} já foi usado (${a.estado}${a.resultado ? ': ' + a.resultado : ''}).`); return true; }
     if (a.expiraEm < new Date()) { await falar(`O código ${ap.codigo} venceu. Faça pelo ERP.`); return true; }
+    if (ap.tipo === 'entrada_nf') {
+      if (!this.nfEntrada) { await falar('A entrada de NF pela equipe não está ligada neste servidor.'); return true; }
+      // Resposta incompleta não gasta o código: ele só repete a frase inteira.
+      const falta = this.nfEntrada.falta(a.dados, ap);
+      if (falta) { await falar(falta); return true; }
+    }
     // Trava: só uma confirmação passa, mesmo com duas mensagens juntas.
     const trava = await this.prisma.equipeEmailAcao.updateMany({ where: { id: a.id, estado: 'aguardando' }, data: { estado: 'executando', feitoPor: user.usuario } });
     if (!trava.count) { await falar(`O código ${ap.codigo} já está sendo usado.`); return true; }
     let estado = 'feito';
     let resultado: string;
     try {
-      resultado = ap.tipo === 'enviar_orcamento' ? await this.enviarOrcamento(a, user, ap) : await this.incluirConta(a, user);
+      resultado = ap.tipo === 'enviar_orcamento' ? await this.enviarOrcamento(a, user, ap)
+        : ap.tipo === 'entrada_nf' ? await this.nfEntrada!.executar(a.dados, user, ap)
+        : await this.incluirConta(a, user);
     } catch (e) {
       estado = 'erro';
       resultado = (e as Error).message.slice(0, 300);
