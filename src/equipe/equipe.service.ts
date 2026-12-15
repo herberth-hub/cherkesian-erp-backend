@@ -15,6 +15,7 @@ import { ACOES_ERP, COLEGAS, ORDEM_PERSONAS, PERSONAS, PersonaId, agoraSP, chamo
 import { TelegramBot, TgMessage, TgUpdate, segredoWebhook } from './telegram';
 import { CHAVES_VOZ, ChaveVoz, VozEquipe, formatoChaveVoz, testarChaveVoz } from './voz';
 import { cifrar, decifrar, pareceTokenTelegram } from './cofre';
+import { CHAVES_VETOR, ChaveVetor, FORMATOS_VETOR, FormatoVetor, Vetorizador, formatoChaveVetor, mimeVetor } from './vetorizador';
 
 /** Linha da tabela EquipeRobo que guarda uma chave de voz, e não um robô. */
 const PREFIXO_CHAVE = 'chave:';
@@ -51,6 +52,8 @@ interface Contexto {
    * estas existem para a IA nesta rodada. Ver email/regras.ts.
    */
   permitidas?: ReadonlySet<string>;
+  /** Fotos/arquivos que vieram com o pedido (o Eduardo vetoriza daqui). */
+  anexos?: AnexoIn[];
 }
 
 /**
@@ -82,6 +85,8 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
   private readonly vistos = new Set<string>();
   private timer: NodeJS.Timeout | null = null;
   private readonly voz = new VozEquipe();
+  /** Vectorizer.AI: o Eduardo vetoriza logos mandados no chat. */
+  private readonly vetor = new Vetorizador();
   /** Tarefas delegadas a partir de um áudio: quem executa também responde falando. */
   private readonly tarefasPorVoz = new Set<number>();
   /** Último aviso externo por usuário: o mesmo texto em menos de 1 min não sai de novo. */
@@ -149,6 +154,13 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
     for (const r of salvos) {
       if (r.persona === PREFIXO_CHAVE + 'ignorar') continue;
       // Chaves de voz moram na mesma tabela, como "chave:GROQ_API_KEY".
+      if (r.persona.startsWith(PREFIXO_CHAVE) && CHAVES_VETOR.includes(r.persona.slice(PREFIXO_CHAVE.length) as ChaveVetor)) {
+        const nome = r.persona.slice(PREFIXO_CHAVE.length) as ChaveVetor;
+        try { this.vetor.definirChave(nome, decifrar(r.tokenCifrado)); } catch (e) {
+          this.logger.warn(`chave ${nome} salva ilegível — cole de novo na tela: ${(e as Error).message}`);
+        }
+        continue;
+      }
       if (r.persona.startsWith(PREFIXO_CHAVE)) {
         const nome = r.persona.slice(PREFIXO_CHAVE.length) as ChaveVoz;
         if (!CHAVES_VOZ.includes(nome)) continue;
@@ -240,6 +252,41 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
     return { ok: true, origem: 'erp', ouvir: this.voz.ouvinte, falar: this.voz.locutor };
   }
 
+  /**
+   * API Id / API Secret do Vectorizer.AI colados na tela. Quando os dois estão
+   * presentes, testa em mode=test (sem gastar crédito) antes de guardar. Vazio remove.
+   */
+  async salvarChaveVetor(user: AuthUser, nome: string, valor: string) {
+    if (!CHAVES_VETOR.includes(nome as ChaveVetor)) throw new BadRequestException('Chave desconhecida.');
+    const k = nome as ChaveVetor;
+    const v = String(valor ?? '').trim();
+    const persona = PREFIXO_CHAVE + k;
+    if (!v) {
+      await this.prisma.equipeRobo.deleteMany({ where: { empresaId: this.empresaId, persona } });
+      this.vetor.definirChave(k, null);
+      return { ok: true, removido: true, origem: this.vetor.origemChave(k) };
+    }
+    const fmt = formatoChaveVetor(k, v);
+    if (fmt) throw new BadRequestException(fmt);
+    const outra: ChaveVetor = k === 'VECTORIZER_API_ID' ? 'VECTORIZER_API_SECRET' : 'VECTORIZER_API_ID';
+    const par = await this.prisma.equipeRobo.findUnique({ where: { empresaId_persona: { empresaId: this.empresaId, persona: PREFIXO_CHAVE + outra } } });
+    let valorOutra = '';
+    if (par) { try { valorOutra = decifrar(par.tokenCifrado); } catch { /* cole de novo */ } }
+    valorOutra = valorOutra || (this.config.get<string>(outra) || '').trim();
+    let testado = false;
+    if (valorOutra) {
+      const [id, secret] = k === 'VECTORIZER_API_ID' ? [v, valorOutra] : [valorOutra, v];
+      try { await this.vetor.testar(id, secret); testado = true; } catch (e) { throw new BadRequestException((e as Error).message); }
+    }
+    await this.prisma.equipeRobo.upsert({
+      where: { empresaId_persona: { empresaId: this.empresaId, persona } },
+      create: { empresaId: this.empresaId, persona, tokenCifrado: cifrar(v), atualizadoPor: user.usuario },
+      update: { tokenCifrado: cifrar(v), atualizadoPor: user.usuario },
+    });
+    this.vetor.definirChave(k, v);
+    return { ok: true, origem: 'erp', testado, pronto: this.vetor.pronto };
+  }
+
   private urlPublica(): string {
     return (this.config.get<string>('EQUIPE_URL_PUBLICA') || this.config.get<string>('RENDER_EXTERNAL_URL') || '').replace(/\/+$/, '');
   }
@@ -281,6 +328,8 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
       vozOuvir: this.voz.ouvinte,
       vozFalar: this.voz.locutor,
       chavesVoz: Object.fromEntries(CHAVES_VOZ.map((k) => [k, this.voz.origemChave(k)])),
+      chavesVetor: Object.fromEntries(CHAVES_VETOR.map((k) => [k, this.vetor.origemChave(k)])),
+      vetorPronto: this.vetor.pronto,
       modelo: this.model,
       agentes: ORDEM_PERSONAS.map((id) => ({
         id, nome: PERSONAS[id].nome, apelido: PERSONAS[id].apelido, cargo: PERSONAS[id].cargo,
@@ -813,6 +862,7 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
   /** Ciclo de ferramentas do Claude para um agente. Devolve o texto final. */
   async rodarAgente(ctx: Contexto, entrada: string, anexos: AnexoIn[] = []): Promise<string> {
     if (!this.client) return 'IA sem chave configurada.';
+    ctx.anexos = anexos;
     const ferramentas = this.ferramentasDo(ctx);
     const blocos = anexos.length ? await this.agente.blocosAnexos(anexos) : [];
     const messages: Anthropic.MessageParam[] = [
@@ -888,10 +938,10 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
   }
 
   /** Arquivo (PDF) mandado por um agente ao chat. */
-  async enviarArquivo(persona: PersonaId, chatId: string, arquivo: Buffer, nome: string, legenda?: string) {
+  async enviarArquivo(persona: PersonaId, chatId: string, arquivo: Buffer, nome: string, legenda?: string, mime = 'application/pdf') {
     const f = this.falaPor(persona);
     if (!f) throw new Error('robô da equipe não configurado');
-    await f.bot.enviarArquivo(chatId, arquivo, nome, 'application/pdf', legenda ? (f.prefixo + legenda).slice(0, 1000) : undefined);
+    await f.bot.enviarArquivo(chatId, arquivo, nome, mime, legenda ? (f.prefixo + legenda).slice(0, 1000) : undefined);
   }
 
   /** Chat privado (Telegram) de um login vinculado, ou null. */
@@ -1002,6 +1052,47 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
           },
         },
       );
+    }
+    if (ctx.persona === 'engenharia') {
+      lista.push({
+        areas: sempre,
+        def: {
+          name: 'vetorizar_imagem',
+          description: 'Vetoriza um logo/desenho que veio como FOTO ou ARQUIVO junto com este pedido (Vectorizer.AI, conta da HC) e MANDA AQUI no chat o arquivo vetorizado. Use quando pedirem para vetorizar, passar para vetor, SVG, PDF, EPS, DXF ou "arquivo para bordado/silk". ' +
+            'Gasta 1 crédito por imagem (+0,1 por formato extra): rode uma vez por imagem pedida, sem repetir. Sem imagem no pedido, peça para mandar. ' +
+            'Foto do Telegram vem comprimida: se o resultado for para produção, sugira mandar a imagem como ARQUIVO (documento) para sair melhor. Depois diga em uma frase o que foi enviado.',
+          input_schema: { type: 'object', properties: {
+            formatos: { type: 'array', items: { type: 'string', enum: [...FORMATOS_VETOR] }, description: 'Formatos de saída. Padrão: svg e pdf. Só peça outros se a pessoa pedir (eps, dxf, png).' },
+            imagem: { type: 'integer', description: 'Qual imagem vetorizar (1 = a primeira). Omitido: todas as imagens do pedido (até 4).' },
+          } },
+        },
+        run: async (_e, input) => {
+          if (!this.vetor.pronto) return { erro: 'O Vectorizer.AI ainda não está ligado: o administrador precisa colar o API Id e o API Secret na tela Equipe virtual.' };
+          const imagens = (ctx.anexos ?? []).filter((a) => /^image\//i.test(a.mediaType) || /\.(png|jpe?g|gif|bmp|webp|tiff?)$/i.test(a.nome));
+          if (!imagens.length) return { erro: 'Nenhuma imagem veio junto com este pedido. Peça para mandar o logo (de preferência como arquivo).' };
+          const n = Number(input.imagem);
+          const escolhidas = n >= 1 && n <= imagens.length ? [imagens[n - 1]] : imagens.slice(0, 4);
+          const pedidos = (Array.isArray(input.formatos) ? input.formatos.map((x) => String(x).toLowerCase()) : [])
+            .filter((x): x is FormatoVetor => (FORMATOS_VETOR as readonly string[]).includes(x));
+          const formatos: FormatoVetor[] = pedidos.length ? pedidos : ['svg', 'pdf'];
+          const enviados: string[] = [];
+          let gastos = 0;
+          for (const [i, img] of escolhidas.entries()) {
+            const base = (img.nome || 'logo').replace(/\.[^.]+$/, '').replace(/[^\w-]+/g, '_').slice(0, 40) || 'logo';
+            const { arquivos, creditosGastos } = await this.vetor.vetorizar(Buffer.from(img.data, 'base64'), img.nome, img.mediaType, formatos);
+            gastos += creditosGastos;
+            for (const a of arquivos) {
+              const nome = `${base}${escolhidas.length > 1 ? `-${i + 1}` : ''}-vetor.${a.formato}`;
+              await this.enviarArquivo('engenharia', ctx.chatId, a.arquivo, nome, undefined, mimeVetor(a.formato));
+              enviados.push(nome);
+            }
+          }
+          ctx.registro.push(`🖋️ vetorizado: ${enviados.join(', ')}`);
+          let restantes: number | null = null;
+          try { restantes = await this.vetor.creditos(); } catch { /* só informativo */ }
+          return { ok: true, enviados, creditosGastos: Math.round(gastos * 1000) / 1000, creditosRestantes: restantes, obs: 'Os arquivos JÁ foram enviados no chat. Responda em uma frase; não repita os nomes um por um.' };
+        },
+      });
     }
     if (ctx.persona === 'qualidade') {
       lista.push(

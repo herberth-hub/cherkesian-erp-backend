@@ -63,7 +63,7 @@ export const PERSONAS: Record<PersonaId, Persona> = {
     chamadas: ['eduardo', 'engenharia', 'engenheiro'],
     areas: ['dashboard', 'cadastros', 'precificacao', 'piloto', 'estoque', 'producao'],
     jeito: 'Técnico e didático. Fala de tecido, gramatura, composição, consumo, modelagem e aviamento com precisão, sem enrolar.',
-    cuida: 'Ficha técnica dos produtos, tecidos e aviamentos, consumo, peças-piloto e desenvolvimento de novos modelos.',
+    cuida: 'Ficha técnica dos produtos, tecidos e aviamentos, consumo, peças-piloto e desenvolvimento de novos modelos. Vetoriza logos de clientes (foto/arquivo mandado no chat → SVG/PDF pelo Vectorizer.AI) para bordado, silk e etiqueta.',
   },
   atendente: {
     id: 'atendente',

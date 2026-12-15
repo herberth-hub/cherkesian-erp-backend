@@ -17893,6 +17893,14 @@ async function viewEquipe(c){
     </div>`:'';
   c.innerHTML = toolbar('Equipe virtual','','','')
     + `<div class="muted" style="font-size:12.5px;margin:-4px 0 12px">Assistentes de IA ligados ao ERP, trabalhando no grupo do Telegram. Fale com eles pelo nome: <i>"Paty, como está o PV116?"</i>. Eles fazem por você só o que o seu login faz no ERP.</div>
+      <div style="border:1px solid #e3e3e3;border-radius:10px;padding:8px 12px;margin-bottom:10px"><div style="font-weight:700;font-size:13px;margin:2px 0 4px">🖋️ Vetorizar logos (Eduardo · Vectorizer.AI) ${st.vetorPronto?'<span style="color:#2e7d32;font-weight:400;font-size:11.5px">✅ ligado</span>':''}</div>
+        <div class="muted" style="font-size:11.5px;margin-bottom:4px">Mande o logo ao Eduardo no Telegram ("Eduardo, vetoriza") e ele devolve SVG + PDF. 1 crédito da API por imagem. Chaves em vectorizer.ai › Conta › API Keys (plano de API).</div>
+        ${[["VECTORIZER_API_ID","API Id"],["VECTORIZER_API_SECRET","API Secret"]].map(([k,lbl])=>{ const o=(st.chavesVetor||{})[k];
+        return `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:6px 0">
+        <div style="min-width:170px"><b>${lbl}</b> <span class="muted" style="font-size:11.5px">${o?('✅ guardado'+(o==='env'?' · Render':'')):'falta'}</span></div>
+        <input type="password" id="eq_vt_${k}" placeholder="cole aqui" autocomplete="off" style="flex:1;min-width:200px">
+        <button class="btn-sm" onclick="APP.eqSalvarChaveVetor('${k}')">Salvar</button>${o==='erp'?`<button class="btn-sm" title="Apagar a chave guardada no ERP" onclick="APP.eqSalvarChaveVetor('${k}',true)">Remover</button>`:''}
+      </div>`; }).join('')}<div id="eq_vt_msg" style="font-size:12px;margin-top:4px"></div></div>
       <div class="cards">${agentes}</div>
       <div class="sect"><h3>Seu Telegram</h3>${meu}
         <div style="margin-top:10px"><button class="btn-primary" onclick="APP.eqCodigo()">🔑 Gerar código de vínculo</button></div>
@@ -17974,6 +17982,19 @@ async function eqSalvarChaveVoz(nome, remover){
   if(remover&&!confirm('Remover esta chave de voz guardada no ERP?')) return;
   if(msg) msg.textContent=remover?'removendo…':'testando a chave…';
   try{
+async function eqSalvarChaveVetor(nome, remover){
+  const inp=$('eq_vt_'+nome), msg=$('eq_vt_msg');
+  const valor=remover?'':String(inp&&inp.value||'').trim();
+  if(!remover&&!valor){ toast('Cole a chave primeiro.','err'); return; }
+  if(remover&&!confirm('Remover esta chave do Vectorizer.AI guardada no ERP?')) return;
+  if(msg) msg.textContent=remover?'removendo…':'conferindo…';
+  try{
+    const r=await api('/equipe/vetor-chave',{method:'POST',body:{nome,valor}});
+    if(inp) inp.value='';
+    toast(remover?'Chave removida.':(r&&r.pronto?(r.testado?'Pronto: chaves conferidas no Vectorizer.AI — o Eduardo já vetoriza.':'Pronto: o Eduardo já vetoriza.'):'Guardada. Cole a outra chave para ligar.'),'ok');
+    loadRoute();
+  }catch(e){ if(msg) msg.innerHTML='<span style="color:#c14a34">'+esc(e.message)+'</span>'; }
+}
     await api('/equipe/voz-chave',{method:'POST',body:{nome,valor}});
     if(inp) inp.value='';
     toast(remover?'Chave removida.':(nome==='GROQ_API_KEY'?'Pronto: a equipe já ouve áudio.':nome==='OPENAI_API_KEY'?'Pronto: chave da OpenAI ligada (voz da equipe e Mockup com IA).':'Pronto: a equipe já responde falando.'),'ok');
@@ -20489,7 +20510,7 @@ async function anomAnexo(ev,id,eventoId){
 }
 
 // ---------- API pública p/ onclick ----------
-window.APP = { eqCodigo, eqConfigurar, eqSalvarToken, eqSalvarChaveVoz, eqEmailCredencial, eqEmailConectar, eqEmailDesconectar, tecAplicarSugestao, tecManual,
+window.APP = { eqCodigo, eqConfigurar, eqSalvarToken, eqSalvarChaveVoz, eqSalvarChaveVetor, eqEmailCredencial, eqEmailConectar, eqEmailDesconectar, tecAplicarSugestao, tecManual,
   pcAba, pcAbrir, pcSoGrupos, pcAplicar, pcPeriodoRapido, pcCsv, pcBusca, pcFormConta, pcSalvarConta, pcExcluirConta, pcFiltroCat, pcVincOpcoes, pcFormVinculo, pcSalvarVinculo, pcConfirmar, pcConfirmarTodas, pcDesvincular,
   mkBaseUpload, mkBaseCarregar, mkPintarBase, mkBaseDesenhar, mkConta, mkCanvasPick, mkParteSet, mkParteDel, mkParteReset, mkPartesUI, mkSalvarBase,
   login(){ doLogin(val('l_user'), $('l_pass').value); },

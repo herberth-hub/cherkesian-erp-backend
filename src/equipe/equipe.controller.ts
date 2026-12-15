@@ -59,6 +59,14 @@ export class EquipeController {
     return this.equipe.salvarChaveVoz(user, String(body?.nome ?? ''), String(body?.valor ?? ''));
   }
 
+  /** API Id / API Secret do Vectorizer.AI (Eduardo vetoriza logos). Vazio remove. */
+  @Post('vetor-chave')
+  @HttpCode(HttpStatus.OK)
+  vetorChave(@CurrentUser() user: AuthUser, @Body() body: { nome?: string; valor?: string }) {
+    if (user.acesso !== 'total') throw new ForbiddenException('Só o administrador configura o Vectorizer.AI.');
+    return this.equipe.salvarChaveVetor(user, String(body?.nome ?? ''), String(body?.valor ?? ''));
+  }
+
   /** Aviso externo (ex.: Claude Code esperando aprovação): o Ricardo manda no seu privado. Só administrador. */
   @Post('aviso')
   @HttpCode(HttpStatus.OK)
