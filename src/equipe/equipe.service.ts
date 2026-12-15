@@ -1,6 +1,7 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { randomInt } from 'crypto';
-import { BadRequestException, Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, OnModuleDestroy, OnModuleInit, Optional } from '@nestjs/common';
+import { MockupIaService } from '../engenharia/mockup-ia.service';
 import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuthUser } from '../auth/auth.types';
@@ -106,6 +107,7 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
     private readonly whatsapp: WhatsappService,
     private readonly fiscal: FiscalEquipeService,
     private readonly auditoria: AuditoriaEquipeService,
+    @Optional() private readonly mockup?: MockupIaService,
   ) {
     for (const id of ORDEM_PERSONAS) {
       const tk = this.config.get<string>(PERSONAS[id].envToken);
@@ -1091,6 +1093,33 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
           let restantes: number | null = null;
           try { restantes = await this.vetor.creditos(); } catch { /* só informativo */ }
           return { ok: true, enviados, creditosGastos: Math.round(gastos * 1000) / 1000, creditosRestantes: restantes, obs: 'Os arquivos JÁ foram enviados no chat. Responda em uma frase; não repita os nomes um por um.' };
+        },
+      });
+      lista.push({
+        areas: sempre,
+        def: {
+          name: 'gerar_mockup',
+          description: 'Gera o MOCKUP da peça (ChatGPT Images / OpenAI) a partir das fotos, desenhos ou croquis que vieram junto com este pedido e MANDA AQUI no chat. PADRÃO FIXO da casa, sempre os 3: FRENTE, COSTAS e um CONJUNTO com frente e costas lado a lado. ' +
+            'Use sempre que pedirem mockup, montagem, foto de catálogo ou "como vai ficar" da peça. Sem imagem no pedido, peça para mandar. Logo junto (PNG) entra como referência e é reproduzido como está. ' +
+            'Leva 1–3 minutos e custa 3 gerações na OpenAI: rode UMA vez por peça. Depois diga em uma frase o que foi enviado.',
+          input_schema: { type: 'object', properties: {
+            instrucoes: { type: 'string', description: 'O que a pessoa pediu de específico (cor, posição do bordado, manga longa…), em português. Vazio se não pediu nada.' },
+          } },
+        },
+        run: async (_e, input) => {
+          if (!this.mockup) return { erro: 'Mockup com IA indisponível neste servidor.' };
+          const imagens = (ctx.anexos ?? []).filter((a) => /^image\/(png|jpe?g|webp)$/i.test(a.mediaType));
+          if (!imagens.length) return { erro: 'Nenhuma foto da peça (PNG/JPG/WEBP) veio junto com este pedido. Peça para mandar.' };
+          await this.postar('engenharia', ctx.chatId, 'Gerando o mockup (frente, costas e conjunto). Leva uns minutos…');
+          const saida = await this.mockup.gerarDeReferencias(Number(ctx.user.sub), imagens.map((a) => ({ tipo: a.mediaType, bytes: Buffer.from(a.data, 'base64'), nome: a.nome.replace(/\.[^.]+$/, '') })), String(input.instrucoes ?? ''));
+          const nomes: string[] = [];
+          for (const s of saida) {
+            const nome = `mockup-${s.vista}.png`;
+            await this.enviarArquivo('engenharia', ctx.chatId, s.png, nome, s.vista === 'conjunto' ? 'Frente e costas' : s.vista === 'costas' ? 'Costas' : 'Frente', 'image/png');
+            nomes.push(nome);
+          }
+          ctx.registro.push(`👕 mockup gerado: ${nomes.join(', ')}`);
+          return { ok: true, enviados: nomes, obs: 'As 3 imagens JÁ foram enviadas no chat. Responda em uma frase; se algo não bater com a peça, a pessoa pede ajuste e você gera de novo com instrucoes.' };
         },
       });
     }

@@ -11,9 +11,10 @@ import { EquipeService } from './equipe.service';
 import { EmailEquipeService } from './email/email-equipe.service';
 import { DocumentosModule } from '../documentos/documentos.module';
 import { FinanceiroModule } from '../financeiro/financeiro.module';
+import { EngenhariaModule } from '../engenharia/engenharia.module';
 
 @Module({
-  imports: [AgenteModule, ExpedicoesModule, WhatsappModule, NfeModule, EmbalagensModule, DocumentosModule, FinanceiroModule],
+  imports: [AgenteModule, ExpedicoesModule, WhatsappModule, NfeModule, EmbalagensModule, DocumentosModule, FinanceiroModule, EngenhariaModule],
   controllers: [EquipeController],
   providers: [EquipeService, FiscalEquipeService, AuditoriaEquipeService, EmailEquipeService],
 })

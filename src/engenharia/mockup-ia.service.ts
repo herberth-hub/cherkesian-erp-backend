@@ -174,6 +174,48 @@ export class MockupIaService {
     };
   }
 
+  /**
+   * Mockup a partir só das imagens mandadas (Eduardo no Telegram, 15/12/2026).
+   * Padrão do Herberth: FRENTE e COSTAS separadas + 1 CONJUNTO frente e costas
+   * lado a lado. Sem ficha de produto: a peça é a das fotos, nada inventado.
+   */
+  static promptReferencias(vista: Vista | 'conjunto', instrucoes: string): string {
+    const linhas = [
+      'Photorealistic e-commerce product mockup of a professional work uniform garment, for a B2B uniform catalog.',
+      'The garment is the one shown in the attached reference images (photos, sketches or flat drawings sent by the team). They are the source of truth: keep exactly the same cut, panels, colors, color blocking, collar, pockets, closures, trims, logo artwork and logo placement. Logos must be reproduced exactly, not redrawn or invented; do not add logos, text or details that are not in the references.',
+      vista === 'conjunto'
+        ? 'Show the FRONT view and the BACK view of the same garment side by side in one image (front on the left, back on the right), same scale, aligned, with even spacing.'
+        : vista === 'costas'
+          ? 'Show only the BACK view of the garment. If the references do not show the back, make a plain, coherent back with the same fabric, color and construction, without inventing logos or prints.'
+          : 'Show only the FRONT view of the garment.',
+      'Ghost-mannequin / invisible-mannequin style, garment centered and fully visible, on a plain light gray seamless studio background, soft even lighting, sharp details on seams, collar, cuffs, pockets and closures. No person, no hanger, no props, no watermark, no added text.',
+    ];
+    if (instrucoes) linhas.push(`Additional instructions from the team (Portuguese, follow them): ${instrucoes}`);
+    return linhas.join('\n');
+  }
+
+  /** Gera frente, costas e conjunto (nessa ordem) a partir das imagens. 3 gerações. */
+  async gerarDeReferencias(usuarioId: number, imagens: Array<{ tipo: string; bytes: Buffer; nome: string }>, instrucoes = '') {
+    if (!this.chave) {
+      throw new ServiceUnavailableException('Mockup com IA ainda não configurado: falta a chave da OpenAI — o administrador cola em Equipe virtual › Voz da equipe.');
+    }
+    const refs: Imagem[] = imagens
+      .map((i) => ({ ...i, tipo: i.tipo.toLowerCase() === 'image/jpg' ? 'image/jpeg' : i.tipo.toLowerCase() }))
+      .filter((i) => TIPOS_OK.includes(i.tipo) && i.bytes.length <= MAX_BYTES_REF)
+      .slice(0, MAX_REFS);
+    if (!refs.length) throw new BadRequestException('Mande a foto da peça em PNG, JPG ou WEBP (até 8 MB).');
+    const instr = String(instrucoes || '').trim().slice(0, 1500);
+    const saida: Array<{ vista: Vista | 'conjunto'; png: Buffer }> = [];
+    for (const vista of ['frente', 'costas', 'conjunto'] as const) {
+      this.conferirLimite(usuarioId);
+      const t0 = Date.now();
+      const b64 = await this.chamarEdicao(MockupIaService.promptReferencias(vista, instr), refs, vista === 'conjunto' ? '1536x1024' : undefined);
+      this.log.log(`mockup IA (equipe): ${vista} · ${refs.length} ref · ${this.modelo}/${this.qualidade} · ${Math.round((Date.now() - t0) / 1000)}s · usuário ${usuarioId}`);
+      saida.push({ vista, png: Buffer.from(b64, 'base64') });
+    }
+    return saida;
+  }
+
   private async chamarGeracao(prompt: string): Promise<string> {
     const r = await fetch('https://api.openai.com/v1/images/generations', {
       method: 'POST',
@@ -184,12 +226,12 @@ export class MockupIaService {
     return this.lerResposta(r);
   }
 
-  private async chamarEdicao(prompt: string, refs: Imagem[]): Promise<string> {
+  private async chamarEdicao(prompt: string, refs: Imagem[], tamanho?: string): Promise<string> {
     const fd = new FormData();
     fd.append('model', this.modelo);
     fd.append('prompt', prompt);
     fd.append('n', '1');
-    fd.append('size', this.tamanho);
+    fd.append('size', tamanho || this.tamanho);
     fd.append('quality', this.qualidade);
     const ext: Record<string, string> = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp' };
     for (const img of refs) {
