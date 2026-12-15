@@ -31,6 +31,8 @@ export interface AnexoIn {
   data: string; // base64 (sem o prefixo data:)
 }
 
+import { slidesDoPptx } from '../equipe/arquivo-modelo';
+
 const IMAGENS_SUPORTADAS = ['image/jpeg', 'image/png', 'image/gif', 'image/webp'];
 
 /** Proposta de ação registrada durante a conversa, aguardando confirmação do usuário. */
@@ -192,6 +194,11 @@ export class AgenteService {
         } else if (mt.includes('spreadsheet') || mt.includes('excel') || /\.xlsx?$/i.test(nome)) {
           const txt = await this.excelParaTexto(data);
           blocks.push({ type: 'text', text: `Conteúdo da planilha "${nome}" (separado por ;):\n${txt}` });
+        } else if (/presentationml|powerpoint/.test(mt) || /\.pptx$/i.test(nome)) {
+          // PowerPoint é um zip: lido como texto virava lixo binário. Sai o texto
+          // de cada slide e quantas imagens ele tem (o print sai por print_do_arquivo).
+          const slides = await slidesDoPptx(Buffer.from(data, 'base64'));
+          blocks.push({ type: 'text', text: `PowerPoint "${nome}" (${slides.length} slides):\n${slides.map((x) => `Slide ${x.numero}: ${x.texto || '(sem texto)'} · ${x.imagens.length} imagem(ns)`).join('\n')}` });
         } else if (mt.startsWith('text/') || /\.(csv|txt|tsv)$/i.test(nome)) {
           const txt = Buffer.from(data, 'base64').toString('utf8').slice(0, 60000);
           blocks.push({ type: 'text', text: `Conteúdo do arquivo "${nome}":\n${txt}` });

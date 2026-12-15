@@ -3,6 +3,7 @@ import { randomInt } from 'crypto';
 import { BadRequestException, Injectable, Logger, OnModuleDestroy, OnModuleInit, Optional } from '@nestjs/common';
 import { MockupIaService } from '../engenharia/mockup-ia.service';
 import { NfEntradaEquipeService } from './nf-entrada.service';
+import { Recorte, abrirModelo, printModelo, tipoModelo } from './arquivo-modelo';
 import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuthUser } from '../auth/auth.types';
@@ -21,6 +22,14 @@ import { CHAVES_VETOR, ChaveVetor, FORMATOS_VETOR, FormatoVetor, Vetorizador, fo
 
 /** Linha da tabela EquipeRobo que guarda uma chave de voz, e não um robô. */
 const PREFIXO_CHAVE = 'chave:';
+
+/** Recorte do print, em % da página (Eduardo enquadra só a peça). */
+const RECORTE_SCHEMA = {
+  type: 'object',
+  description: 'Só a parte da página onde está a peça, em % (0–100) a partir do canto de cima à esquerda. Omitido = página inteira.',
+  properties: { x: { type: 'number' }, y: { type: 'number' }, largura: { type: 'number' }, altura: { type: 'number' } },
+  required: ['x', 'y', 'largura', 'altura'],
+};
 
 /** Ferramentas que nunca rodam num GRUPO: o que aparece ali todo mundo do grupo lê. */
 const SO_NO_PRIVADO = new Set([
@@ -77,6 +86,8 @@ interface Contexto {
 export class EquipeService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(EquipeService.name);
   private readonly bots = new Map<PersonaId, TelegramBot>();
+  /** Último "print" de book/PowerPoint por chat: vira referência do próximo mockup (30 min). */
+  private readonly ultimoPrint = new Map<string, { png: Buffer; nome: string; ate: number }>();
   /** De onde veio o token de cada robô: colado na tela (erp) ou variável do Render (env). */
   private readonly origem = new Map<PersonaId, 'erp' | 'env'>();
   private readonly usernames: Partial<Record<PersonaId, string>> = {};
@@ -983,6 +994,21 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
     return v?.telegramId ?? null;
   }
 
+  /** Print da página/slide do PDF ou PowerPoint do pedido; guarda como referência do mockup. */
+  private async printDoAnexo(ctx: Contexto, pagina: number, recorte: Recorte | undefined, mandar: boolean): Promise<{ erro: string } | { png: Buffer; nome: string; paginas: number }> {
+    const a = (ctx.anexos ?? []).find((x) => tipoModelo(x.nome, x.mediaType));
+    if (!a) return { erro: 'Não veio PDF nem PowerPoint junto com este pedido. Peça para mandar o arquivo (pelo Telegram, até 20 MB).' };
+    try {
+      const { png, paginas } = await printModelo(Buffer.from(a.data, 'base64'), tipoModelo(a.nome, a.mediaType)!, pagina, recorte);
+      const nome = `print-${a.nome.replace(/\.[^.]+$/, '').replace(/[^\w-]+/g, '_').slice(0, 40)}-p${pagina}.png`;
+      this.ultimoPrint.set(ctx.chatId, { png, nome, ate: Date.now() + 30 * 60_000 });
+      if (mandar) await this.enviarArquivo('engenharia', ctx.chatId, png, nome, `Página ${pagina}`, 'image/png');
+      return { png, nome, paginas };
+    } catch (e) {
+      return { erro: (e as Error).message };
+    }
+  }
+
   private ferramentasDaEquipe(ctx: Contexto): Ferramenta[] {
     const lista: Ferramenta[] = [];
     const sempre = ['dashboard'] as Ferramenta['areas'];
@@ -1203,18 +1229,56 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
       lista.push({
         areas: sempre,
         def: {
+          name: 'print_do_arquivo',
+          description: 'Abre o PDF (book, ficha técnica, catálogo) ou PowerPoint que veio junto com o pedido e tira o PRINT da página/slide da peça, recortando só o modelo se a página tiver mais coisa. MANDA o print aqui no chat e ele fica guardado como referência do próximo gerar_mockup. ' +
+            'Sem "pagina": devolve quantas páginas/slides o arquivo tem (e o texto de cada slide no PowerPoint) para você achar a peça — no PDF você também vê as páginas. ' +
+            'Recorte em % da página (0–100, a partir do canto de cima à esquerda): olhe a página e enquadre só a peça com uma folga. Vários modelos: um print por peça.',
+          input_schema: { type: 'object', properties: {
+            pagina: { type: 'integer', description: 'Página do PDF ou slide do PowerPoint (1 = a primeira).' },
+            recorte: RECORTE_SCHEMA,
+          } },
+        },
+        run: async (_e, input) => {
+          if (input.pagina == null) {
+            const a = (ctx.anexos ?? []).find((x) => tipoModelo(x.nome, x.mediaType));
+            if (!a) return { erro: 'Não veio PDF nem PowerPoint junto com este pedido. Peça para mandar o arquivo.' };
+            const info = await abrirModelo(Buffer.from(a.data, 'base64'), tipoModelo(a.nome, a.mediaType)!);
+            return { arquivo: a.nome, ...info, obs: 'Agora chame de novo com a pagina da peça (e o recorte, se precisar).' };
+          }
+          const p = await this.printDoAnexo(ctx, Number(input.pagina), input.recorte as Recorte | undefined, true);
+          if ('erro' in p) return p;
+          return { ok: true, enviado: p.nome, paginas: p.paginas, obs: 'O print JÁ foi enviado no chat e é a referência do próximo gerar_mockup (não precisa repetir a página). Confira se enquadrou a peça certa; se cortou errado, tire de novo com outro recorte.' };
+        },
+      });
+      lista.push({
+        areas: sempre,
+        def: {
           name: 'gerar_mockup',
           description: 'Gera o MOCKUP da peça (ChatGPT Images / OpenAI) a partir das fotos, desenhos ou croquis que vieram junto com este pedido e MANDA AQUI no chat. PADRÃO FIXO da casa, sempre os 3: FRENTE, COSTAS e um CONJUNTO com frente e costas lado a lado. ' +
             'Use sempre que pedirem mockup, montagem, foto de catálogo ou "como vai ficar" da peça. Sem imagem no pedido, peça para mandar. Logo junto (PNG) entra como referência e é reproduzido como está. ' +
             'Leva 1–3 minutos e custa 3 gerações na OpenAI: rode UMA vez por peça. Depois diga em uma frase o que foi enviado.',
           input_schema: { type: 'object', properties: {
             instrucoes: { type: 'string', description: 'O que a pessoa pediu de específico (cor, posição do bordado, manga longa…), em português. Vazio se não pediu nada.' },
+            pagina: { type: 'integer', description: 'Quando a peça está num PDF (book/ficha técnica) ou PowerPoint mandado no chat: a página/slide da peça. O print sai sozinho e vira a referência.' },
+            recorte: RECORTE_SCHEMA,
           } },
         },
         run: async (_e, input) => {
           if (!this.mockup) return { erro: 'Mockup com IA indisponível neste servidor.' };
-          const imagens = (ctx.anexos ?? []).filter((a) => /^image\/(png|jpe?g|webp)$/i.test(a.mediaType));
-          if (!imagens.length) return { erro: 'Nenhuma foto da peça (PNG/JPG/WEBP) veio junto com este pedido. Peça para mandar.' };
+          let imagens = (ctx.anexos ?? []).filter((a) => /^image\/(png|jpe?g|webp)$/i.test(a.mediaType));
+          if (input.pagina != null) {
+            const p = await this.printDoAnexo(ctx, Number(input.pagina), input.recorte as Recorte | undefined, false);
+            if ('erro' in p) return p;
+            imagens = [{ nome: p.nome, mediaType: 'image/png', data: p.png.toString('base64') }];
+          } else if (!imagens.length) {
+            const ult = this.ultimoPrint.get(ctx.chatId);
+            if (ult && ult.ate > Date.now()) imagens = [{ nome: ult.nome, mediaType: 'image/png', data: ult.png.toString('base64') }];
+          }
+          if (!imagens.length) {
+            return (ctx.anexos ?? []).some((a) => tipoModelo(a.nome, a.mediaType))
+              ? { erro: 'A peça está no PDF/PowerPoint: diga a página (pagina) — e o recorte, se a página tiver mais de uma peça.' }
+              : { erro: 'Nenhuma foto da peça (PNG/JPG/WEBP), PDF ou PowerPoint veio junto com este pedido. Peça para mandar.' };
+          }
           await this.postar('engenharia', ctx.chatId, 'Gerando o mockup (frente, costas e conjunto). Leva uns minutos…');
           const saida = await this.mockup.gerarDeReferencias(Number(ctx.user.sub), imagens.map((a) => ({ tipo: a.mediaType, bytes: Buffer.from(a.data, 'base64'), nome: a.nome.replace(/\.[^.]+$/, '') })), String(input.instrucoes ?? ''));
           const nomes: string[] = [];
