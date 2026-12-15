@@ -856,9 +856,33 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
         this.logger.warn(`voz (${persona}): ${(e as Error).message}`); // cai para o texto
       }
     }
-    const partes = partirMensagem(f.prefixo + limpo);
-    for (let i = 0; i < partes.length; i++) await f.bot.enviar(chatId, partes[i], i === 0 ? responderA : undefined);
+    await this.comReserva(persona, f, async (g) => {
+      const partes = partirMensagem(g.prefixo + limpo);
+      for (let i = 0; i < partes.length; i++) await g.bot.enviar(chatId, partes[i], i === 0 ? responderA : undefined);
+    });
     await this.guardar(chatId, PERSONAS[persona].apelido, persona, limpo);
+  }
+
+  /**
+   * O Telegram não deixa um robô PUXAR conversa: até a pessoa apertar "Iniciar"
+   * no privado daquele robô, toda mensagem dele volta "bot can't initiate
+   * conversation" (403). Foi o que fez a Júlia perder 11 pedidos de orçamento
+   * por e-mail em 15/12/2026. Nesse caso a fala sai pelo robô do Ricardo, com o
+   * nome de quem fala e o lembrete do "Iniciar" — o recado chega de qualquer jeito.
+   */
+  private async comReserva(persona: PersonaId, f: { bot: TelegramBot; prefixo: string }, enviar: (g: { bot: TelegramBot; prefixo: string }) => Promise<void>) {
+    try {
+      await enviar(f);
+    } catch (e) {
+      const msg = (e as Error).message;
+      const dir = this.bots.get('diretor');
+      const semConversa = /can't initiate conversation|bot was blocked by the user|chat not found/i.test(msg);
+      if (!semConversa || persona === 'diretor' || !dir || f.bot === dir) throw e;
+      this.logger.warn(`${persona}: sem conversa iniciada no privado — falando pelo robô do Ricardo (${msg.slice(0, 120)})`);
+      const usuario = this.usernames[persona];
+      const lembrete = usuario ? `(aperte Iniciar em @${usuario} para eu falar direto)\n` : '';
+      await enviar({ bot: dir, prefixo: `[${PERSONAS[persona].apelido} · ${PERSONAS[persona].cargo.split(' — ')[0]}] ${lembrete}\n` });
+    }
   }
 
   /** Ciclo de ferramentas do Claude para um agente. Devolve o texto final. */
@@ -943,7 +967,7 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
   async enviarArquivo(persona: PersonaId, chatId: string, arquivo: Buffer, nome: string, legenda?: string, mime = 'application/pdf') {
     const f = this.falaPor(persona);
     if (!f) throw new Error('robô da equipe não configurado');
-    await f.bot.enviarArquivo(chatId, arquivo, nome, mime, legenda ? (f.prefixo + legenda).slice(0, 1000) : undefined);
+    await this.comReserva(persona, f, (g) => g.bot.enviarArquivo(chatId, arquivo, nome, mime, (g.prefixo + (legenda ?? '')).trim().slice(0, 1000) || undefined));
   }
 
   /** Chat privado (Telegram) de um login vinculado, ou null. */

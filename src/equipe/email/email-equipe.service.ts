@@ -245,30 +245,64 @@ export class EmailEquipeService implements OnModuleInit, OnModuleDestroy {
     const token = await this.tokenDe(c);
     const ids = await this.gmail.listar(token, consultaGmail(c.ultimaVarredura, c.filtroPara), MAX_POR_VARREDURA);
     const ja = new Set((await this.prisma.equipeEmailVisto.findMany({ where: { caixaId: c.id, gmailId: { in: ids } }, select: { gmailId: true } })).map((v) => v.gmailId));
-    for (const id of [...ids].reverse()) {
-      if (ja.has(id)) continue;
-      const r = await this.gmail.resumo(token, id);
-      // Marca ANTES de trabalhar: com a chave única, um e-mail nunca é tratado duas vezes.
+    // UMA nova tentativa para o que deu erro nos últimos 2 dias (15/12/2026: 11
+    // pedidos de orçamento ficaram em "erro" porque a Júlia não conseguia avisar
+    // no privado — corrigido o aviso, eles precisam ser tratados). Na 2ª falha
+    // vira "erro_final" e não volta mais.
+    const retentar = await this.prisma.equipeEmailVisto.findMany({ where: { caixaId: c.id, classe: 'erro', criadoEm: { gte: new Date(Date.now() - 2 * 86400_000) } }, orderBy: { id: 'asc' }, take: MAX_POR_VARREDURA, select: { id: true, gmailId: true } });
+    const fila: Array<{ id: string; vistoId?: number }> = [...[...ids].reverse().filter((id) => !ja.has(id)).map((id) => ({ id })), ...retentar.map((v) => ({ id: v.gmailId, vistoId: v.id }))];
+    for (const item of fila) {
+      const id = item.id;
+      // Marca ANTES de trabalhar: com a chave única (ou o "erro" → "processando"
+      // condicional da nova tentativa), um e-mail nunca é tratado duas vezes.
       let visto: { id: number };
-      try {
-        visto = await this.prisma.equipeEmailVisto.create({ data: { caixaId: c.id, gmailId: id, remetente: r.deEmail.slice(0, 200) || null, assunto: r.assunto.slice(0, 300) || null, messageId: r.messageIdHeader.slice(0, 300) || null, recebidoEm: r.data, classe: 'processando' } });
-      } catch {
-        continue;
+      let r: ResumoMensagem;
+      if (item.vistoId) {
+        const pego = await this.prisma.equipeEmailVisto.updateMany({ where: { id: item.vistoId, classe: 'erro' }, data: { classe: 'processando' } });
+        if (!pego.count) continue;
+        visto = { id: item.vistoId };
+        try { r = await this.gmail.resumo(token, id); } catch {
+          await this.prisma.equipeEmailVisto.update({ where: { id: visto.id }, data: { classe: 'erro_final' } });
+          continue;
+        }
+      } else {
+        r = await this.gmail.resumo(token, id);
+        try {
+          visto = await this.prisma.equipeEmailVisto.create({ data: { caixaId: c.id, gmailId: id, remetente: r.deEmail.slice(0, 200) || null, assunto: r.assunto.slice(0, 300) || null, messageId: r.messageIdHeader.slice(0, 300) || null, recebidoEm: r.data, classe: 'processando' } });
+        } catch {
+          continue;
+        }
       }
       let classe = 'outro';
       let avisado: string | null = null;
       try {
         if (r.deEmail === c.email.toLowerCase() || !passaFiltro(c.filtroPara, r)) classe = 'outro';
+        else if (await this.jaTratadoEmOutraCaixa(c, r)) classe = 'duplicado';
         else if (c.persona === 'atendente') ({ classe, avisado } = await this.tratarJulia(c, r, visto.id, token));
         else if (c.persona === 'fiscal') ({ classe, avisado } = await this.tratarBia(c, r, visto.id, token));
       } catch (e) {
-        classe = 'erro';
+        classe = item.vistoId ? 'erro_final' : 'erro';
         ultimoErro = `e-mail de ${(r.data ?? new Date()).toISOString().slice(0, 16)}: ${(e as Error).message.slice(0, 200)}`;
         this.logger.warn(`e-mail (caixa #${c.id}): ${(e as Error).message.slice(0, 200)}`);
       }
       await this.prisma.equipeEmailVisto.update({ where: { id: visto.id }, data: { classe, avisado } });
     }
     return ultimoErro;
+  }
+
+  /**
+   * O mesmo e-mail (mesmo Message-ID) que chega em duas caixas da mesma pessoa —
+   * ex.: cotação da Copa Energia para contato@ E herberth@ — é tratado uma vez só;
+   * senão viram dois orçamentos e dois avisos.
+   */
+  private async jaTratadoEmOutraCaixa(c: Caixa, r: ResumoMensagem): Promise<boolean> {
+    const mid = r.messageIdHeader.slice(0, 300);
+    if (!mid) return false;
+    const outro = await this.prisma.equipeEmailVisto.findFirst({
+      where: { messageId: mid, caixaId: { not: c.id }, classe: { notIn: ['erro', 'erro_final', 'outro', 'duplicado'] } },
+      select: { id: true },
+    });
+    return !!outro;
   }
 
   /** Chamada à IA SEM ferramentas: só lê e devolve texto. Nada aqui executa ação. */

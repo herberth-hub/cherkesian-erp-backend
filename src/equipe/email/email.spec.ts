@@ -104,7 +104,13 @@ function montar(opts: { mensagens: Array<{ r: ResumoMensagem; m: MensagemComplet
   let seq = 100;
   const prisma = {
     equipeEmailVisto: {
-      findMany: jest.fn(async ({ where }: { where: { gmailId: { in: string[] } } }) => db.vistos.filter((v) => where.gmailId.in.includes(v.gmailId as string))),
+      findMany: jest.fn(async ({ where }: { where: { caixaId: number; gmailId?: { in: string[] }; classe?: string } }) => db.vistos.filter((v) => v.caixaId === where.caixaId && (where.gmailId ? where.gmailId.in.includes(v.gmailId as string) : v.classe === where.classe))),
+      findFirst: jest.fn(async ({ where }: { where: { messageId: string; caixaId: { not: number }; classe: { notIn: string[] } } }) => db.vistos.find((v) => v.messageId === where.messageId && v.caixaId !== where.caixaId.not && !where.classe.notIn.includes(v.classe as string)) ?? null),
+      updateMany: jest.fn(async ({ where, data }: { where: { id: number; classe: string }; data: Record<string, unknown> }) => {
+        const v = db.vistos.find((x) => x.id === where.id && x.classe === where.classe);
+        if (v) Object.assign(v, data);
+        return { count: v ? 1 : 0 };
+      }),
       create: jest.fn(async ({ data }: { data: Record<string, unknown> }) => {
         if (db.vistos.some((v) => v.caixaId === data.caixaId && v.gmailId === data.gmailId)) throw new Error('P2002');
         const v = { id: ++seq, ...data }; db.vistos.push(v); return v;
@@ -187,6 +193,40 @@ const resumo = (id: string, de: string, assunto: string): ResumoMensagem => ({
   id, threadId: id, de: `Fulano <${de}>`, deEmail: de, para: 'caixa@hc.com', cc: '', entregueA: '', assunto, data: new Date('2026-12-15T12:00:00Z'), snippet: 'trecho', messageIdHeader: `<${id}@mail>`,
 });
 const completa = (r: ResumoMensagem, texto: string, anexos: AnexoGmail[] = []): MensagemCompleta => ({ ...r, texto, anexos });
+
+describe('e-mail da equipe: erro é tentado de novo UMA vez e duplicado entre caixas não repete', () => {
+  it('e-mail em "erro" volta a ser tratado na varredura seguinte (sem aparecer de novo no Gmail)', async () => {
+    const r = resumo('g9', 'compras@copa.com', 'Solicitação de orçamento');
+    const t = montar({ mensagens: [{ r, m: completa(r, 'Preciso de 100 polos') }], ia: ['{"orcamento": true}'] });
+    t.db.vistos.push({ id: 1, caixaId: 1, gmailId: 'g9', messageId: '<g9@mail>', classe: 'erro' });
+    (t.gmail.listar as jest.Mock).mockResolvedValueOnce([]); // o Gmail não lista de novo (já passou da data)
+    await t.svc.varrerCaixa(t.caixa('atendente'));
+    expect(t.restrito).toHaveBeenCalledTimes(1);
+    expect(t.db.vistos).toHaveLength(1);
+    expect(t.db.vistos[0]).toMatchObject({ id: 1, classe: 'orcamento' });
+  });
+
+  it('falhou de novo → erro_final e não volta mais', async () => {
+    const r = resumo('g9', 'compras@copa.com', 'Solicitação de orçamento');
+    const t = montar({ mensagens: [{ r, m: completa(r, 'Preciso de 100 polos') }], ia: ['{"orcamento": true}', '{"orcamento": true}'] });
+    t.db.vistos.push({ id: 1, caixaId: 1, gmailId: 'g9', messageId: '<g9@mail>', classe: 'erro' });
+    t.restrito.mockRejectedValueOnce(new Error('Telegram sendMessage: Forbidden'));
+    (t.gmail.listar as jest.Mock).mockResolvedValue([]);
+    await t.svc.varrerCaixa(t.caixa('atendente'));
+    expect(t.db.vistos[0]).toMatchObject({ classe: 'erro_final' });
+    await t.svc.varrerCaixa(t.caixa('atendente'));
+    expect(t.restrito).toHaveBeenCalledTimes(1);
+  });
+
+  it('mesmo e-mail já tratado em outra caixa (contato@ e herberth@) → duplicado, sem 2º orçamento', async () => {
+    const r = resumo('g7', 'compras@copa.com', 'Solicitação de orçamento');
+    const t = montar({ mensagens: [{ r, m: completa(r, 'Preciso de 100 polos') }], ia: ['{"orcamento": true}'] });
+    t.db.vistos.push({ id: 1, caixaId: 2, gmailId: 'outro-id', messageId: '<g7@mail>', classe: 'orcamento' });
+    await t.svc.varrerCaixa(t.caixa('atendente'));
+    expect(t.restrito).not.toHaveBeenCalled();
+    expect(t.db.vistos.find((v) => v.caixaId === 1)).toMatchObject({ classe: 'duplicado' });
+  });
+});
 
 describe('e-mail da equipe: Júlia monta o orçamento e só envia com o código do dono', () => {
   it('pedido de orçamento → orçamento montado com ferramentas limitadas, PDF no privado, nada enviado', async () => {
