@@ -26,9 +26,20 @@ import { podeVerCusto } from '../common/rbac/acesso.config';
 export class ProdutosController {
   constructor(private readonly produtosService: ProdutosService) {}
 
+  /**
+   * A LISTA também é do estoque: a "Entrada de estoque" busca o produto pronto
+   * nela. Só com `cadastros`/`vendas`, o login da expedição (estoque+expedição)
+   * levava 403, a tela engolia o erro e mostrava "Nada encontrado" (15/12/2026).
+   * O resto do controller (criar, editar, excluir, custo) continua fechado.
+   */
+  @Areas('cadastros', 'vendas', 'estoque')
   @Get()
-  findAll(@CurrentUser() user: AuthUser) {
-    return this.produtosService.findAll(user.empresaId);
+  async findAll(@CurrentUser() user: AuthUser) {
+    const lista = await this.produtosService.findAll(user.empresaId);
+    // Mesma trava do findOne: o custo da peça é só do dono — não pode vir na
+    // lista para quem abre a tela de estoque ou de vendas.
+    if (podeVerCusto(user)) return lista;
+    return lista.map((p) => ({ ...p, custo: null, custoFaccao: null }));
   }
 
   /**
