@@ -14,7 +14,7 @@ describe('equipe: relatório em PDF no chat', () => {
   it('enviar_pdf manda o arquivo pelo robô do agente', async () => {
     const enviados: Array<{ nome: string; tam: number }> = [];
     const bot = { enviarArquivo: jest.fn(async (_c: unknown, b: Buffer, nome: string) => { enviados.push({ nome, tam: b.length }); }) };
-    const svc = new EquipeService({} as never, { get: () => undefined } as never, {} as never, {} as never, {} as never, {} as never);
+    const svc = new EquipeService({} as never, { get: () => undefined } as never, {} as never, {} as never, {} as never, {} as never, {} as never);
     (svc as unknown as { bots: Map<string, unknown> }).bots.set('diretor', bot);
     const ctx = { persona: 'diretor', user: { usuario: 'admin', acesso: 'total', empresaId: 1, sub: 1 }, chatId: '-100', grupo: true, registro: [] as string[] };
     const lista = (svc as unknown as { ferramentasDaEquipe: (c: unknown) => Array<{ def: { name: string }; run: (e: number, i: Record<string, unknown>) => Promise<Record<string, unknown>> }> }).ferramentasDaEquipe(ctx);

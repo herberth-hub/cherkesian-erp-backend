@@ -4,7 +4,7 @@ import { EquipeService } from './equipe.service';
 describe('equipe: passar_a_palavra não repete quem já foi chamado', () => {
   function ferramenta(jaChamados?: string[]) {
     const config = { get: (k: string) => (k === 'EQUIPE_ROTINAS' ? 'off' : undefined) };
-    const svc = new EquipeService({} as never, config as never, {} as never, {} as never, {} as never, {} as never);
+    const svc = new EquipeService({} as never, config as never, {} as never, {} as never, {} as never, {} as never, {} as never);
     const ctx = { persona: 'diretor', user: { usuario: 'admin', acesso: 'total', empresaId: 1 }, chatId: '-100', grupo: true, registro: [], jaChamados };
     const lista = (svc as unknown as { ferramentasDaEquipe: (c: unknown) => Array<{ def: { name: string }; run: (e: number, i: Record<string, unknown>) => Promise<Record<string, unknown>> }> }).ferramentasDaEquipe(ctx);
     const f = lista.find((x) => x.def.name === 'passar_a_palavra');

@@ -8,9 +8,10 @@ import { AgenteService, AnexoIn, Ferramenta } from '../agente/agente.service';
 import { ExpedicoesService } from '../expedicoes/expedicoes.service';
 import { RespostaWhatsappEquipe, WhatsappService } from '../whatsapp/whatsapp.service';
 import { FiscalEquipeService } from './fiscal.service';
+import { AuditoriaEquipeService } from './auditoria.service';
 import { perfilPodeAcessar, podeVerFinanceiro } from '../common/rbac/acesso.config';
 import { SecaoRelatorio, nomeArquivo, relatorioPdf } from './relatorio-pdf';
-import { ACOES_ERP, ORDEM_PERSONAS, PERSONAS, PersonaId, agoraSP, chamouTodos, partirMensagem, personaChamada, personasChamadas, rotinasDaVez, textoTelegram } from './personas';
+import { ACOES_ERP, COLEGAS, ORDEM_PERSONAS, PERSONAS, PersonaId, agoraSP, chamouTodos, partirMensagem, personaChamada, personasChamadas, rotinasDaVez, textoTelegram } from './personas';
 import { TelegramBot, TgMessage, TgUpdate, segredoWebhook } from './telegram';
 import { CHAVES_VOZ, ChaveVoz, VozEquipe, formatoChaveVoz, testarChaveVoz } from './voz';
 import { cifrar, decifrar, pareceTokenTelegram } from './cofre';
@@ -88,6 +89,7 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
     private readonly expedicoes: ExpedicoesService,
     private readonly whatsapp: WhatsappService,
     private readonly fiscal: FiscalEquipeService,
+    private readonly auditoria: AuditoriaEquipeService,
   ) {
     for (const id of ORDEM_PERSONAS) {
       const tk = this.config.get<string>(PERSONAS[id].envToken);
@@ -836,9 +838,9 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
         areas: sempre,
         def: {
           name: 'delegar',
-          description: 'Delega uma tarefa a um agente da equipe (pcp = Paty, engenharia = Eduardo, atendente = Júlia, fiscal = Bia — nota fiscal). Ele executa em seguida e responde no chat com o resultado. Use para trabalho da área dele ou que leve mais de uma consulta.',
+          description: 'Delega uma tarefa a um agente da equipe (pcp = Paty, engenharia = Eduardo, atendente = Júlia, fiscal = Bia — nota fiscal, qualidade = Helena — auditoria dos pedidos). Ele executa em seguida e responde no chat com o resultado. Use para trabalho da área dele ou que leve mais de uma consulta.',
           input_schema: { type: 'object', properties: {
-            agente: { type: 'string', enum: ['pcp', 'engenharia', 'atendente', 'fiscal'] },
+            agente: { type: 'string', enum: COLEGAS },
             titulo: { type: 'string', description: 'Resumo curto da tarefa.' },
             instrucao: { type: 'string', description: 'O que exatamente fazer, com números de pedido/OP e o que devolver.' },
             prazo: { type: 'string', description: 'AAAA-MM-DD (opcional).' },
@@ -846,7 +848,7 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
         },
         run: async (_e, input) => {
           const agente = String(input.agente) as PersonaId;
-          if (!['pcp', 'engenharia', 'atendente', 'fiscal'].includes(agente)) return { erro: 'Agente inválido.' };
+          if (!COLEGAS.includes(agente)) return { erro: 'Agente inválido.' };
           const t = await this.prisma.equipeTarefa.create({ data: {
             empresaId: this.empresaId, titulo: String(input.titulo).slice(0, 200), descricao: String(input.instrucao).slice(0, 4000), agente,
             criadaPor: 'diretor', solicitanteId: Number(ctx.user.sub), chatId: ctx.chatId, prazo: this.data(input.prazo),
@@ -865,20 +867,20 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
           name: 'passar_a_palavra',
           description: 'Faz colegas da equipe falarem AGORA no grupo, um depois do outro, logo após a sua resposta (ex.: se apresentar, dar status rápido da área). Use em vez de marcar @ — robôs não leem mensagens de outros robôs.',
           input_schema: { type: 'object', properties: {
-            agentes: { type: 'array', items: { type: 'string', enum: ['pcp', 'engenharia', 'atendente', 'fiscal'] }, description: 'Quem fala, na ordem.' },
+            agentes: { type: 'array', items: { type: 'string', enum: COLEGAS }, description: 'Quem fala, na ordem.' },
             pedido: { type: 'string', description: 'O que cada um deve dizer/responder.' },
             em_audio: { type: 'boolean', description: 'true = respondem em nota de voz (quando pediram áudio ou a conversa é por voz).' },
           }, required: ['agentes', 'pedido'] },
         },
         run: async (_e, input) => {
           const quem = (Array.isArray(input.agentes) ? input.agentes : []).map(String)
-            .filter((a, i, l): a is PersonaId => ['pcp', 'engenharia', 'atendente', 'fiscal'].includes(a) && l.indexOf(a) === i);
+            .filter((a, i, l): a is PersonaId => (COLEGAS as string[]).includes(a) && l.indexOf(a) === i);
           // "Todos on-line?" já chama a equipe inteira: passar a palavra de novo
           // fazia cada um responder duas vezes.
           const jaVao = quem.filter((a) => ctx.jaChamados?.includes(a));
           const faltam = quem.filter((a) => !jaVao.includes(a));
           if (!faltam.length && jaVao.length) return { ok: true, aviso: `${jaVao.map((a) => PERSONAS[a].apelido).join(', ')} já foram chamados nesta mensagem e vão responder por conta própria. Não precisa passar a palavra nem anunciar.` };
-          if (!quem.length) return { erro: 'Diga quem fala: pcp, engenharia, atendente ou fiscal.' };
+          if (!quem.length) return { erro: `Diga quem fala: ${COLEGAS.join(', ')}.` };
           quem.splice(0, quem.length, ...faltam);
           const pedido = String(input.pedido ?? '').slice(0, 1500);
           const audio = input.em_audio === undefined ? ctx.porVoz : !!input.em_audio;
@@ -931,6 +933,32 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
         },
       );
     }
+    if (ctx.persona === 'qualidade') {
+      lista.push(
+        {
+          areas: sempre,
+          def: {
+            name: 'auditar_pedido',
+            description: 'Audita UM pedido etapa por etapa pelas regras fixas da auditoria (comercial, piloto, produção, expedição, nota, reclamação) e devolve os achados com severidade (critico/alerta/info) e gate (G1–G8). Os achados vêm das regras, não de você: explique-os, não invente outros.',
+            input_schema: { type: 'object', properties: { pedido: { type: 'string', description: 'PV116 ou 116.' } }, required: ['pedido'] },
+          },
+          run: async (empresaId, input) => this.auditoria.pedido(empresaId, String(input.pedido ?? '')),
+        },
+        {
+          areas: sempre,
+          def: {
+            name: 'auditoria_geral',
+            description: 'Audita todos os pedidos em andamento e os concluídos recentes. Devolve totais por severidade e por regra e a lista de achados (críticos primeiro). Padrão: críticos + alertas dos últimos 60 dias.',
+            input_schema: { type: 'object', properties: {
+              dias: { type: 'integer', description: 'Janela dos concluídos (7–365, padrão 60).' },
+              severidade: { type: 'string', enum: ['critico', 'alerta', 'info'], description: 'Só esta severidade (opcional).' },
+              limite: { type: 'integer', description: 'Máximo de achados na lista (padrão 40).' },
+            } },
+          },
+          run: async (empresaId, input) => this.auditoria.geral(empresaId, { dias: Number(input.dias) || undefined, severidade: input.severidade ? String(input.severidade) : undefined, limite: Number(input.limite) || undefined }),
+        },
+      );
+    }
     lista.push({
       areas: sempre,
       def: {
@@ -964,7 +992,7 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
         return { ok: true, enviado: nomeArquivo(titulo), paginas_kb: Math.round(pdf.length / 1024), obs: 'O PDF já está no chat. Não repita o conteúdo; diga só em uma frase o que mandou.' };
       },
     });
-    lista.push({
+    if (ctx.persona !== 'qualidade') lista.push({
       areas: sempre,
       def: {
         name: 'enviar_whatsapp',
@@ -1177,6 +1205,9 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
       ctx.persona === 'fiscal'
         ? '- NF-e de venda de expedição: use preparar_nf; quem confirma é uma pessoa, escrevendo "EMITIR NF <código>". Cancelar nota, carta de correção, NF avulsa, remessa e devolução você ainda não faz: diga que é pelo ERP › Notas fiscais. Pagar, mexer em banco e apagar coisas também não.'
         : '- Nota fiscal de venda de expedição quem emite é a Bia (fiscal)' + (ctx.persona === 'diretor' ? ': use delegar com agente fiscal.' : ': diga para chamar a Bia.') + ' O que não tem ferramenta (cancelar nota, pagar, mexer em banco, apagar coisas) você não faz: diga que ainda não tem acesso e quem deve fazer.',
+      ctx.persona === 'qualidade'
+        ? '- AUDITORIA: os achados vêm SÓ de auditar_pedido/auditoria_geral (regras fixas). Você explica o fato, a evidência que falta e o risco, e sugere o que fazer. Você NÃO aprova, NÃO bloqueia, NÃO altera nada no ERP e NUNCA diz que algo está "conforme", "aprovado" ou "certificado" — sem achado quer dizer só que as checagens automáticas não acharam nada. Decisão e assinatura são do Herberth.'
+        : '',
       '- Cobrança de funcionário: só com pendência concreta (o quê, de qual pedido/OP/OC, até quando). Firme e educado, sem expor a pessoa.',
       ctx.persona === 'diretor' ? '- Como diretor: consultas rápidas você mesmo responde; trabalho da área de um colega, use delegar. Não diga "vou fazer" sem fazer ou delegar na mesma resposta.' : '- Se o pedido for claramente de outra área, faça o que estiver ao seu alcance e diga quem da equipe cuida do resto.',
       '',

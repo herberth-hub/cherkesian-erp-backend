@@ -17,7 +17,7 @@ describe('equipe: um robô por agente', () => {
       },
     };
     const config = { get: (k: string) => ({ RENDER_EXTERNAL_URL: 'https://erp.exemplo', EQUIPE_ROTINAS: 'off' } as Record<string, string>)[k] };
-    const svc = new EquipeService(prisma as never, config as never, {} as never, {} as never, {} as never, {} as never);
+    const svc = new EquipeService(prisma as never, config as never, {} as never, {} as never, {} as never, {} as never, {} as never);
     return { svc, apagados, prisma };
   }
 

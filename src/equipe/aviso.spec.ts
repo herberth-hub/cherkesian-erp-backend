@@ -19,7 +19,7 @@ describe('equipe: aviso externo no privado', () => {
       equipeMensagem: { create: jest.fn(async () => ({})) },
     };
     const config = { get: (k: string) => ({ EQUIPE_ROTINAS: 'off' } as Record<string, string>)[k] };
-    const svc = new EquipeService(prisma as never, config as never, {} as never, {} as never, {} as never, {} as never);
+    const svc = new EquipeService(prisma as never, config as never, {} as never, {} as never, {} as never, {} as never, {} as never);
     if (comRobo) ((svc as unknown as Record<string, unknown>).bots as Map<string, unknown>).set('diretor', bot);
     return { svc, enviados, prisma };
   }

@@ -42,9 +42,13 @@ export const VOZES: Record<PersonaId, { openai: string; jeito: string; google: {
     openai: 'sage', google: { nome: 'pt-BR-Neural2-A', tom: -1, ritmo: 0.98 },
     jeito: 'Mulher, analista fiscal. Português do Brasil. Tom calmo, preciso e seguro, pronúncia clara de números.',
   },
+  qualidade: {
+    openai: 'nova', google: { nome: 'pt-BR-Neural2-C', tom: -2, ritmo: 0.96 },
+    jeito: 'Mulher, auditora da qualidade. Português do Brasil. Tom sereno, imparcial e firme, pronúncia clara de números de pedido.',
+  },
 };
 
-const PROMPT_OUVIR = 'Conversa de fábrica de uniformes: pedido PV, OP, OC, expedição, PCP, malha, tecido, polo, calça, grade P M G GG, Paty, Ricardo, Eduardo, Júlia.';
+const PROMPT_OUVIR = 'Conversa de fábrica de uniformes: pedido PV, OP, OC, expedição, PCP, malha, tecido, polo, calça, grade P M G GG, Paty, Ricardo, Eduardo, Júlia, Bia, Helena, auditoria.';
 
 /** Texto da fala: sem marcadores de lista, sem emoji, sem pedaço de URL. Até ~2.500 caracteres. */
 export function textoParaFala(s: string): string {

@@ -19,7 +19,7 @@ describe('equipe: foto mandada antes de chamar o agente', () => {
     const config = { get: (k: string) => ({ ANTHROPIC_API_KEY: 'x', EQUIPE_ROTINAS: 'off' } as Record<string, string>)[k] };
     const blocos: unknown[] = [];
     const agente = { ferramentasAutonomas: () => [], blocosAnexos: async (a: unknown[]) => { blocos.push(a); return []; } };
-    const svc = new EquipeService(prisma as never, config as never, agente as never, {} as never, {} as never, {} as never);
+    const svc = new EquipeService(prisma as never, config as never, agente as never, {} as never, {} as never, {} as never, {} as never);
     const s = svc as unknown as Record<string, unknown>;
     for (const p of ['diretor', 'pcp']) (s.bots as Map<string, unknown>).set(p, bot);
     Object.assign(s.usernames as Record<string, string>, { diretor: 'cherkesian_ricardo_bot', pcp: 'cherkesian_paty_bot' });
