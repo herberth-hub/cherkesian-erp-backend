@@ -56,6 +56,14 @@ export class EquipeController {
     return this.equipe.salvarChaveVoz(user, String(body?.nome ?? ''), String(body?.valor ?? ''));
   }
 
+  /** Aviso externo (ex.: Claude Code esperando aprovação): o Ricardo manda no seu privado. Só administrador. */
+  @Post('aviso')
+  @HttpCode(HttpStatus.OK)
+  aviso(@CurrentUser() user: AuthUser, @Body() body: { texto?: string }) {
+    if (user.acesso !== 'total') throw new ForbiddenException('Só o administrador envia avisos.');
+    return this.equipe.avisarPrivado(user, String(body?.texto ?? ''));
+  }
+
   @Get('tarefas')
   tarefas(@CurrentUser() user: AuthUser, @Query('status') status?: string) {
     return this.equipe.tarefas(user, status);

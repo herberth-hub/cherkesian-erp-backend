@@ -78,6 +78,8 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
   private readonly voz = new VozEquipe();
   /** Tarefas delegadas a partir de um áudio: quem executa também responde falando. */
   private readonly tarefasPorVoz = new Set<number>();
+  /** Último aviso externo por usuário: o mesmo texto em menos de 1 min não sai de novo. */
+  private readonly ultimoAviso = new Map<number, { texto: string; em: number }>();
 
   constructor(
     private readonly prisma: PrismaService,
@@ -590,6 +592,28 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
       }
     })(), 300);
     return { ok: true, obs: 'A resposta completa vai no privado em instantes. No grupo diga só que mandou no privado — sem nenhum valor.' };
+  }
+
+  /**
+   * Aviso vindo de fora do Telegram (ex.: o Claude Code no PC do Herberth parou
+   * esperando uma aprovação): o Ricardo manda no PRIVADO de quem está logado.
+   * Só texto, sem IA no meio. Repetição idêntica em menos de 1 min é ignorada.
+   */
+  async avisarPrivado(user: AuthUser, texto: string) {
+    const limpo = String(texto ?? '').trim().slice(0, 1500);
+    if (!limpo) return { ok: false, erro: 'Aviso vazio.' };
+    const f = this.falaPor('diretor');
+    if (!f) return { ok: false, erro: 'O robô do Ricardo não está configurado.' };
+    const usuarioId = Number(user.sub);
+    const v = await this.prisma.equipeVinculo.findFirst({ where: { empresaId: this.empresaId, tipo: 'usuario', usuarioId, ativo: true } });
+    if (!v) return { ok: false, erro: 'Seu login não está vinculado à equipe no Telegram.' };
+    const agora = Date.now();
+    const ult = this.ultimoAviso.get(usuarioId);
+    if (ult && ult.texto === limpo && agora - ult.em < 60_000) return { ok: true, repetido: true };
+    this.ultimoAviso.set(usuarioId, { texto: limpo, em: agora });
+    for (const p of partirMensagem(textoTelegram(limpo))) await f.bot.enviar(v.telegramId, p);
+    await this.guardar(v.telegramId, PERSONAS.diretor.apelido, 'diretor', limpo);
+    return { ok: true };
   }
 
   private personaDoRobo(m: TgMessage): PersonaId | null {
