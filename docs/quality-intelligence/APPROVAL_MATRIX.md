@@ -8,10 +8,10 @@ Papéis por **cargo**; os nomes serão indicados pela diretoria. Papéis marcado
 | Papel | Quem (a definir) | Perfil ERP atual mais próximo |
 |---|---|---|
 | Diretoria | Diretor executivo / sócios | `total` |
-| Gestor da Qualidade* | — | nenhum |
-| Inspetor da Qualidade* | — | `producao`/`chao` |
-| Responsável Técnico FR* | — | nenhum |
-| Auditor interno* | — (independente da área auditada) | nenhum |
+| Gestor da Qualidade* | Robô (executa) · Herberth Cherkesian (assina) | nenhum |
+| Inspetor da Qualidade* | Robô (executa) · Herberth Cherkesian (libera) | `producao`/`chao` |
+| Responsável Técnico FR* | Robô (executa) · Herberth Cherkesian (assina) | nenhum |
+| Auditor interno* | Robô (conduz) · Herberth Cherkesian (aprova programa e relatório) | nenhum |
 | PPCP | — | `producao` |
 | Comercial | — | `comercial`/`vendedor` |
 | Compras | — | `total` (hoje) |
@@ -28,7 +28,9 @@ A diretoria decidiu que os papéis da qualidade serão exercidos pela equipe vir
 | Conduzir auditoria interna (roteiro, amostragem, relatório) | Aprovar o programa de auditoria e a análise crítica (alta direção, cláusulas 5.1/5.3/9.3) |
 | Conferir CA, certificado e marcação de produto FR | Pedir, alterar ou renovar CA (o titular responde legalmente — NR-6) e liberar produto FR |
 
-Motivos: a missão proíbe aprovar decisões críticas automaticamente; a regra de segregação (§3.1) impede que o mesmo agente registre e aprove; o auditor do organismo certificador e o MTE vão pedir uma pessoa com autoridade. **Proposta:** robôs como executores em todos os papéis; a Diretoria como assinante humana até que a empresa designe outra pessoa. **Aguardando confirmação.**
+Motivos: a missão proíbe aprovar decisões críticas automaticamente; a regra de segregação (§3.1) impede que o mesmo agente registre e aprove; o auditor do organismo certificador e o MTE vão pedir uma pessoa com autoridade. **Decidido em 15/12/2026:** os robôs executam todos os papéis. **Herberth Cherkesian** (Diretoria) é o assinante humano de toda decisão que exige uma pessoa: Gestor da Qualidade, RT FR, liberação de produto FR, exceções e encerramento de NC crítica. Vale até que a empresa designe outra pessoa.
+
+Consequência para a regra de segregação (§3.1): se o próprio Herberth registrar uma evidência, quem aprova essa etapa é a assinatura dele com segunda conferência do robô. O sistema deve sinalizar esses casos como "autoaprovação" no relatório de auditoria, porque não há uma segunda pessoa.
 
 ## 2. Matriz
 

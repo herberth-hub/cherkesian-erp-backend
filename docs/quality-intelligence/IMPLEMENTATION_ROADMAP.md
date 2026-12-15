@@ -26,7 +26,7 @@ Prazos em **semanas a partir da aprovação da diretoria** (não em datas), porq
 
 | Marco | Quando | Decisão |
 |---|---|---|
-| M0 | 15/12/2026 — **parcial** | ADR-001 aprovado; hospedagem paga confirmada; nomes/CNPJs informados; responsáveis = robôs (assinante humano a confirmar); normas autorizadas; **CAs DORI sem resposta** |
+| M0 | 15/12/2026 — **parcial** | ADR-001 aprovado; hospedagem paga confirmada; nomes/CNPJs informados; responsáveis = robôs, com Herberth Cherkesian como assinante humano; normas autorizadas; **CAs DORI sem resposta** |
 | M1 | Fim da Onda 1 | Aprovar mapa, matriz ISO e modelo de dados → libera desenvolvimento |
 | M2 | Fim da Onda 3 | Quais gates passam a bloquear, por filial |
 | M3 | Fim da Onda 4 | Quais modelos terão CA próprio e qual CNPJ titular |
