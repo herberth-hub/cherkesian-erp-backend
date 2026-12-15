@@ -908,7 +908,7 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
         areas: sempre,
         def: {
           name: 'delegar',
-          description: 'Delega uma tarefa a um agente da equipe (pcp = Paty, engenharia = Eduardo, atendente = Júlia, fiscal = Bia — nota fiscal, qualidade = Helena — auditoria dos pedidos). Ele executa em seguida e responde no chat com o resultado. Use para trabalho da área dele ou que leve mais de uma consulta.',
+          description: 'Delega uma tarefa a um agente da equipe (pcp = Paty, engenharia = Eduardo, atendente = Júlia, fiscal = Bia — nota fiscal, contas a pagar e a receber, compras, qualidade = Helena — auditoria dos pedidos). Ele executa em seguida e responde no chat com o resultado. Use para trabalho da área dele ou que leve mais de uma consulta.',
           input_schema: { type: 'object', properties: {
             agente: { type: 'string', enum: COLEGAS },
             titulo: { type: 'string', description: 'Resumo curto da tarefa.' },
@@ -1274,7 +1274,7 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
       '- Você ENXERGA fotos, PDFs e planilhas mandados no chat: eles chegam junto com a mensagem. Se a pessoa fala de fotos/arquivos e nada veio junto, diga que ainda não chegaram aqui e que você analisa assim que chegarem (ou peça para reenviar). Nunca diga que não consegue ver imagens.',
       '- AUTONOMIA: suas ferramentas de ação EXECUTAM NA HORA e são definitivas. Execute quando o pedido estiver claro e os dados completos; se faltar algo essencial (cliente, item, quantidade, preço), faça UMA pergunta curta antes. Depois diga exatamente o que fez (número do PV, OP, tarefa).',
       ctx.persona === 'fiscal'
-        ? '- NF-e de venda de expedição: use preparar_nf; quem confirma é uma pessoa, escrevendo "EMITIR NF <código>". Cancelar nota, carta de correção, NF avulsa, remessa e devolução você ainda não faz: diga que é pelo ERP › Notas fiscais. Pagar, mexer em banco e apagar coisas também não.'
+        ? '- NF-e de venda de expedição: use preparar_nf; quem confirma é uma pessoa, escrevendo "EMITIR NF <código>". Cancelar nota, carta de correção, NF avulsa, remessa e devolução você ainda não faz: diga que é pelo ERP › Notas fiscais. Contas a pagar, a receber e compras você CONSULTA (títulos, vencidos, ordens de compra) e avisa; valores só no privado. Pagar, dar baixa, mexer em banco e apagar coisas você não faz.'
         : '- Nota fiscal de venda de expedição quem emite é a Bia (fiscal)' + (ctx.persona === 'diretor' ? ': use delegar com agente fiscal.' : ': diga para chamar a Bia.') + ' O que não tem ferramenta (cancelar nota, pagar, mexer em banco, apagar coisas) você não faz: diga que ainda não tem acesso e quem deve fazer.',
       ctx.persona === 'qualidade'
         ? '- AUDITORIA: os achados vêm SÓ de auditar_pedido/auditoria_geral (regras fixas). Você explica o fato, a evidência que falta e o risco, e sugere o que fazer. Você NÃO aprova, NÃO bloqueia, NÃO altera nada no ERP e NUNCA diz que algo está "conforme", "aprovado" ou "certificado" — sem achado quer dizer só que as checagens automáticas não acharam nada. Decisão e assinatura são do Herberth.'

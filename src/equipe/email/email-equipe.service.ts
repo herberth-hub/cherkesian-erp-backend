@@ -301,9 +301,11 @@ export class EmailEquipeService implements OnModuleInit, OnModuleDestroy {
   // ---------------- Júlia: pedidos de orçamento ----------------
 
   private async tratarJulia(c: Caixa, r: ResumoMensagem, vistoId: number, token: string): Promise<{ classe: string; avisado: string | null }> {
-    const cls = jsonDaResposta<{ orcamento?: boolean }>(await this.iaSemFerramentas(
-      `Você faz a triagem da caixa de e-mail de uma fábrica de uniformes profissionais (HC Quality / Grupo Cherkesian). Responda SÓ um JSON {"orcamento": true|false}. true quando o remetente pede orçamento, cotação, proposta, preço ou quer comprar uniformes/peças/produtos (inclui convite de cotação de compras de empresa e reposição de pedido). false para todo o resto (propaganda, newsletter, fornecedor vendendo algo para nós, boleto, NF, banco, conversa interna, resposta automática). ${AVISO_INJECAO}`,
+    const cls = jsonDaResposta<{ orcamento?: boolean; financeiro?: boolean }>(await this.iaSemFerramentas(
+      `Você faz a triagem da caixa de e-mail de uma fábrica de uniformes profissionais (HC Quality / Grupo Cherkesian). Responda SÓ um JSON {"orcamento": true|false, "financeiro": true|false}. orcamento=true quando o remetente pede orçamento, cotação, proposta, preço ou quer comprar uniformes/peças/produtos (inclui convite de cotação de compras de empresa e reposição de pedido). financeiro=true quando é assunto financeiro da empresa: cobrança, boleto, fatura, duplicata, NF de compra/serviço, imposto/guia, aviso de banco, comprovante de pagamento, cliente falando de pagamento. Os dois false para o resto (propaganda, newsletter, fornecedor oferecendo produto, conversa interna, resposta automática). ${AVISO_INJECAO}`,
       this.cabecalhoEmail(r), 60));
+    // 15/12/2026 (Herberth): financeiro que cai no contato@/herberth@ vai para a Bia.
+    if (!cls?.orcamento && cls?.financeiro) return this.passarParaBia(c, r, vistoId, token);
     if (!cls?.orcamento) return { classe: 'outro', avisado: null };
 
     const dono = await this.usuarioDono(c);
@@ -354,6 +356,32 @@ export class EmailEquipeService implements OnModuleInit, OnModuleDestroy {
       doc.on('error', reject);
       doc.end();
     });
+  }
+
+  /**
+   * E-mail financeiro que chegou numa caixa da Júlia: a Júlia avisa e a Bia trata
+   * com as MESMAS regras do financeiro@ (NF-e lança; sem NF só com INCLUIR CONTA).
+   * Não reenvia e-mail (a conexão é só leitura). Se o e-mail também foi para uma
+   * caixa da Bia, ela já trata lá — aqui só avisa, para não lançar/perguntar 2x.
+   */
+  private async passarParaBia(c: Caixa, r: ResumoMensagem, vistoId: number, token: string): Promise<{ classe: string; avisado: string | null }> {
+    const dono = await this.usuarioDono(c);
+    const chat = dono ? await this.equipe.chatPrivadoDe(Number(dono.sub)) : null;
+    if (!dono || !chat) throw new Error('quem conectou a caixa não está vinculado no Telegram');
+    const destinos = `${r.para} ${r.cc} ${r.entregueA}`.toLowerCase();
+    const daBia = await this.prisma.equipeEmailCaixa.findMany({ where: { empresaId: c.empresaId, persona: 'fiscal', ativo: true }, select: { email: true } });
+    const jaNoFinanceiro = daBia.find((b) => destinos.includes(b.email.toLowerCase()));
+    const cab = `📧 E-mail financeiro no ${c.email} · de ${r.deEmail}\nAssunto: ${r.assunto || '(sem assunto)'}`;
+    if (jaNoFinanceiro) {
+      await this.equipe.postar('atendente', chat, `${cab}\n\nIsso é com a Bia: o e-mail também foi para o ${jaNoFinanceiro.email} e ela trata por lá.`);
+      return { classe: 'financeiro_ja_na_bia', avisado: 'privado' };
+    }
+    await this.equipe.postar('atendente', chat, `${cab}\n\nIsso é com a Bia: passei para ela.`);
+    const res = await this.tratarBia(c, r, vistoId, token);
+    if (res.classe === 'outro') {
+      await this.equipe.postar('fiscal', chat, `Olhei o e-mail "${r.assunto || '(sem assunto)'}" que a Júlia me passou: não tem conta a lançar nem aviso financeiro.`);
+    }
+    return { classe: `financeiro_${res.classe}`, avisado: 'privado' };
   }
 
   // ---------------- Bia: contas a pagar ----------------

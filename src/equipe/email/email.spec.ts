@@ -94,7 +94,7 @@ describe('e-mail da equipe: Júlia só tem a lista fechada de ferramentas', () =
 
 // ---------------- serviço com banco, Gmail, IA e e-mail falsos ----------------
 
-function montar(opts: { mensagens: Array<{ r: ResumoMensagem; m: MensagemCompleta; arquivos?: Record<string, Buffer> }>; ia: string[]; registro?: string[] }) {
+function montar(opts: { mensagens: Array<{ r: ResumoMensagem; m: MensagemCompleta; arquivos?: Record<string, Buffer> }>; ia: string[]; registro?: string[]; caixasBia?: string[] }) {
   const db = {
     vistos: [] as Array<Record<string, unknown>>,
     acoes: [] as Array<Record<string, unknown>>,
@@ -122,6 +122,7 @@ function montar(opts: { mensagens: Array<{ r: ResumoMensagem; m: MensagemComplet
       }),
       update: jest.fn(async ({ where, data }: { where: { id: number }; data: Record<string, unknown> }) => Object.assign(db.acoes.find((a) => a.id === where.id)!, data)),
     },
+    equipeEmailCaixa: { findMany: jest.fn(async () => (opts.caixasBia ?? []).map((email) => ({ email }))) },
     usuario: { findUnique: jest.fn(async () => ({ id: 1, usuario: 'admin', nome: 'Herberth', acesso: 'total', empresaId: 1, ativo: true })) },
     pedido: {
       findFirst: jest.fn(async ({ where }: { where: { numero: string } }) => (where.numero === 'PV300' ? { id: 300, numero: 'PV300', valorTotal: 1234.5 } : null)),
@@ -240,6 +241,34 @@ describe('e-mail da equipe: Júlia monta o orçamento e só envia com o código 
     expect(t.restrito).not.toHaveBeenCalled();
     expect(t.posts).toHaveLength(0);
     expect(t.db.vistos[0]).toMatchObject({ classe: 'outro' });
+  });
+
+  it('boleto no contato@ → Júlia avisa e a Bia trata (sem NF: só com código)', async () => {
+    const r = resumo('j3', 'cobranca@internet.com', 'Fatura dezembro');
+    const t = montar({
+      mensagens: [{ r, m: completa(r, 'Sua fatura de R$ 199,90 vence em 20/12/2026') }],
+      ia: ['{"orcamento": false, "financeiro": true}', '{"tipo": "conta"}', '{"fornecedor": "Provedor Net", "cnpj": "", "valor": 199.9, "vencimento": "2026-12-20", "descricao": "internet", "nf": ""}'],
+      caixasBia: ['financeiro@hc.com'],
+    });
+    await t.svc.varrerCaixa(t.caixa('atendente'));
+    expect(t.restrito).not.toHaveBeenCalled();
+    expect(t.posts[0]).toMatchObject({ persona: 'atendente', chat: '111' });
+    expect(t.posts[0].texto).toContain('passei para ela');
+    expect(t.posts[1].persona).toBe('fiscal');
+    expect(t.db.acoes).toEqual([expect.objectContaining({ tipo: 'incluir_conta' })]);
+    expect(t.posts[1].texto).toContain(`INCLUIR CONTA ${t.db.acoes[0].codigo as string}`);
+    expect(t.contasPagar.create).not.toHaveBeenCalled();
+    expect(t.db.vistos[0]).toMatchObject({ classe: 'financeiro_conta_sem_nf' });
+  });
+
+  it('financeiro que também foi para o financeiro@ → só avisa, a Bia trata lá (sem dobrar)', async () => {
+    const r = { ...resumo('j4', 'cobranca@internet.com', 'Fatura'), cc: 'Financeiro <financeiro@hc.com>' };
+    const t = montar({ mensagens: [{ r, m: completa(r, 'fatura') }], ia: ['{"orcamento": false, "financeiro": true}'], caixasBia: ['financeiro@hc.com'] });
+    await t.svc.varrerCaixa(t.caixa('atendente'));
+    expect(t.posts).toHaveLength(1);
+    expect(t.posts[0].texto).toContain('financeiro@hc.com');
+    expect(t.db.acoes).toHaveLength(0);
+    expect(t.db.vistos[0]).toMatchObject({ classe: 'financeiro_ja_na_bia' });
   });
 });
 
