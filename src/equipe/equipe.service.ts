@@ -46,6 +46,11 @@ interface Contexto {
   porVoz?: boolean;
   /** Colegas que ESTA mensagem já chamou: vão responder sozinhos, ninguém passa a palavra a eles. */
   jaChamados?: PersonaId[];
+  /**
+   * Lista FECHADA de ferramentas (execução disparada por e-mail de fora): só
+   * estas existem para a IA nesta rodada. Ver email/regras.ts.
+   */
+  permitidas?: ReadonlySet<string>;
 }
 
 /**
@@ -81,6 +86,12 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
   private readonly tarefasPorVoz = new Set<number>();
   /** Último aviso externo por usuário: o mesmo texto em menos de 1 min não sai de novo. */
   private readonly ultimoAviso = new Map<number, { texto: string; em: number }>();
+  /**
+   * Confirmações com código que outro serviço trata (e-mail: "ENVIAR ORÇAMENTO 123456",
+   * "INCLUIR CONTA 123456"). Recebe o texto da PESSOA — nunca da IA. Devolve
+   * true quando a mensagem era uma confirmação (aí ninguém mais responde).
+   */
+  ouvinteConfirmacao: ((texto: string, user: AuthUser, dono: boolean, chatId: string, responderA?: number) => Promise<boolean>) | null = null;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -506,6 +517,7 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
     // "EMITIR NF 1234": a confirmação é lida da mensagem da PESSOA, nunca da IA.
     const confNf = /\bemit(?:ir|e|a)\s+(?:a\s+)?n\.?\s?f\.?(?:-?e)?\s*(\d{4})\b/i.exec(texto);
     if (confNf) return this.confirmarNf(confNf[1], pessoa.user, chatId, msg.message_id);
+    if (this.ouvinteConfirmacao && texto && await this.ouvinteConfirmacao(texto, pessoa.user, this.ehDono(pessoa.user), chatId, msg.message_id)) return;
 
     // Quem responde: no privado, o robô da conversa. No grupo, todos os chamados pelo
     // nome, em sequência; "pessoal/todos" (do dono) chama a equipe inteira — é a
@@ -856,7 +868,36 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
       .filter((f) => !ACOES_ERP.has(f.def.name) || p.acoes.includes(f.def.name))
       .filter((f) => !ctx.grupo || !SO_NO_PRIVADO.has(f.def.name))
       .map((f) => ({ ...f, def: { ...f.def, description: String(f.def.description ?? '').replace(/^PROPÕE /, 'EXECUTA NA HORA (definitivo): ') } }));
-    return [...doErp, ...this.ferramentasDaEquipe(ctx)];
+    const todas = [...doErp, ...this.ferramentasDaEquipe(ctx)];
+    return ctx.permitidas ? todas.filter((f) => ctx.permitidas!.has(f.def.name)) : todas;
+  }
+
+  /** Nomes das ferramentas que uma rodada teria (para conferência e teste). */
+  nomesFerramentas(persona: PersonaId, user: AuthUser, grupo: boolean, permitidas?: ReadonlySet<string>): string[] {
+    return this.ferramentasDo({ persona, user, chatId: '0', grupo, registro: [], permitidas }).map((f) => f.def.name);
+  }
+
+  /**
+   * Rodada do agente com LISTA FECHADA de ferramentas (e-mail de fora). Devolve o
+   * texto e o registro das ações feitas (ex.: "Orçamento PV270 criado").
+   */
+  async rodarAgenteRestrito(persona: PersonaId, user: AuthUser, chatId: string, entrada: string, anexos: AnexoIn[], permitidas: ReadonlySet<string>) {
+    const ctx: Contexto = { persona, user, chatId, grupo: false, registro: [], permitidas };
+    const texto = await this.rodarAgente(ctx, entrada, anexos);
+    return { texto, registro: [...ctx.registro] };
+  }
+
+  /** Arquivo (PDF) mandado por um agente ao chat. */
+  async enviarArquivo(persona: PersonaId, chatId: string, arquivo: Buffer, nome: string, legenda?: string) {
+    const f = this.falaPor(persona);
+    if (!f) throw new Error('robô da equipe não configurado');
+    await f.bot.enviarArquivo(chatId, arquivo, nome, 'application/pdf', legenda ? (f.prefixo + legenda).slice(0, 1000) : undefined);
+  }
+
+  /** Chat privado (Telegram) de um login vinculado, ou null. */
+  async chatPrivadoDe(usuarioId: number): Promise<string | null> {
+    const v = await this.prisma.equipeVinculo.findFirst({ where: { empresaId: this.empresaId, tipo: 'usuario', usuarioId, ativo: true } });
+    return v?.telegramId ?? null;
   }
 
   private ferramentasDaEquipe(ctx: Contexto): Ferramenta[] {

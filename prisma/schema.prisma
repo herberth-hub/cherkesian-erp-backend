@@ -2153,3 +2153,61 @@ model EquipeRobo {
 
   @@unique([empresaId, persona])
 }
+
+/// Caixa do Gmail que um agente da equipe LÊ (escopo gmail.readonly: não envia,
+/// não apaga, não move). Júlia lê orçamentos; Bia lê contas a pagar.
+model EquipeEmailCaixa {
+  id              Int       @id @default(autoincrement())
+  empresaId       Int
+  persona         String // atendente | fiscal
+  email           String // conta do Google que autorizou
+  filtroPara      String? // opcional: só o que chega para estes endereços (vírgula)
+  refreshCifrado  String    @db.Text // refresh token do Google, cifrado (cofre da equipe)
+  donoUsuarioId   Int // quem conectou: recebe os avisos e é quem aprova
+  ativo           Boolean   @default(true)
+  ultimaVarredura DateTime?
+  ultimoErro      String?
+  criadoEm        DateTime  @default(now())
+  atualizadoEm    DateTime  @updatedAt
+
+  @@unique([empresaId, persona, email])
+}
+
+/// E-mail já processado (idempotência). NÃO guarda o corpo do e-mail.
+model EquipeEmailVisto {
+  id         Int       @id @default(autoincrement())
+  caixaId    Int
+  gmailId    String
+  remetente  String? // endereço de quem mandou (para responder)
+  assunto    String?
+  messageId  String? // cabeçalho Message-ID (para o "Re:")
+  recebidoEm DateTime?
+  classe     String // orcamento | conta_nf | conta_sem_nf | aviso | outro | erro
+  avisado    String? // privado | grupo | null
+  criadoEm   DateTime  @default(now())
+
+  @@unique([caixaId, gmailId])
+  @@index([caixaId, criadoEm])
+}
+
+/// Ação que espera o DONO confirmar com o código ("ENVIAR ORÇAMENTO 123456",
+/// "INCLUIR CONTA 123456"). O destinatário e os dados vêm daqui, nunca da IA.
+model EquipeEmailAcao {
+  id           Int       @id @default(autoincrement())
+  empresaId    Int
+  vistoId      Int
+  tipo         String // enviar_orcamento | incluir_conta
+  codigo       String    @unique
+  estado       String    @default("aguardando") // aguardando | feito | erro | cancelado
+  pedidoId     Int?
+  contaPagarId Int?
+  dados        Json?
+  chatId       String
+  expiraEm     DateTime
+  feitoPor     String?
+  feitoEm      DateTime?
+  resultado    String?
+  criadoEm     DateTime  @default(now())
+
+  @@index([empresaId, estado])
+}

@@ -8,10 +8,13 @@ import { FiscalEquipeService } from './fiscal.service';
 import { AuditoriaEquipeService } from './auditoria.service';
 import { EquipeController } from './equipe.controller';
 import { EquipeService } from './equipe.service';
+import { EmailEquipeService } from './email/email-equipe.service';
+import { DocumentosModule } from '../documentos/documentos.module';
+import { FinanceiroModule } from '../financeiro/financeiro.module';
 
 @Module({
-  imports: [AgenteModule, ExpedicoesModule, WhatsappModule, NfeModule, EmbalagensModule],
+  imports: [AgenteModule, ExpedicoesModule, WhatsappModule, NfeModule, EmbalagensModule, DocumentosModule, FinanceiroModule],
   controllers: [EquipeController],
-  providers: [EquipeService, FiscalEquipeService, AuditoriaEquipeService],
+  providers: [EquipeService, FiscalEquipeService, AuditoriaEquipeService, EmailEquipeService],
 })
 export class EquipeModule {}

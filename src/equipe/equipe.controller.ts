@@ -1,14 +1,17 @@
-import { Body, Controller, ForbiddenException, Get, Headers, HttpCode, HttpStatus, Param, Post, Query } from '@nestjs/common';
+import { Body, Controller, ForbiddenException, Get, Header, Headers, HttpCode, HttpStatus, Param, ParseIntPipe, Post, Query } from '@nestjs/common';
 import { Public } from '../common/decorators/public.decorator';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { AuthUser } from '../auth/auth.types';
 import { EquipeService } from './equipe.service';
 import { ORDEM_PERSONAS, PersonaId } from './personas';
 import { TgUpdate } from './telegram';
+import { EmailEquipeService } from './email/email-equipe.service';
+
+const escHtml = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 
 @Controller('equipe')
 export class EquipeController {
-  constructor(private readonly equipe: EquipeService) {}
+  constructor(private readonly equipe: EquipeService, private readonly email: EmailEquipeService) {}
 
   /** Webhook do Telegram (um por robô). Responde 200 na hora; o agente trabalha em segundo plano. */
   @Public()
@@ -62,6 +65,52 @@ export class EquipeController {
   aviso(@CurrentUser() user: AuthUser, @Body() body: { texto?: string }) {
     if (user.acesso !== 'total') throw new ForbiddenException('Só o administrador envia avisos.');
     return this.equipe.avisarPrivado(user, String(body?.texto ?? ''));
+  }
+
+  // ===== E-mail da equipe (Gmail só leitura) — tudo só administrador =====
+
+  private soAdmin(user: AuthUser) {
+    if (user.acesso !== 'total') throw new ForbiddenException('Só o administrador configura o e-mail da equipe.');
+  }
+
+  @Get('email')
+  emailListar(@CurrentUser() user: AuthUser) {
+    this.soAdmin(user);
+    return this.email.listar(user);
+  }
+
+  /** ID / chave secreta do cliente OAuth do Google colados na tela. Vazio remove. */
+  @Post('email/credencial')
+  @HttpCode(HttpStatus.OK)
+  emailCredencial(@CurrentUser() user: AuthUser, @Body() body: { nome?: string; valor?: string }) {
+    this.soAdmin(user);
+    return this.email.salvarCredencial(user, String(body?.nome ?? ''), String(body?.valor ?? ''));
+  }
+
+  /** Link do Google (vale 10 min, uso único) para conectar uma caixa à Júlia ou à Bia. */
+  @Post('email/conectar')
+  @HttpCode(HttpStatus.OK)
+  emailConectar(@CurrentUser() user: AuthUser, @Body() body: { persona?: string; filtro?: string }) {
+    this.soAdmin(user);
+    return this.email.conectar(user, String(body?.persona ?? ''), String(body?.filtro ?? ''));
+  }
+
+  @Post('email/:id/desconectar')
+  @HttpCode(HttpStatus.OK)
+  emailDesconectar(@CurrentUser() user: AuthUser, @Param('id', ParseIntPipe) id: number) {
+    this.soAdmin(user);
+    return this.email.desconectar(user, id);
+  }
+
+  /** Volta do Google depois da autorização. Pública: quem prova é o state assinado. */
+  @Public()
+  @Get('email/retorno')
+  @Header('content-type', 'text/html; charset=utf-8')
+  @Header('cache-control', 'no-store')
+  async emailRetorno(@Query('code') code?: string, @Query('state') state?: string, @Query('error') error?: string) {
+    const r = await this.email.retorno(String(code ?? ''), String(state ?? ''), error);
+    return `<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escHtml(r.titulo)}</title>
+<body style="font-family:system-ui,sans-serif;max-width:520px;margin:60px auto;padding:0 18px;color:#222"><h2 style="color:${r.ok ? '#2e7d4f' : '#b3412f'}">${r.ok ? '✅' : '⚠️'} ${escHtml(r.titulo)}</h2><p style="font-size:16px;line-height:1.5">${escHtml(r.texto)}</p></body></html>`;
   }
 
   @Get('tarefas')
