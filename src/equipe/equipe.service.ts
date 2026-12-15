@@ -1079,9 +1079,12 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
           const formatos: FormatoVetor[] = pedidos.length ? pedidos : ['svg', 'pdf'];
           const enviados: string[] = [];
           let gastos = 0;
+          let teste = false;
           for (const [i, img] of escolhidas.entries()) {
             const base = (img.nome || 'logo').replace(/\.[^.]+$/, '').replace(/[^\w-]+/g, '_').slice(0, 40) || 'logo';
-            const { arquivos, creditosGastos } = await this.vetor.vetorizar(Buffer.from(img.data, 'base64'), img.nome, img.mediaType, formatos);
+            const res = await this.vetor.vetorizar(Buffer.from(img.data, 'base64'), img.nome, img.mediaType, formatos);
+            const { arquivos, creditosGastos } = res;
+            if (res.teste) teste = true;
             gastos += creditosGastos;
             for (const a of arquivos) {
               const nome = `${base}${escolhidas.length > 1 ? `-${i + 1}` : ''}-vetor.${a.formato}`;
@@ -1089,7 +1092,10 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
               enviados.push(nome);
             }
           }
-          ctx.registro.push(`🖋️ vetorizado: ${enviados.join(', ')}`);
+          ctx.registro.push(`🖋️ vetorizado${teste ? ' (homologação, com marca d\'água)' : ''}: ${enviados.join(', ')}`);
+          if (teste) {
+            return { ok: true, enviados, homologacao: true, creditosGastos: 0, obs: 'Os arquivos JÁ foram enviados no chat. A conta do Vectorizer ainda não tem plano de API: saíram em MODO DE HOMOLOGAÇÃO, com marca d\'água, sem custo. Diga isso em uma frase (sem marca d\'água depois que contratarem o plano de API).' };
+          }
           let restantes: number | null = null;
           try { restantes = await this.vetor.creditos(); } catch { /* só informativo */ }
           return { ok: true, enviados, creditosGastos: Math.round(gastos * 1000) / 1000, creditosRestantes: restantes, obs: 'Os arquivos JÁ foram enviados no chat. Responda em uma frase; não repita os nomes um por um.' };

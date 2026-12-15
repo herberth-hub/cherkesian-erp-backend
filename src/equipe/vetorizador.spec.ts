@@ -37,6 +37,29 @@ describe('equipe: Eduardo vetoriza logos (Vectorizer.AI)', () => {
     expect(fd.get('policy.retention_days')).toBeNull();
   });
 
+  it('conta sem plano de API (402/1008): homologa em mode=test, um formato por chamada, sem custo', async () => {
+    const semPlano = JSON.stringify({ error: { status: 402, code: 1008, message: 'No API plan' } });
+    const { f, chamadas } = http([{ status: 402, corpo: semPlano }, { corpo: '<svg marca/>' }, { corpo: '%PDF marca' }]);
+    const v = new Vetorizador(() => undefined, f);
+    v.definirChave('VECTORIZER_API_ID', 'id123');
+    v.definirChave('VECTORIZER_API_SECRET', 'segredo-0123456789');
+    const r = await v.vetorizar(Buffer.from('png'), 'logo.png', 'image/png', ['svg', 'pdf']);
+    expect(r.teste).toBe(true);
+    expect(r.creditosGastos).toBe(0);
+    expect(r.arquivos.map((a) => a.formato)).toEqual(['svg', 'pdf']);
+    expect(chamadas.map((c) => (c.init.body as FormData).get('mode'))).toEqual(['production', 'test', 'test']);
+    expect(chamadas.every((c) => c.url.endsWith('/vectorize'))).toBe(true);
+  });
+
+  it('outro 402 (sem crédito) não cai para o teste: avisa o erro', async () => {
+    const { f, chamadas } = http([{ status: 402, corpo: JSON.stringify({ error: { code: 1011 } }) }]);
+    const v = new Vetorizador(() => undefined, f);
+    v.definirChave('VECTORIZER_API_ID', 'id123');
+    v.definirChave('VECTORIZER_API_SECRET', 'segredo-0123456789');
+    await expect(v.vetorizar(Buffer.from('png'), 'logo.png', 'image/png', ['svg'])).rejects.toThrow('Acabaram os créditos');
+    expect(chamadas).toHaveLength(1);
+  });
+
   it('svg + pdf: vetoriza uma vez e baixa o PDF pelo token (0,1 crédito)', async () => {
     const { f, chamadas } = http([
       { corpo: '<svg/>', headers: { 'X-Credits-Charged': '1', 'X-Image-Token': 'tok' } },

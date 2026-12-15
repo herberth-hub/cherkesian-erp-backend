@@ -101,16 +101,35 @@ export class Vetorizador {
    * Vetoriza a imagem (1 crédito) no 1º formato e baixa os demais do mesmo
    * resultado (0,1 crédito cada). Devolve os arquivos na ordem pedida.
    */
-  async vetorizar(imagem: Buffer, nome: string, mediaType: string, formatos: FormatoVetor[]): Promise<{ arquivos: ArquivoVetor[]; creditosGastos: number }> {
+  async vetorizar(imagem: Buffer, nome: string, mediaType: string, formatos: FormatoVetor[]): Promise<{ arquivos: ArquivoVetor[]; creditosGastos: number; teste?: boolean }> {
     if (!this.pronto) throw new Error('Faltam as chaves do Vectorizer.AI (API Id e API Secret) na tela Equipe virtual.');
     const lista = [...new Set(formatos.length ? formatos : (['svg'] as FormatoVetor[]))];
-    const fd = new FormData();
-    fd.append('image', new Blob([new Uint8Array(imagem)], { type: mediaType || 'application/octet-stream' }), nome || 'imagem');
-    fd.append('mode', 'production');
-    fd.append('output.file_format', lista[0]);
-    if (lista.length > 1) fd.append('policy.retention_days', '1');
-    const r = await this.http(`${BASE}/vectorize`, { method: 'POST', headers: { Authorization: this.auth() }, body: fd });
-    if (!r.ok) throw new Error(erroVetor(r.status, await r.text()));
+    const pedir = (modo: 'production' | 'test', formato: FormatoVetor, guardar: boolean) => {
+      const fd = new FormData();
+      fd.append('image', new Blob([new Uint8Array(imagem)], { type: mediaType || 'application/octet-stream' }), nome || 'imagem');
+      fd.append('mode', modo);
+      fd.append('output.file_format', formato);
+      if (guardar) fd.append('policy.retention_days', '1');
+      return this.http(`${BASE}/vectorize`, { method: 'POST', headers: { Authorization: this.auth() }, body: fd });
+    };
+    const r = await pedir('production', lista[0], lista.length > 1);
+    if (!r.ok) {
+      const corpo = await r.text();
+      // HOMOLOGAÇÃO (15/12/2026): a conta ainda é só do site, sem plano de API
+      // (402/1008). Em vez de parar, roda em mode=test — grátis, com marca
+      // d'água — um formato por chamada. Contratado o plano, sai sem marca sem
+      // mexer em nada.
+      if (r.status === 402 && /"code"\s*:\s*1008\b/.test(corpo)) {
+        const arquivos: ArquivoVetor[] = [];
+        for (const f of lista) {
+          const rt = await pedir('test', f, false);
+          if (!rt.ok) throw new Error(erroVetor(rt.status, await rt.text()));
+          arquivos.push({ formato: f, arquivo: Buffer.from(await rt.arrayBuffer()) });
+        }
+        return { arquivos, creditosGastos: 0, teste: true };
+      }
+      throw new Error(erroVetor(r.status, corpo));
+    }
     let gastos = Number(r.headers.get('x-credits-charged')) || 0;
     const arquivos: ArquivoVetor[] = [{ formato: lista[0], arquivo: Buffer.from(await r.arrayBuffer()) }];
     const token = r.headers.get('x-image-token');
