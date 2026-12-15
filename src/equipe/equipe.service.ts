@@ -582,6 +582,7 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
     const nArq = EquipeService.arquivosDa(msg).length;
     const marcaArq = nArq ? `📎 [${nArq} ${nArq > 1 ? 'arquivos/fotos' : 'arquivo/foto'}] ` : '';
     if (texto || nArq) await this.guardar(chatId, autorNome, null, marcaArq + (porVoz ? '🎙️ ' : '') + texto);
+    await this.registrarModelos(roboQueRecebeu, chatId, autorNome, msg);
 
     // "EMITIR NF 1234": a confirmação é lida da mensagem da PESSOA, nunca da IA.
     const confNf = /\bemit(?:ir|e|a)\s+(?:a\s+)?n\.?\s?f\.?(?:-?e)?\s*(\d{4})\b/i.exec(texto);
@@ -994,10 +995,51 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
     return v?.telegramId ?? null;
   }
 
+  static MODELO_VALE_DIAS = 7;
+
+  /**
+   * Book/ficha em PDF ou PowerPoint mandado no chat fica GUARDADO (o file_id do
+   * robô que recebeu), para o Eduardo abrir depois sem a pessoa mandar de novo —
+   * 15/12/2026: o book do BK chegou às 16h31 e às 18h38 ele ainda pedia "os prints".
+   */
+  private async registrarModelos(robo: PersonaId, chatId: string, autor: string, msg: TgMessage) {
+    for (const m of EquipeService.arquivosDa(msg)) {
+      const d = m.document;
+      if (!d || !tipoModelo(d.file_name ?? '', d.mime_type ?? '')) continue;
+      const dados = { robo, fileId: d.file_id, nome: d.file_name ?? 'arquivo', mime: d.mime_type ?? '' };
+      await this.guardar(chatId, autor, null, JSON.stringify(dados), `arq:${chatId}:${m.message_id}`).catch(() => undefined);
+    }
+  }
+
+  /** O PDF/PowerPoint do pedido; se não veio junto, o último mandado neste chat (ou o de nome parecido). */
+  private async modeloDoChat(ctx: Contexto, nome?: string): Promise<AnexoIn | { erro: string }> {
+    const busca = String(nome ?? '').trim().toLowerCase();
+    const doPedido = (ctx.anexos ?? []).filter((x) => tipoModelo(x.nome, x.mediaType));
+    const a = doPedido.find((x) => busca && x.nome.toLowerCase().includes(busca)) ?? doPedido[0];
+    if (a) return a;
+    const desde = new Date(Date.now() - EquipeService.MODELO_VALE_DIAS * 86_400_000);
+    const linhas = await this.prisma.equipeMensagem.findMany({
+      where: { chatId: ctx.chatId, chave: { startsWith: `arq:${ctx.chatId}:` }, criadoEm: { gte: desde } },
+      orderBy: { id: 'desc' }, take: 20,
+    });
+    const guardados = linhas.map((l) => { try { return JSON.parse(l.texto) as { robo: PersonaId; fileId: string; nome: string; mime: string }; } catch { return null; } })
+      .filter((x): x is { robo: PersonaId; fileId: string; nome: string; mime: string } => !!x?.fileId);
+    const g = guardados.find((x) => busca && x.nome.toLowerCase().includes(busca)) ?? guardados[0];
+    if (!g) return { erro: 'Nenhum PDF ou PowerPoint foi mandado neste chat nos últimos 7 dias. Peça para mandar o arquivo como DOCUMENTO (uma vez só; ele fica guardado).' };
+    const bot = this.bots.get(g.robo);
+    if (!bot) return { erro: 'O robô que recebeu o arquivo está desligado. Peça para mandar o arquivo de novo.' };
+    try {
+      const f = await bot.baixar(g.fileId);
+      return { nome: g.nome, mediaType: g.mime || 'application/pdf', data: f.base64 };
+    } catch (e) {
+      return { erro: `Não consegui baixar "${g.nome}" do Telegram (${(e as Error).message}). Peça para mandar de novo.` };
+    }
+  }
+
   /** Print da página/slide do PDF ou PowerPoint do pedido; guarda como referência do mockup. */
-  private async printDoAnexo(ctx: Contexto, pagina: number, recorte: Recorte | undefined, mandar: boolean): Promise<{ erro: string } | { png: Buffer; nome: string; paginas: number }> {
-    const a = (ctx.anexos ?? []).find((x) => tipoModelo(x.nome, x.mediaType));
-    if (!a) return { erro: 'Não veio PDF nem PowerPoint junto com este pedido. Peça para mandar o arquivo (pelo Telegram, até 20 MB).' };
+  private async printDoAnexo(ctx: Contexto, pagina: number, recorte: Recorte | undefined, mandar: boolean, nome?: string): Promise<{ erro: string } | { png: Buffer; nome: string; paginas: number }> {
+    const a = await this.modeloDoChat(ctx, nome);
+    if ('erro' in a) return a;
     try {
       const { png, paginas } = await printModelo(Buffer.from(a.data, 'base64'), tipoModelo(a.nome, a.mediaType)!, pagina, recorte);
       const nome = `print-${a.nome.replace(/\.[^.]+$/, '').replace(/[^\w-]+/g, '_').slice(0, 40)}-p${pagina}.png`;
@@ -1230,22 +1272,23 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
         areas: sempre,
         def: {
           name: 'print_do_arquivo',
-          description: 'Abre o PDF (book, ficha técnica, catálogo) ou PowerPoint que veio junto com o pedido e tira o PRINT da página/slide da peça, recortando só o modelo se a página tiver mais coisa. MANDA o print aqui no chat e ele fica guardado como referência do próximo gerar_mockup. ' +
+          description: 'VOCÊ MESMO abre o PDF (book, ficha técnica, catálogo) ou PowerPoint — o que veio junto com o pedido ou o último mandado neste chat (fica guardado 7 dias) — e tira o PRINT da página/slide da peça, recortando só o modelo se a página tiver mais coisa. MANDA o print aqui no chat e ele fica guardado como referência do próximo gerar_mockup. ' +
             'Sem "pagina": devolve quantas páginas/slides o arquivo tem (e o texto de cada slide no PowerPoint) para você achar a peça — no PDF você também vê as páginas. ' +
             'Recorte em % da página (0–100, a partir do canto de cima à esquerda): olhe a página e enquadre só a peça com uma folga. Vários modelos: um print por peça.',
           input_schema: { type: 'object', properties: {
             pagina: { type: 'integer', description: 'Página do PDF ou slide do PowerPoint (1 = a primeira).' },
             recorte: RECORTE_SCHEMA,
+            arquivo: { type: 'string', description: 'Parte do nome do arquivo, quando mandaram mais de um (ex.: "BK"). Vazio = o último.' },
           } },
         },
         run: async (_e, input) => {
           if (input.pagina == null) {
-            const a = (ctx.anexos ?? []).find((x) => tipoModelo(x.nome, x.mediaType));
-            if (!a) return { erro: 'Não veio PDF nem PowerPoint junto com este pedido. Peça para mandar o arquivo.' };
+            const a = await this.modeloDoChat(ctx, input.arquivo as string | undefined);
+            if ('erro' in a) return a;
             const info = await abrirModelo(Buffer.from(a.data, 'base64'), tipoModelo(a.nome, a.mediaType)!);
             return { arquivo: a.nome, ...info, obs: 'Agora chame de novo com a pagina da peça (e o recorte, se precisar).' };
           }
-          const p = await this.printDoAnexo(ctx, Number(input.pagina), input.recorte as Recorte | undefined, true);
+          const p = await this.printDoAnexo(ctx, Number(input.pagina), input.recorte as Recorte | undefined, true, input.arquivo as string | undefined);
           if ('erro' in p) return p;
           return { ok: true, enviado: p.nome, paginas: p.paginas, obs: 'O print JÁ foi enviado no chat e é a referência do próximo gerar_mockup (não precisa repetir a página). Confira se enquadrou a peça certa; se cortou errado, tire de novo com outro recorte.' };
         },
@@ -1275,9 +1318,10 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
             if (ult && ult.ate > Date.now()) imagens = [{ nome: ult.nome, mediaType: 'image/png', data: ult.png.toString('base64') }];
           }
           if (!imagens.length) {
-            return (ctx.anexos ?? []).some((a) => tipoModelo(a.nome, a.mediaType))
-              ? { erro: 'A peça está no PDF/PowerPoint: diga a página (pagina) — e o recorte, se a página tiver mais de uma peça.' }
-              : { erro: 'Nenhuma foto da peça (PNG/JPG/WEBP), PDF ou PowerPoint veio junto com este pedido. Peça para mandar.' };
+            const m = await this.modeloDoChat(ctx);
+            return 'erro' in m
+              ? { erro: 'Nenhuma foto da peça (PNG/JPG/WEBP) veio e não há PDF/PowerPoint guardado neste chat. Peça para mandar.' }
+              : { erro: `Há o arquivo "${m.nome}" guardado no chat: abra com print_do_arquivo (sem pagina para ver as páginas), ache a peça e chame gerar_mockup com a pagina e o recorte. NÃO peça print para a pessoa.` };
           }
           await this.postar('engenharia', ctx.chatId, 'Gerando o mockup (frente, costas e conjunto). Leva uns minutos…');
           const saida = await this.mockup.gerarDeReferencias(Number(ctx.user.sub), imagens.map((a) => ({ tipo: a.mediaType, bytes: Buffer.from(a.data, 'base64'), nome: a.nome.replace(/\.[^.]+$/, '') })), String(input.instrucoes ?? ''));
