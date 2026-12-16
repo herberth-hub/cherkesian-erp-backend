@@ -1553,7 +1553,55 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
         })),
       });
     }
+    if (this.ehDono(ctx.user)) {
+      lista.push(
+        {
+          areas: sempre,
+          def: {
+            name: 'guardar_aprendizado',
+            description: 'Guarda para SEMPRE uma regra que o Herberth ensinou ou uma correção que ele fez ("não tem isso", "você esqueceu o logo", "sempre faça assim"), para ele nunca ter de repetir. Escreva a REGRA GERAL, não o caso (ex.: "Mockup: reproduzir toda aplicação — bordado, silk, faixas — na posição e cores da foto; nunca acrescentar aviamento que não aparece"). Uma regra por chamada. Para todos os colegas, use para="equipe".',
+            input_schema: { type: 'object', properties: {
+              regra: { type: 'string', description: 'A regra, curta e objetiva, em português.' },
+              para: { type: 'string', enum: ['eu', 'equipe'], description: 'eu = só você (padrão); equipe = todos os agentes.' },
+            }, required: ['regra'] },
+          },
+          run: async (_e, input) => {
+            const regra = String(input.regra ?? '').trim().slice(0, 600);
+            if (regra.length < 8) return { erro: 'Escreva a regra completa.' };
+            const alvo = input.para === 'equipe' ? 'equipe' : ctx.persona;
+            const chave = `licao:${alvo}:${Date.now()}`;
+            await this.guardar(`licoes:${alvo}`, ctx.user.nome, ctx.persona, regra, chave);
+            ctx.registro.push(`🧠 aprendizado guardado (${alvo}): ${regra}`);
+            return { ok: true, para: alvo, obs: 'Guardado: vale em todas as próximas conversas. Confirme em uma frase o que aprendeu.' };
+          },
+        },
+        {
+          areas: sempre,
+          def: {
+            name: 'remover_aprendizado',
+            description: 'Apaga um aprendizado que o Herberth disse que está errado ou não vale mais (use o número que aparece na lista de APRENDIZADOS).',
+            input_schema: { type: 'object', properties: { numero: { type: 'integer' } }, required: ['numero'] },
+          },
+          // O número é o da lista que o prompt mostra (mesma função, mesma ordem).
+          run: async (_e, input) => {
+              const l = (await this.aprendizados(ctx.persona))[Number(input.numero) - 1];
+              if (!l) return { erro: 'Não achei esse número na lista de aprendizados.' };
+              await this.prisma.equipeMensagem.update({ where: { id: l.id }, data: { chave: `removida:${l.id}:${Date.now()}`, chatId: 'licoes:removidas' } });
+              ctx.registro.push(`🧠 aprendizado removido: ${l.texto}`);
+              return { ok: true, removido: l.texto };
+          },
+        },
+      );
+    }
     return lista;
+  }
+
+  /** Aprendizados do agente + os da equipe inteira (mais antigos primeiro, até 60). */
+  private async aprendizados(persona: PersonaId): Promise<Array<{ id: number; texto: string; para: string }>> {
+    const linhas = await Promise.resolve().then(() => this.prisma.equipeMensagem.findMany({
+      where: { chatId: { in: [`licoes:${persona}`, 'licoes:equipe'] } }, orderBy: { id: 'asc' }, take: 60,
+    })).catch(() => []);
+    return linhas.map((l) => ({ id: l.id, texto: l.texto, para: l.chatId === 'licoes:equipe' ? 'equipe' : 'você' }));
   }
 
   private data(v: unknown): Date | null {
@@ -1642,6 +1690,7 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
     const hist = await this.prisma.equipeMensagem.findMany({ where: { chatId: ctx.chatId, chave: null }, orderBy: { id: 'desc' }, take: 18 });
     const conversa = hist.reverse().map((m) => `[${new Date(m.criadoEm.getTime() - 3 * 3600_000).toISOString().slice(11, 16)}] ${m.autor}: ${m.texto.slice(0, 600)}`).join('\n');
     const modelos = ctx.persona === 'engenharia' ? await this.modelosGuardados(ctx.chatId) : [];
+    const licoes = await this.aprendizados(ctx.persona);
     const fotosRecentes = ctx.persona === 'engenharia' ? await this.contarFotosRecentes(ctx.chatId) : 0;
     const fixo = [
       `Você é ${p.nome} ("${p.apelido}"), ${p.cargo} do Grupo Cherkesian — fábrica de uniformes profissionais (empresas: Cherkesian Têxtil, HC Quality e Yerevan Confecções). O dono é o Herberth Cherkesian.`,
@@ -1672,6 +1721,10 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
         : '',
       '- Cobrança de funcionário: só com pendência concreta (o quê, de qual pedido/OP/OC, até quando). Firme e educado, sem expor a pessoa.',
       ctx.persona === 'diretor' ? '- Como diretor: consultas rápidas você mesmo responde; trabalho da área de um colega, use delegar. Não diga "vou fazer" sem fazer ou delegar na mesma resposta.' : '- Se o pedido for claramente de outra área, faça o que estiver ao seu alcance e diga quem da equipe cuida do resto.',
+      '- APRENDER: quando o Herberth corrigir você ou disser como algo deve ser feito, chame guardar_aprendizado com a regra geral na mesma resposta — ele não quer repetir nada. Correção de outra pessoa: siga no caso e pergunte ao Herberth se vira regra.',
+      ...(licoes.length
+        ? ['', 'APRENDIZADOS (o Herberth já ensinou — siga SEMPRE, valem mais que o seu jeito padrão):', ...licoes.map((l, i) => `${i + 1}. ${l.texto}${l.para === 'equipe' ? ' (equipe)' : ''}`)]
+        : []),
       '',
       'Ferramentas disponíveis agora:', ferramentas.map((f) => `- ${f.def.name}`).join('\n'),
     ].join('\n');
