@@ -1004,6 +1004,13 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
    */
   private async registrarModelos(robo: PersonaId, chatId: string, autor: string, msg: TgMessage) {
     for (const m of EquipeService.arquivosDa(msg)) {
+      const foto = m.photo?.length ? m.photo[m.photo.length - 1] : null;
+      const img = foto ? { fileId: foto.file_id, nome: `foto-${m.message_id}.jpg`, mime: 'image/jpeg' }
+        : m.document && /^image\/(png|jpe?g|webp)$/i.test(m.document.mime_type ?? '') ? { fileId: m.document.file_id, nome: m.document.file_name ?? `imagem-${m.message_id}`, mime: m.document.mime_type! } : null;
+      if (img) {
+        await this.guardar(chatId, autor, null, JSON.stringify({ robo, ...img }), `img:${chatId}:${m.message_id}`).catch(() => undefined);
+        continue;
+      }
       const d = m.document;
       if (!d || !tipoModelo(d.file_name ?? '', d.mime_type ?? '')) continue;
       const dados = { robo, fileId: d.file_id, nome: d.file_name ?? 'arquivo', mime: d.mime_type ?? '' };
@@ -1011,12 +1018,42 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
+  static FOTOS_VALEM_MS = 3 * 3600_000;
+
+  /** As últimas N fotos/imagens mandadas neste chat (3 h), na ordem em que chegaram. */
+  private async fotosDoChat(chatId: string, n: number): Promise<AnexoIn[]> {
+    const linhas = await this.prisma.equipeMensagem.findMany({
+      where: { chatId, chave: { startsWith: `img:${chatId}:` }, criadoEm: { gte: new Date(Date.now() - EquipeService.FOTOS_VALEM_MS) } },
+      orderBy: { id: 'desc' }, take: Math.max(1, Math.min(6, Math.floor(n) || 1)),
+    }).catch(() => []);
+    const saida: AnexoIn[] = [];
+    for (const l of linhas.reverse()) {
+      try {
+        const g = JSON.parse(l.texto) as { robo: PersonaId; fileId: string; nome: string; mime: string };
+        const bot = this.bots.get(g.robo);
+        if (!bot) continue;
+        const f = await bot.baixar(g.fileId);
+        saida.push({ nome: g.nome, mediaType: g.mime, data: f.base64 });
+      } catch (e) {
+        this.logger.warn(`foto guardada: ${(e as Error).message}`);
+      }
+    }
+    return saida;
+  }
+
+  private async contarFotosRecentes(chatId: string): Promise<number> {
+    // Promise.resolve: um erro síncrono do cliente também cai no catch (lista é só dica para o agente).
+    return Promise.resolve().then(() => this.prisma.equipeMensagem.count({
+      where: { chatId, chave: { startsWith: `img:${chatId}:` }, criadoEm: { gte: new Date(Date.now() - EquipeService.FOTOS_VALEM_MS) } },
+    })).catch(() => 0);
+  }
+
   /** Lista dos PDF/PowerPoint guardados no chat (para o Eduardo saber que tem). */
   private async modelosGuardados(chatId: string): Promise<Array<{ nome: string; quando: string }>> {
     const desde = new Date(Date.now() - EquipeService.MODELO_VALE_DIAS * 86_400_000);
-    const linhas = await this.prisma.equipeMensagem.findMany({
+    const linhas = await Promise.resolve().then(() => this.prisma.equipeMensagem.findMany({
       where: { chatId, chave: { startsWith: `arq:${chatId}:` }, criadoEm: { gte: desde } }, orderBy: { id: 'desc' }, take: 10,
-    }).catch(() => []);
+    })).catch(() => []);
     return linhas.map((l) => {
       let nome = 'arquivo';
       try { nome = (JSON.parse(l.texto) as { nome?: string }).nome ?? nome; } catch { /* linha antiga */ }
@@ -1315,7 +1352,8 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
             'Use sempre que pedirem mockup, montagem, foto de catálogo ou "como vai ficar" da peça. Sem imagem no pedido, peça para mandar. Logo junto (PNG) entra como referência e é reproduzido como está. ' +
             'Leva 1–3 minutos e custa 3 gerações na OpenAI: rode UMA vez por peça. Depois diga em uma frase o que foi enviado.',
           input_schema: { type: 'object', properties: {
-            instrucoes: { type: 'string', description: 'O que a pessoa pediu de específico (cor, posição do bordado, manga longa…), em português. Vazio se não pediu nada.' },
+            instrucoes: { type: 'string', description: 'Em português, a LISTA de detalhes da peça que você vê nas imagens e que o mockup TEM de ter (posição e cores do logo/bordado, faixas, recortes, gola, punhos, bolsos, aviamentos), o que NÃO pode aparecer (o que a pessoa disse que não existe) e o que ela pediu. Quanto mais explícito, mais fiel sai.' },
+            fotos_do_chat: { type: 'integer', description: 'Quando as fotos foram mandadas em mensagens ANTERIORES (não junto com este pedido): quantas das últimas fotos do chat usar (1 a 6), ex.: 2 = frente e costas mandadas logo antes.' },
             pagina: { type: 'integer', description: 'Quando a peça está num PDF (book/ficha técnica) ou PowerPoint mandado no chat: a página/slide da peça. O print sai sozinho e vira a referência.' },
             recorte: RECORTE_SCHEMA,
           } },
@@ -1323,6 +1361,7 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
         run: async (_e, input) => {
           if (!this.mockup) return { erro: 'Mockup com IA indisponível neste servidor.' };
           let imagens = (ctx.anexos ?? []).filter((a) => /^image\/(png|jpe?g|webp)$/i.test(a.mediaType));
+          if (!imagens.length && input.fotos_do_chat != null && input.pagina == null) imagens = await this.fotosDoChat(ctx.chatId, Number(input.fotos_do_chat));
           if (input.pagina != null) {
             const p = await this.printDoAnexo(ctx, Number(input.pagina), input.recorte as Recorte | undefined, false);
             if ('erro' in p) return p;
@@ -1603,6 +1642,7 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
     const hist = await this.prisma.equipeMensagem.findMany({ where: { chatId: ctx.chatId, chave: null }, orderBy: { id: 'desc' }, take: 18 });
     const conversa = hist.reverse().map((m) => `[${new Date(m.criadoEm.getTime() - 3 * 3600_000).toISOString().slice(11, 16)}] ${m.autor}: ${m.texto.slice(0, 600)}`).join('\n');
     const modelos = ctx.persona === 'engenharia' ? await this.modelosGuardados(ctx.chatId) : [];
+    const fotosRecentes = ctx.persona === 'engenharia' ? await this.contarFotosRecentes(ctx.chatId) : 0;
     const fixo = [
       `Você é ${p.nome} ("${p.apelido}"), ${p.cargo} do Grupo Cherkesian — fábrica de uniformes profissionais (empresas: Cherkesian Têxtil, HC Quality e Yerevan Confecções). O dono é o Herberth Cherkesian.`,
       `Você faz parte da EQUIPE VIRTUAL do Herberth: assistentes de IA ligados ao ERP que trabalham por ele num grupo do Telegram. Fale como uma pessoa de verdade da empresa, com naturalidade — mas se alguém perguntar, diga com tranquilidade que é um assistente virtual.`,
@@ -1625,7 +1665,7 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
         ? '- NF-e de venda de expedição: use preparar_nf; quem confirma é uma pessoa, escrevendo "EMITIR NF <código>". Cancelar nota, carta de correção, NF avulsa, remessa e devolução você ainda não faz: diga que é pelo ERP › Notas fiscais. NF de FORNECEDOR (compra) para dar entrada: use preparar_entrada_nf (nfs_entrada_pendentes lista as que faltam na SEFAZ); SEMPRE pergunte ao Herberth se já está paga e qual a forma de pagamento — quem lança é ele, respondendo "ENTRADA NF <código> PAGO <forma>" ou "A PAGAR <forma>"; você nunca supõe o pagamento. Contas a pagar, a receber e compras você CONSULTA (títulos, vencidos, ordens de compra) e avisa; valores só no privado. Pagar, dar baixa, mexer em banco e apagar coisas você não faz.'
         : '- Nota fiscal de venda de expedição quem emite é a Bia (fiscal)' + (ctx.persona === 'diretor' ? ': use delegar com agente fiscal.' : ': diga para chamar a Bia.') + ' O que não tem ferramenta (cancelar nota, pagar, mexer em banco, apagar coisas) você não faz: diga que ainda não tem acesso e quem deve fazer.',
       ctx.persona === 'engenharia'
-        ? '- BOOK/CATÁLOGO EM PDF OU POWERPOINT: VOCÊ MESMO abre e tira o print. Fluxo: print_do_arquivo sem pagina (vê quantas páginas e o conteúdo) → print_do_arquivo com a pagina e o recorte da peça (o print vai no chat) → gerar_mockup (usa o último print). Vários modelos: um de cada vez, avisando no chat. NUNCA peça para a pessoa abrir o PDF ou tirar print — se no histórico você disse que não conseguia, isso mudou: agora consegue. Só peça o arquivo se não houver nenhum guardado no chat.'
+        ? '- FOTOS MANDADAS ANTES: se pedirem mockup "das imagens que mandei", use gerar_mockup com fotos_do_chat (quantas das últimas fotos), sem pedir para reenviar. Em instrucoes liste TODOS os detalhes que você vê e o que a pessoa disse que não tem; confira o resultado com a foto e, se faltar algo, gere de novo com a correção.\n- BOOK/CATÁLOGO EM PDF OU POWERPOINT: VOCÊ MESMO abre e tira o print. Fluxo: print_do_arquivo sem pagina (vê quantas páginas e o conteúdo) → print_do_arquivo com a pagina e o recorte da peça (o print vai no chat) → gerar_mockup (usa o último print). Vários modelos: um de cada vez, avisando no chat. NUNCA peça para a pessoa abrir o PDF ou tirar print — se no histórico você disse que não conseguia, isso mudou: agora consegue. Só peça o arquivo se não houver nenhum guardado no chat.'
         : '',
       ctx.persona === 'qualidade'
         ? '- AUDITORIA: os achados vêm SÓ de auditar_pedido/auditoria_geral (regras fixas). Você explica o fato, a evidência que falta e o risco, e sugere o que fazer. Você NÃO aprova, NÃO bloqueia, NÃO altera nada no ERP e NUNCA diz que algo está "conforme", "aprovado" ou "certificado" — sem achado quer dizer só que as checagens automáticas não acharam nada. Decisão e assinatura são do Herberth.'
@@ -1645,7 +1685,8 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
       ...(ctx.persona === 'engenharia'
         ? ['', modelos.length
           ? `PDF/PowerPoint guardados neste chat (abra com print_do_arquivo, campo arquivo = parte do nome): ${modelos.map((m) => `"${m.nome}" (${m.quando})`).join(', ')}.`
-          : 'Nenhum PDF/PowerPoint guardado neste chat nos últimos 7 dias.']
+          : 'Nenhum PDF/PowerPoint guardado neste chat nos últimos 7 dias.',
+        `Fotos/imagens mandadas neste chat nas últimas 3 h (usáveis com fotos_do_chat): ${fotosRecentes}.`]
         : []),
       'Conversa recente neste chat (mais antiga primeiro):', conversa || '(sem histórico)',
     ].join('\n');

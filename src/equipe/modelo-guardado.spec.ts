@@ -14,8 +14,8 @@ function montar() {
         linhas.push({ id: linhas.length + 1, chatId: data.chatId, chave: data.chave ?? null, texto: data.texto, criadoEm: new Date() });
         return {};
       }),
-      findMany: jest.fn(async ({ where }: { where: { chatId: string; chave: { startsWith: string } } }) =>
-        linhas.filter((l) => l.chatId === where.chatId && l.chave?.startsWith(where.chave.startsWith)).sort((a, b) => b.id - a.id)),
+      findMany: jest.fn(async ({ where, take }: { where: { chatId: string; chave: { startsWith: string } }; take?: number }) =>
+        linhas.filter((l) => l.chatId === where.chatId && l.chave?.startsWith(where.chave.startsWith)).sort((a, b) => b.id - a.id).slice(0, take ?? 99)),
     },
   };
   const config = { get: (k: string) => ({ EQUIPE_ROTINAS: 'off' } as Record<string, string>)[k] };
@@ -26,6 +26,7 @@ function montar() {
   const priv = svc as unknown as {
     registrarModelos(robo: string, chatId: string, autor: string, msg: unknown): Promise<void>;
     modeloDoChat(ctx: unknown, nome?: string): Promise<{ nome: string; data: string } | { erro: string }>;
+    fotosDoChat(chatId: string, n: number): Promise<Array<{ nome: string; mediaType: string }>>;
   };
   return { priv, linhas, baixados };
 }
@@ -39,7 +40,7 @@ describe('PDF/PowerPoint guardado no chat para o Eduardo', () => {
     await priv.registrarModelos('diretor', '-5', 'Herberth', doc(11, 'ficha braspress.pptx', 'application/vnd.openxmlformats-officedocument.presentationml.presentation'));
     await priv.registrarModelos('diretor', '-5', 'Herberth', { ...doc(12, 'foto.jpg', 'image/jpeg') });
     await priv.registrarModelos('diretor', '-5', 'Herberth', doc(10, 'BOOK BK 2025.pdf')); // mesmo update de novo: não duplica
-    expect(linhas.map((l) => l.chave)).toEqual(['arq:-5:10', 'arq:-5:11']);
+    expect(linhas.map((l) => l.chave)).toEqual(['arq:-5:10', 'arq:-5:11', 'img:-5:12']); // JPG em arquivo = foto
 
     const ultimo = await priv.modeloDoChat({ chatId: '-5', anexos: [] });
     expect(ultimo).toMatchObject({ nome: 'ficha braspress.pptx' });
@@ -55,5 +56,19 @@ describe('PDF/PowerPoint guardado no chat para o Eduardo', () => {
     expect(junto).toMatchObject({ nome: 'novo.pdf' });
     expect(baixados).toEqual([]);
     expect(await priv.modeloDoChat({ chatId: '-9', anexos: [] })).toMatchObject({ erro: expect.stringMatching(/Nenhum PDF/) });
+  });
+
+  it('fotos mandadas em mensagens anteriores: as últimas N, na ordem em que chegaram (PDF não entra)', async () => {
+    const { priv, linhas, baixados } = montar();
+    const foto = (id: number) => ({ message_id: id, chat: { id: -5, type: 'group' }, date: 1, photo: [{ file_id: `P${id}p` }, { file_id: `P${id}` }] });
+    await priv.registrarModelos('diretor', '-5', 'Herberth', foto(20));
+    await priv.registrarModelos('diretor', '-5', 'Herberth', doc(21, 'BOOK.pdf'));
+    await priv.registrarModelos('diretor', '-5', 'Herberth', foto(22));
+    await priv.registrarModelos('diretor', '-5', 'Herberth', foto(23));
+    expect(linhas.map((l) => l.chave)).toEqual(['img:-5:20', 'arq:-5:21', 'img:-5:22', 'img:-5:23']);
+    const f = await priv.fotosDoChat('-5', 2);
+    expect(f.map((x) => x.nome)).toEqual(['foto-22.jpg', 'foto-23.jpg']);
+    expect(f[0].mediaType).toBe('image/jpeg');
+    expect(baixados).toEqual(['P22', 'P23']); // a maior resolução de cada foto
   });
 });
