@@ -184,6 +184,32 @@ export function textoTelegram(s: string): string {
     .trim();
 }
 
+/**
+ * Emoji partido ao meio (metade de um par UTF-16) deixa o JSON do pedido inválido
+ * para a IA ("unexpected end of hex escape", 400). Foi o que calou TODOS os robôs
+ * no grupo em 16/12/2026: o resumo das 17h30 tinha um emoji na posição 1000 e o
+ * histórico corta cada mensagem em 1000 caracteres.
+ */
+const SURROGATE_SOLTO = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
+export function textoValido(s: string): string {
+  return String(s ?? '').replace(SURROGATE_SOLTO, '');
+}
+/** `slice` que não parte emoji. */
+export function cortarTexto(s: string, max: number): string {
+  return textoValido(String(s ?? '').slice(0, max));
+}
+/** Limpa todas as strings de um pedido (system, mensagens, resultados de ferramenta) sem mudar a forma. */
+export function semTextoQuebrado<T>(v: T): T {
+  if (typeof v === 'string') return textoValido(v) as unknown as T;
+  if (Array.isArray(v)) return v.map((x) => semTextoQuebrado(x)) as unknown as T;
+  if (v && typeof v === 'object' && Object.getPrototypeOf(v) === Object.prototype) {
+    const o: Record<string, unknown> = {};
+    for (const [k, x] of Object.entries(v as Record<string, unknown>)) o[k] = semTextoQuebrado(x);
+    return o as T;
+  }
+  return v;
+}
+
 /** Quebra em pedaços de até 4000 caracteres (limite do Telegram é 4096), preferindo fim de linha. */
 export function partirMensagem(s: string, max = 4000): string[] {
   const out: string[] = [];

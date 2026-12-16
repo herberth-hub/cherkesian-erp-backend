@@ -20,7 +20,7 @@ import { FiscalEquipeService } from './fiscal.service';
 import { AuditoriaEquipeService } from './auditoria.service';
 import { perfilPodeAcessar, podeVerFinanceiro } from '../common/rbac/acesso.config';
 import { SecaoRelatorio, nomeArquivo, relatorioPdf } from './relatorio-pdf';
-import { ACOES_ERP, COLEGAS, ORDEM_PERSONAS, PERSONAS, PersonaId, agoraSP, chamouTodos, partirMensagem, personaChamada, personasChamadas, rotinasDaVez, textoTelegram } from './personas';
+import { ACOES_ERP, COLEGAS, ORDEM_PERSONAS, PERSONAS, PersonaId, agoraSP, chamouTodos, cortarTexto, partirMensagem, personaChamada, personasChamadas, rotinasDaVez, semTextoQuebrado, textoTelegram } from './personas';
 import { TelegramBot, TgMessage, TgUpdate, segredoWebhook } from './telegram';
 import { CHAVES_VOZ, ChaveVoz, VozEquipe, formatoChaveVoz, testarChaveVoz } from './voz';
 import { cifrar, decifrar, pareceTokenTelegram } from './cofre';
@@ -876,7 +876,7 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async guardar(chatId: string, autor: string, agente: PersonaId | null, texto: string, chave?: string) {
-    await this.prisma.equipeMensagem.create({ data: { empresaId: this.empresaId, chatId, autor, agente, texto: texto.slice(0, 8000), chave } });
+    await this.prisma.equipeMensagem.create({ data: { empresaId: this.empresaId, chatId, autor, agente, texto: cortarTexto(texto, 8000), chave } });
   }
 
   // ===================== O agente trabalhando =====================
@@ -961,11 +961,12 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
         const resp = await this.client.messages.create({
           model: (ctx.persona === 'diretor' && this.config.get<string>('EQUIPE_MODEL_DIRETOR')) || this.model,
           max_tokens: 3000,
-          system,
+          system: semTextoQuebrado(system),
           tools: ferramentas.map((x) => x.def),
           // Cache: ferramentas + parte fixa do system (marcada lá) e, dentro do ciclo
           // de ferramentas, a conversa até aqui — cada volta relê o resto a 10% do preço.
-          messages: comCacheNoFim(messages),
+          // semTextoQuebrado: um emoji partido em qualquer corte invalida o pedido inteiro.
+          messages: semTextoQuebrado(comCacheNoFim(messages)),
         });
         if (resp.stop_reason !== 'tool_use') {
           const txt = resp.content.filter((b): b is Anthropic.TextBlock => b.type === 'text').map((b) => b.text).join('\n').trim();
@@ -1940,7 +1941,7 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
     const us = vinc.length ? await this.prisma.usuario.findMany({ where: { id: { in: vinc.map((v) => v.usuarioId!).filter(Boolean) } }, select: { id: true, nome: true, usuario: true, acesso: true, cargo: true, setor: true } }) : [];
     const pessoas = us.map((u) => `- ${u.nome} (login ${u.usuario}, perfil ${u.acesso}${u.cargo ? ', ' + u.cargo : ''}${u.setor ? ', ' + u.setor : ''})`).join('\n');
     const hist = await this.prisma.equipeMensagem.findMany({ where: { chatId: ctx.chatId, chave: null }, orderBy: { id: 'desc' }, take: 30 });
-    const conversa = hist.reverse().map((m) => `[${new Date(m.criadoEm.getTime() - 3 * 3600_000).toISOString().slice(11, 16)}] ${m.autor}: ${m.texto.slice(0, 1000)}`).join('\n');
+    const conversa = hist.reverse().map((m) => `[${new Date(m.criadoEm.getTime() - 3 * 3600_000).toISOString().slice(11, 16)}] ${m.autor}: ${cortarTexto(m.texto, 1000)}`).join('\n');
     const trabalho = ctx.persona === 'engenharia' ? await this.trabalhoDoChat(ctx.chatId) : null;
     const modelos = ctx.persona === 'engenharia' ? await this.modelosGuardados(ctx.chatId) : [];
     const licoes = await this.aprendizados(ctx.persona);
