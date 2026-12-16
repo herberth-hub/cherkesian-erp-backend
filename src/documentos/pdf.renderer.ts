@@ -19,8 +19,15 @@ export type Pdf = InstanceType<typeof PDFDocument>;
 
 const BRL = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
 export const money = (v: unknown) => BRL.format(Number(v ?? 0));
-export const dataBR = (d?: Date | string | null) =>
-  d ? new Date(d).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' }) : '—';
+export const dataBR = (d?: Date | string | null) => {
+  if (!d) return '—';
+  const dt = new Date(d);
+  // Data SEM hora (prazo de entrega, vencimento: "2027-01-20" gravado 00:00 UTC) é
+  // o dia do calendário: em Brasília virava 21h do dia ANTERIOR e a proposta saía
+  // com o prazo um dia antes (145 de 153 pedidos com prazo, dez/2026).
+  const soData = dt.getUTCHours() === 0 && dt.getUTCMinutes() === 0 && dt.getUTCSeconds() === 0 && dt.getUTCMilliseconds() === 0;
+  return dt.toLocaleDateString('pt-BR', { timeZone: soData ? 'UTC' : 'America/Sao_Paulo' });
+};
 
 /** Cria o documento A4 com papel timbrado (cabeçalho + rodapé em toda página). */
 // Logo da empresa (data URI base64) usado no cabeçalho. Single-tenant: setado

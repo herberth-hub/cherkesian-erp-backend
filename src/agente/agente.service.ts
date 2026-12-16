@@ -17,6 +17,7 @@ import { ClientesService } from '../clientes/clientes.service';
 import { RhService } from '../rh/rh.service';
 import { CreateClienteDto } from '../clientes/dto/create-cliente.dto';
 import { CreatePedidoDto } from '../pedidos/dto/create-pedido.dto';
+import { buscarClientes, buscarProdutos, normCod, normTxt } from './busca-erp';
 
 /** Mensagem trocada com o assistente (texto simples, sem blocos de ferramenta). */
 export interface ChatMsg {
@@ -256,7 +257,18 @@ export class AgenteService {
     switch (tipo) {
       case 'criar_cliente': {
         const r = await this.clientes.create(dados as unknown as CreateClienteDto, eId);
-        return { ok: true, resumo: `Cliente "${r.nome}" cadastrado (código #${r.id}).`, resultado: r };
+        // CNPJ: completa endereço fiscal/IBGE pela Receita já no cadastro, para a NF
+        // não travar depois (CPF não tem consulta). Falhar aqui não desfaz o cadastro.
+        let extra = '';
+        if (String(r.cnpjCpf ?? '').replace(/\D/g, '').length === 14) {
+          try {
+            await this.clientes.completarFiscal(r.id, eId, false, user);
+            extra = ' Endereço fiscal completado pela Receita (CNPJ).';
+          } catch (e) {
+            extra = ` (Não consegui completar o endereço fiscal: ${(e as Error).message})`;
+          }
+        }
+        return { ok: true, resumo: `Cliente "${r.nome}" cadastrado (código #${r.id}).${extra}`, resultado: r };
       }
       case 'criar_orcamento': {
         const r = await this.pedidos.create(dados as unknown as CreatePedidoDto, eId, user.usuario);
@@ -395,7 +407,7 @@ export class AgenteService {
       },
       {
         areas: ['clientes'],
-        def: { name: 'listar_clientes', description: 'Lista clientes (nome, fantasia, CNPJ/CPF, cidade/UF, segmento).', input_schema: { type: 'object', properties: { busca: { type: 'string' }, limite: { type: 'integer' } } } },
+        def: { name: 'listar_clientes', description: 'Procura clientes por nome, fantasia, CNPJ/CPF (com ou sem pontuação) ou cidade — sem acento. Devolve o id (use em criar_orcamento), CNPJ/CPF, cidade e se o endereço já está cadastrado. SEMPRE procure antes de cadastrar: procure pelo documento e pelo nome.', input_schema: { type: 'object', properties: { busca: { type: 'string' }, limite: { type: 'integer' } } } },
         run: (empresaId, input) => this.clientesLista(empresaId, input),
       },
       {
@@ -410,7 +422,7 @@ export class AgenteService {
       },
       {
         areas: ['precificacao', 'cadastros'],
-        def: { name: 'listar_produtos', description: 'Lista produtos (código, categoria, descrição, preço base).', input_schema: { type: 'object', properties: { busca: { type: 'string' }, limite: { type: 'integer' } } } },
+        def: { name: 'listar_produtos', description: 'Procura produtos do catálogo por CÓDIGO (PRD-CAL-0007, CAL-0007 ou 0007 — o código impresso na etiqueta "REF ..."), referência do cliente, nome (sem acento; ex.: "calca cos elastico"), cor ou cliente (ex.: CONSIGAZ). Devolve produtoId, descrição, cor, grade e PREÇO de venda do cadastro. Use antes de criar_orcamento e NÃO pergunte o preço se preco_base vier preenchido.', input_schema: { type: 'object', properties: { busca: { type: 'string' }, limite: { type: 'integer' } } } },
         run: (empresaId, input) => this.produtosLista(empresaId, input),
       },
       {
@@ -487,29 +499,59 @@ export class AgenteService {
       // ===== AÇÕES (propostas — confirmadas pelo usuário) =====
       acao(
         'criar_cliente',
-        { name: 'criar_cliente', description: 'PROPÕE cadastrar um novo cliente. Requer o nome; opcional fantasia, CNPJ/CPF, cidade/UF, segmento, telefone, e-mail.', input_schema: { type: 'object', properties: { nome: { type: 'string' }, fantasia: { type: 'string' }, cnpjCpf: { type: 'string' }, cidadeUf: { type: 'string' }, segmento: { type: 'string' }, telefone: { type: 'string' }, email: { type: 'string' } }, required: ['nome'] } },
-        async (_e, input) => {
+        { name: 'criar_cliente', description: 'Cadastra um cliente NOVO (procure antes com listar_clientes — se já existir, o cadastro é recusado e devolve o id). Requer o nome; mande TUDO o que tiver da foto/mensagem: CNPJ/CPF, endereço (logradouro, número, bairro, cidade, UF, CEP), telefone, e-mail, contato. Com CNPJ ou CEP o ERP completa sozinho o resto do endereço fiscal.', input_schema: { type: 'object', properties: { nome: { type: 'string' }, fantasia: { type: 'string' }, cnpjCpf: { type: 'string' }, logradouro: { type: 'string' }, numero: { type: 'string' }, bairro: { type: 'string' }, municipio: { type: 'string' }, uf: { type: 'string' }, cep: { type: 'string' }, cidadeUf: { type: 'string' }, contato: { type: 'string' }, segmento: { type: 'string' }, telefone: { type: 'string' }, email: { type: 'string' } }, required: ['nome'] } },
+        async (empresaId, input) => {
           const nome = String(input.nome ?? '').trim();
           if (!nome) throw new BadRequestException('Informe o nome do cliente.');
-          const dados = { nome, fantasia: input.fantasia, cnpjCpf: input.cnpjCpf, cidadeUf: input.cidadeUf, segmento: input.segmento, telefone: input.telefone, email: input.email };
-          return { dados, descricao: `Cadastrar cliente "${nome}"${input.cidadeUf ? ' (' + input.cidadeUf + ')' : ''}` };
+          // Não duplica: mesmo CNPJ/CPF ou mesmo nome = já é cliente.
+          const doc = String(input.cnpjCpf ?? '').replace(/\D/g, '');
+          const todos = await this.prisma.cliente.findMany({ where: { empresaId }, select: { id: true, nome: true, cnpjCpf: true } });
+          const igual = todos.find((c) => (doc.length >= 11 && String(c.cnpjCpf ?? '').replace(/\D/g, '') === doc) || normTxt(c.nome) === normTxt(nome));
+          if (igual) throw new BadRequestException(`Cliente já cadastrado: #${igual.id} ${igual.nome}. Use o id ${igual.id} no orçamento (não cadastre de novo).`);
+          const txt = (v: unknown) => (String(v ?? '').trim() || undefined);
+          const municipio = txt(input.municipio);
+          const uf = txt(input.uf)?.toUpperCase();
+          const dados = {
+            nome, fantasia: txt(input.fantasia), cnpjCpf: txt(input.cnpjCpf), contato: txt(input.contato), segmento: txt(input.segmento), telefone: txt(input.telefone), email: txt(input.email),
+            logradouro: txt(input.logradouro), numeroEndereco: txt(input.numero), bairro: txt(input.bairro), municipio, uf, cep: txt(input.cep)?.replace(/\D/g, ''),
+            cidadeUf: txt(input.cidadeUf) ?? (municipio ? [municipio, uf].filter(Boolean).join('/') : undefined),
+          };
+          return { dados, descricao: `Cadastrar cliente "${nome}"${dados.cidadeUf ? ' (' + dados.cidadeUf + ')' : ''}` };
         },
       ),
       acao(
         'criar_orcamento',
-        { name: 'criar_orcamento', description: 'PROPÕE criar um orçamento. Informe o cliente (nome ou id) e os itens (descrição, quantidade, valor unitário). Opcional: prazo de entrega.', input_schema: { type: 'object', properties: { cliente: { type: 'string', description: 'Nome ou id do cliente.' }, itens: { type: 'array', items: { type: 'object', properties: { descricao: { type: 'string' }, quantidade: { type: 'integer' }, valorUnit: { type: 'number' }, produtoId: { type: 'integer' } }, required: ['quantidade', 'valorUnit'] } }, prazoEntrega: { type: 'string', description: 'Prazo de entrega no formato AAAA-MM-DD (opcional).' }, formaPagamento: { type: 'string' }, obs: { type: 'string' }, a_vista_confirmado: { type: 'boolean', description: 'Cliente com RESTRIÇÃO de crédito e pagamento À VISTA: true depois que a pessoa concordou em seguir à vista (qualquer "sim", "pode", "ok", "confirmo"). Pergunte UMA vez; com o sim, chame de novo com true — não peça palavra exata nem chame outro colega. A PRAZO com restrição só o admin libera no ERP.' } }, required: ['cliente', 'itens'] } },
+        { name: 'criar_orcamento', description: 'Cria um orçamento. Cliente = id (de listar_clientes) ou nome/CNPJ. Cada item: produtoId OU codigo do produto (PRD-CAL-0007) — o preço do cadastro é usado se valorUnit não vier — ou descrição livre com valorUnit (peça nova). Tamanhos: grade {"M":3} (a quantidade vira a soma). Opcional: cor, prazo de entrega.', input_schema: { type: 'object', properties: { cliente: { type: 'string', description: 'Id do cliente (preferível) ou nome/CNPJ.' }, itens: { type: 'array', items: { type: 'object', properties: { produtoId: { type: 'integer' }, codigo: { type: 'string', description: 'Código do produto (ex.: PRD-CAL-0007).' }, descricao: { type: 'string' }, cor: { type: 'string' }, grade: { type: 'object', description: 'Quantidade por tamanho, ex.: {"P":2,"M":3}.', additionalProperties: { type: 'integer' } }, quantidade: { type: 'integer' }, valorUnit: { type: 'number', description: 'Preço unitário. Omitir = preço do cadastro do produto.' } } } }, prazoEntrega: { type: 'string', description: 'Prazo de entrega no formato AAAA-MM-DD (opcional).' }, formaPagamento: { type: 'string' }, obs: { type: 'string' }, a_vista_confirmado: { type: 'boolean', description: 'Cliente com RESTRIÇÃO de crédito e pagamento À VISTA: true depois que a pessoa concordou em seguir à vista (qualquer "sim", "pode", "ok", "confirmo"). Pergunte UMA vez; com o sim, chame de novo com true — não peça palavra exata nem chame outro colega. A PRAZO com restrição só o admin libera no ERP.' } }, required: ['cliente', 'itens'] } },
         async (empresaId, input) => {
           const { id: clienteId, nome } = await this.resolverCliente(empresaId, input.cliente);
           const itensIn = Array.isArray(input.itens) ? (input.itens as Record<string, unknown>[]) : [];
           if (!itensIn.length) throw new BadRequestException('Informe ao menos um item.');
-          const itens = itensIn.map((it) => {
-            const quantidade = Number(it.quantidade);
-            const valorUnit = Number(it.valorUnit);
-            if (!it.descricao && !it.produtoId) throw new BadRequestException('Cada item precisa de descrição ou produtoId.');
+          const itens = [];
+          for (const it of itensIn) {
+            let produtoId = it.produtoId ? Number(it.produtoId) : undefined;
+            let precoCadastro: number | null = null;
+            let corCadastro: string | null = null;
+            if (!produtoId && it.codigo) {
+              const p = await this.resolverProdutoPorCodigo(empresaId, it.codigo);
+              produtoId = p!.id;
+              precoCadastro = p!.precoBase ? num(p!.precoBase) : null;
+              corCadastro = p!.cor ?? null;
+            } else if (produtoId) {
+              const p = await this.prisma.produto.findFirst({ where: { id: produtoId, empresaId }, select: { precoBase: true, cor: true } });
+              if (!p) throw new NotFoundException(`Produto ${produtoId} não encontrado.`);
+              precoCadastro = p.precoBase ? num(p.precoBase) : null;
+              corCadastro = p.cor ?? null;
+            }
+            const grade = it.grade && typeof it.grade === 'object' ? (it.grade as Record<string, number>) : undefined;
+            const somaGrade = grade ? Object.values(grade).reduce((s, q) => s + (Math.round(Number(q)) > 0 ? Math.round(Number(q)) : 0), 0) : 0;
+            const quantidade = somaGrade || Number(it.quantidade);
+            const valorUnit = it.valorUnit != null && it.valorUnit !== '' ? Number(it.valorUnit) : (precoCadastro ?? NaN);
+            if (!it.descricao && !produtoId) throw new BadRequestException('Cada item precisa de produtoId/código ou de descrição.');
             if (!(quantidade >= 1)) throw new BadRequestException('Quantidade de item deve ser ao menos 1.');
-            if (!(valorUnit > 0)) throw new BadRequestException('Valor unitário deve ser positivo.');
-            return { produtoId: it.produtoId ? Number(it.produtoId) : undefined, descricao: it.descricao as string | undefined, quantidade, valorUnit };
-          });
+            if (!(valorUnit > 0)) throw new BadRequestException(produtoId ? 'O produto não tem preço no cadastro: informe valorUnit.' : 'Valor unitário deve ser positivo.');
+            const cor = String(it.cor ?? '').trim() || corCadastro || undefined;
+            itens.push({ produtoId, descricao: it.descricao as string | undefined, quantidade, valorUnit, ...(cor ? { cor } : {}), ...(somaGrade ? { grade } : {}) });
+          }
           const total = itens.reduce((s, it) => s + it.quantidade * it.valorUnit, 0);
           const prazo = input.prazoEntrega ? String(input.prazoEntrega) : undefined;
           const dados = { clienteId, itens, prazoEntrega: prazo, formaPagamento: input.formaPagamento, obs: input.obs, ...(input.a_vista_confirmado === true ? { creditoAVistaConfirmado: true } : {}) };
@@ -543,13 +585,35 @@ export class AgenteService {
       const c = await this.prisma.cliente.findUnique({ where: { id: Number(txt) } });
       if (c && c.empresaId === empresaId) return { id: c.id, nome: c.nome };
     }
-    const achados = await this.prisma.cliente.findMany({
-      where: { empresaId, nome: { contains: txt, mode: 'insensitive' } },
-      take: 2,
-      select: { id: true, nome: true },
+    const todos = await this.prisma.cliente.findMany({
+      where: { empresaId },
+      select: { id: true, nome: true, fantasia: true, cnpjCpf: true, cidadeUf: true, municipio: true },
     });
-    if (!achados.length) throw new NotFoundException(`Cliente "${txt}" não encontrado. Cadastre-o antes ou confira o nome.`);
-    return achados[0];
+    const achados = buscarClientes(todos, txt, 12);
+    if (!achados.length) throw new NotFoundException(`Cliente "${txt}" não encontrado (procurei nome, fantasia, CNPJ/CPF e cidade). Se for cliente novo, cadastre com criar_cliente.`);
+    // Nome igual / documento igual = esse. Vários parecidos (ex.: 11 unidades da
+    // CONSIGAZ) NÃO pode pegar o primeiro: o pedido ia para a unidade errada.
+    const exato = achados.filter((c) => normTxt(c.nome) === normTxt(txt) || normTxt(c.fantasia) === normTxt(txt) || (normCod(c.cnpjCpf) && normCod(c.cnpjCpf) === normCod(txt)));
+    if (exato.length === 1) return exato[0];
+    if (achados.length === 1) return achados[0];
+    throw new BadRequestException(
+      `Há ${achados.length} clientes parecidos com "${txt}": ${achados.map((c) => `#${c.id} ${c.fantasia || c.nome}${c.cidadeUf ? ' (' + c.cidadeUf + ')' : ''}`).join('; ')}. Use o id (#) do certo — pela cidade/unidade do pedido; se não der para saber, pergunte UMA vez.`,
+    );
+  }
+
+  /** Item de orçamento por código de produto (ex.: PRD-CAL-0007): vira produtoId + preço do cadastro. */
+  private async resolverProdutoPorCodigo(empresaId: number, codigo: unknown) {
+    const txt = String(codigo ?? '').trim();
+    if (!txt) return null;
+    const todos = await this.prisma.produto.findMany({
+      where: { empresaId },
+      select: { id: true, codigo: true, referencia: true, descricao: true, cor: true, precoBase: true },
+    });
+    const [melhor] = buscarProdutos(todos, txt, 1);
+    if (!melhor || ![normCod(melhor.codigo), normCod(melhor.referencia)].some((c) => c && (c === normCod(txt) || c.endsWith(normCod(txt))))) {
+      throw new NotFoundException(`Produto "${txt}" não encontrado pelo código. Procure com listar_produtos (aceita nome sem acento) e use o produtoId.`);
+    }
+    return melhor;
   }
 
   private async resolverPedido(empresaId: number, ref: unknown) {
@@ -624,23 +688,31 @@ export class AgenteService {
 
   private async clientesLista(empresaId: number, input: Record<string, unknown>) {
     const busca = (input.busca as string | undefined)?.trim();
-    return this.prisma.cliente.findMany({
-      where: { empresaId, ...(busca ? { nome: { contains: busca, mode: 'insensitive' } } : {}) },
+    // Busca na memória (centenas de clientes): nome, fantasia, CNPJ/CPF e cidade,
+    // sem acento — o "contains" do banco só via o nome e com acento exato.
+    const todos = await this.prisma.cliente.findMany({
+      where: { empresaId },
       orderBy: { nome: 'asc' },
-      take: clampLimite(input.limite),
-      select: { nome: true, fantasia: true, cnpjCpf: true, cidadeUf: true, segmento: true },
+      select: { id: true, nome: true, fantasia: true, cnpjCpf: true, cidadeUf: true, municipio: true, uf: true, logradouro: true, numeroEndereco: true, cep: true, segmento: true },
     });
+    return buscarClientes(todos, busca, clampLimite(input.limite)).map((c) => ({
+      id: c.id, nome: c.nome, fantasia: c.fantasia, cnpj_cpf: c.cnpjCpf, cidade_uf: c.cidadeUf || [c.municipio, c.uf].filter(Boolean).join('/'), segmento: c.segmento,
+      endereco_cadastrado: !!(c.logradouro && c.cep),
+    }));
   }
 
   private async produtosLista(empresaId: number, input: Record<string, unknown>) {
     const busca = (input.busca as string | undefined)?.trim();
-    const registros = await this.prisma.produto.findMany({
-      where: { empresaId, ...(busca ? { OR: [{ descricao: { contains: busca, mode: 'insensitive' } }, { categoria: { contains: busca, mode: 'insensitive' } }] } : {}) },
+    const todos = await this.prisma.produto.findMany({
+      where: { empresaId },
       orderBy: { codigo: 'asc' },
-      take: clampLimite(input.limite),
-      select: { codigo: true, categoria: true, descricao: true, cor: true, precoBase: true },
+      select: { id: true, codigo: true, referencia: true, categoria: true, descricao: true, cor: true, grade: true, marca: true, clienteGrupo: true, precoBase: true, precoEspecial: true, tamsEspeciais: true },
     });
-    return registros.map((p) => ({ codigo: p.codigo, categoria: p.categoria, descricao: p.descricao, cor: p.cor, preco_base: p.precoBase ? num(p.precoBase) : null }));
+    return buscarProdutos(todos, busca, clampLimite(input.limite)).map((p) => ({
+      produtoId: p.id, codigo: p.codigo, referencia: p.referencia, categoria: p.categoria, descricao: p.descricao, cor: p.cor, grade: p.grade,
+      cliente_grupo: p.clienteGrupo, preco_base: p.precoBase ? num(p.precoBase) : null,
+      ...(p.precoEspecial ? { preco_especial: num(p.precoEspecial), tamanhos_preco_especial: p.tamsEspeciais } : {}),
+    }));
   }
 
   private async materiaisLista(empresaId: number, input: Record<string, unknown>) {
