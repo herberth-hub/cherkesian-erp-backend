@@ -30,6 +30,9 @@ describe('equipe virtual — quem responde e quando', () => {
     expect(rotinasDaVez(new Date('2026-12-14T12:00:00Z')).map((r) => r.chave)).toEqual(['ecommerce-manha']); // 09:00: só a do Mercado Livre
     expect(rotinasDaVez(new Date('2026-12-12T12:05:00Z')).map((r) => r.chave)).toEqual(['ecommerce-manha']); // sábado 09:05: o ML vende no sábado
     expect(rotinasDaVez(new Date('2026-12-21T11:35:00Z'))).toEqual([]); // segunda nas férias coletivas
+    expect(rotinasDaVez(new Date('2026-12-21T12:05:00Z')).map((r) => r.chave)).toEqual(['ecommerce-manha']); // coletivas: só o Mercado Livre segue
+    expect(rotinasDaVez(new Date('2026-12-22T16:35:00Z')).map((r) => r.chave)).toEqual(['ecommerce-tarde']);
+    expect(rotinasDaVez(new Date('2026-12-22T19:05:00Z'))).toEqual([]); // a auditoria continua parada
     expect(rotinasDaVez(new Date('2027-01-05T11:35:00Z')).map((r) => r.chave)).toEqual(['pcp-manha']); // volta 05/01
   });
 });

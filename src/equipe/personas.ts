@@ -216,6 +216,8 @@ export interface Rotina {
   hora: number;
   minuto: number;
   prompt: string;
+  /** Continua nas férias coletivas (o Mercado Livre não fecha: venda sem aviso vira despacho atrasado). */
+  rodaNasPausas?: boolean;
 }
 
 /** Rotinas automáticas (seg–sex). A janela de 20 min absorve servidor reiniciando. */
@@ -233,11 +235,11 @@ export const ROTINAS: Rotina[] = [
     prompt: 'AUDITORIA DO DIA. Rode auditoria_geral. Poste no grupo: primeiro os achados CRÍTICOS (pedido, cliente, o que falta e por que importa), depois só a contagem dos alertas por tipo. Não cobre ninguém, não aprove nada e não diga que algo está conforme. Se não houver crítico, diga em uma linha e dê a contagem dos alertas. Curto, para ler no celular.',
   },
   {
-    chave: 'ecommerce-manha', persona: 'ecommerce', dias: [1, 2, 3, 4, 5, 6], hora: 9, minuto: 0,
+    chave: 'ecommerce-manha', persona: 'ecommerce', dias: [1, 2, 3, 4, 5, 6], hora: 9, minuto: 0, rodaNasPausas: true,
     prompt: 'ROTINA DO MERCADO LIVRE. Rode ml_resumo. Poste no grupo, curto: (1) vendas a despachar com o prazo de postagem de cada uma (as atrasadas ou que vencem hoje primeiro) e se já viraram pedido no ERP — se não viraram, importe com ml_importar_venda; (2) perguntas sem resposta: para cada uma, prepare a resposta com ml_preparar_resposta (o Herberth aprova com sim); (3) a reputação em uma linha. Se não houver venda nem pergunta, diga em uma linha.',
   },
   {
-    chave: 'ecommerce-tarde', persona: 'ecommerce', dias: [1, 2, 3, 4, 5], hora: 13, minuto: 30,
+    chave: 'ecommerce-tarde', persona: 'ecommerce', dias: [1, 2, 3, 4, 5], hora: 13, minuto: 30, rodaNasPausas: true,
     prompt: 'CONFERÊNCIA DA TARDE DO MERCADO LIVRE. Rode ml_vendas_a_despachar e ml_perguntas. Só fale no grupo se houver venda para postar hoje ou pergunta sem resposta (prepare a resposta com ml_preparar_resposta). Se estiver tudo em dia, responda só "ok".',
   },
   {
@@ -246,12 +248,16 @@ export const ROTINAS: Rotina[] = [
   },
 ];
 
-/** Sem rotina nas férias coletivas (fábrica parada): 19/12/2026 a 04/01/2027. */
+/**
+ * Sem rotina nas férias coletivas (fábrica parada): 19/12/2026 a 04/01/2027 —
+ * menos as do Mercado Livre (`rodaNasPausas`): os anúncios ficam no ar e o
+ * Herberth pediu (16/12) que o aviso de venda a despachar continue chegando.
+ */
 export const PAUSAS: Array<[string, string]> = [['2026-12-19', '2027-01-04']];
 
 export function rotinasDaVez(d = new Date()): Rotina[] {
   const a = agoraSP(d);
-  if (PAUSAS.some(([de, ate]) => a.data >= de && a.data <= ate)) return [];
+  const emPausa = PAUSAS.some(([de, ate]) => a.data >= de && a.data <= ate);
   const min = a.hora * 60 + a.minuto;
-  return ROTINAS.filter((r) => r.dias.includes(a.diaSemana) && min >= r.hora * 60 + r.minuto && min < r.hora * 60 + r.minuto + 20);
+  return ROTINAS.filter((r) => (!emPausa || r.rodaNasPausas) && r.dias.includes(a.diaSemana) && min >= r.hora * 60 + r.minuto && min < r.hora * 60 + r.minuto + 20);
 }
