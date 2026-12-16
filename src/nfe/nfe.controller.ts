@@ -164,8 +164,11 @@ export class NfeController {
   }
 
   /**
-   * NF de ENTRADA de DEVOLUÇÃO DE VENDA (anulação) — desfaz uma NF de venda que
-   * passou do prazo de cancelamento e que a CC-e não corrige (destinatário errado).
+   * NF de ENTRADA de DEVOLUÇÃO DE VENDA. Dois modos:
+   * - `anulacao` (padrão): desfaz a nota INTEIRA que passou do prazo de
+   *   cancelamento e que a CC-e não corrige (destinatário errado).
+   * - `devolucao`: a mercadoria voltou do cliente — devolve só as linhas e
+   *   quantidades de `itens` (parcial), podendo haver várias devoluções da mesma nota.
    * Sempre rode antes com `simular: true` e confira o rascunho.
    */
   @Post('devolucao-venda')
@@ -174,6 +177,8 @@ export class NfeController {
   devolucaoVenda(
     @Body() dto: {
       notaFiscalId: number;
+      modo?: 'anulacao' | 'devolucao';
+      itens?: Array<{ numeroItem: number; quantidade: number }>;
       cfop?: string;
       naturezaOperacao?: string;
       observacoes?: string;

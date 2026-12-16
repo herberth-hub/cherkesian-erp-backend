@@ -14,6 +14,7 @@ import { renderPreviaNfe, PreviaNfeData } from './nfe-previa.renderer';
 import { conferirQuantidades } from './quantidade-item';
 import { decidirCancelamentoDeEnvio, RespostaProvedor } from './cancelar-envio';
 import { camposDestinatario, prepararReenvio } from './reenviar';
+import { linhasDisponiveis, montarItensDevolucao, totalItens } from './devolucao-parcial';
 
 /** Só dígitos (CNPJ/CPF/CEP/telefone). */
 const digitos = (v?: string | null) => (v ?? '').replace(/\D/g, '');
@@ -1748,19 +1749,27 @@ export class NfeService {
         status: { in: ['pendente', 'autorizada', 'simulada'] },
       },
       // A CHAVE vem junto: a NF de entrega precisa REFERENCIAR a venda futura no XML.
-      select: { id: true, numero: true, serie: true, chave: true },
+      select: { id: true, numero: true, serie: true, chave: true, valor: true },
       orderBy: { id: 'asc' },
     });
     if (!futuras.length) return null;
     // Uma venda futura DEVOLVIDA não cobra mais nada — não pode travar a cobrança
     // da nota que vier depois. A devolução não muda o status da original (ela segue
-    // 'autorizada'), então quem diz se ainda vale é a existência da NF de devolução.
+    // 'autorizada'), então quem diz se ainda vale é a NF de devolução — e só
+    // quando ela (somada às outras) cobre a nota INTEIRA: devolução parcial de
+    // mercadoria não desfaz o faturamento.
     const devolvidas = await this.prisma.notaFiscal.findMany({
       where: { notaRefId: { in: futuras.map((f) => f.id) }, tipo: 'devolucao_venda', status: { in: ['pendente', 'autorizada', 'simulada'] } },
-      select: { notaRefId: true },
+      select: { notaRefId: true, valor: true },
     });
-    const anuladas = new Set(devolvidas.map((d) => d.notaRefId));
-    return futuras.find((f) => !anuladas.has(f.id)) ?? null;
+    const devolvidoPorNota = new Map<number, number>();
+    for (const d of devolvidas) {
+      if (d.notaRefId == null) continue;
+      devolvidoPorNota.set(d.notaRefId, (devolvidoPorNota.get(d.notaRefId) ?? 0) + Number(d.valor ?? 0));
+    }
+    const anulada = (f: { id: number; valor: unknown }) =>
+      (devolvidoPorNota.get(f.id) ?? 0) >= Number(f.valor ?? 0) - 0.005;
+    return futuras.find((f) => !devolvidoPorNota.has(f.id) || !anulada(f)) ?? null;
   }
 
   private refDaNota(nota: NotaFiscal): string {
@@ -2225,6 +2234,8 @@ export class NfeService {
   async emitirDevolucaoVenda(
     dto: {
       notaFiscalId: number;
+      modo?: 'anulacao' | 'devolucao';
+      itens?: Array<{ numeroItem: number; quantidade: number }>;
       cfop?: string;
       naturezaOperacao?: string;
       observacoes?: string;
@@ -2246,17 +2257,42 @@ export class NfeService {
     if (chaveRef.length !== 44) {
       throw new BadRequestException(`A ${orig.numero} está sem chave de acesso (44 dígitos). A devolução precisa referenciar a nota original.`);
     }
-    const jaDevolvida = await this.prisma.notaFiscal.findFirst({
+    // Mercadoria que VOLTOU (parcial ou total) × anulação documental da nota inteira.
+    const retorno = dto.modo === 'devolucao' || (Array.isArray(dto.itens) && dto.itens.length > 0);
+    const anteriores = await this.prisma.notaFiscal.findMany({
       where: { notaRefId: orig.id, tipo: 'devolucao_venda', status: { in: ['pendente', 'autorizada', 'simulada'] } },
-      select: { numero: true },
+      select: { numero: true, payloadJson: true },
+      orderBy: { id: 'asc' },
     });
-    if (jaDevolvida) throw new ConflictException(`A ${orig.numero} já foi devolvida pela nota ${jaDevolvida.numero}.`);
+    if (!retorno && anteriores.length) {
+      throw new ConflictException(`A ${orig.numero} já foi devolvida pela nota ${anteriores.map((a) => a.numero).join(', ')}.`);
+    }
 
     const pay = (orig.payloadJson ?? null) as Record<string, unknown> | null;
     const itensOrig = pay && Array.isArray(pay.items) ? (pay.items as Array<Record<string, unknown>>) : [];
     if (!itensOrig.length) {
       throw new BadRequestException(`A ${orig.numero} não tem os itens gravados (emitida antes do registro do payload). Emita a devolução pelo painel da Focus.`);
     }
+    const disponiveis = linhasDisponiveis(
+      itensOrig,
+      anteriores.map((a) => {
+        const p = (a.payloadJson ?? {}) as Record<string, unknown>;
+        return Array.isArray(p.items) ? (p.items as Array<Record<string, unknown>>) : [];
+      }),
+    );
+    let itensDev: Array<Record<string, unknown>> = itensOrig;
+    if (retorno) {
+      // Sem itens = devolve tudo o que ainda não voltou.
+      const pedido = dto.itens?.length
+        ? dto.itens
+        : disponiveis.filter((d) => d.disponivel > 0).map((d) => ({ numeroItem: d.numeroItem, quantidade: d.disponivel }));
+      try {
+        itensDev = montarItensDevolucao(itensOrig, disponiveis, pedido);
+      } catch (e) {
+        throw new BadRequestException(`${(e as Error).message} (NF ${orig.numero})`);
+      }
+    }
+    const parcial = retorno && (anteriores.length > 0 || totalItens(itensDev) < Number(orig.valor) - 0.005);
     const filial = orig.filialId ? await this.prisma.filial.findUnique({ where: { id: orig.filialId } }) : null;
     if (!filial) throw new NotFoundException('CNPJ emissor da nota original não encontrado.');
 
@@ -2269,19 +2305,27 @@ export class NfeService {
     const serie = filial.nfeSerie;
     const numeroSeq = filial.nfeProximoNumero;
     const numeroNota = `${serie}/${String(numeroSeq).padStart(6, '0')}`;
-    const valorTotal = Number(Number(orig.valor).toFixed(2));
-    const payload = this.montarPayloadDevolucaoVenda(filial, pay ?? {}, itensOrig, serie, numeroSeq, valorTotal, cfop, chaveRef, orig.numero, dto.naturezaOperacao, dto.observacoes);
+    const valorTotal = retorno ? totalItens(itensDev) : Number(Number(orig.valor).toFixed(2));
+    const payload = this.montarPayloadDevolucaoVenda(
+      filial, pay ?? {}, itensDev, serie, numeroSeq, valorTotal, cfop, chaveRef, orig.numero, dto.naturezaOperacao, dto.observacoes,
+      retorno ? (parcial ? 'parcial' : 'total') : 'anulacao',
+    );
 
     if (dto.simular) {
       return {
         status: 'rascunho' as const,
+        modo: retorno ? ('devolucao' as const) : ('anulacao' as const),
+        parcial,
         numero: numeroNota,
         cfop,
         chaveReferenciada: chaveRef,
         notaOriginal: orig.numero,
+        valorNotaOriginal: Number(orig.valor),
         destinatario: pay?.nome_destinatario ?? null,
         cnpjDestinatario: pay?.cnpj_destinatario ?? null,
         valorTotal,
+        linhas: disponiveis,
+        devolucoesAnteriores: anteriores.map((a) => a.numero),
         payloadPreview: payload,
         message: 'Rascunho — nada foi enviado à SEFAZ. Confira o CFOP, o destinatário e os tributos antes de emitir.',
       };
@@ -2309,7 +2353,9 @@ export class NfeService {
       await tx.filial.update({ where: { id: filial.id }, data: { nfeProximoNumero: numeroSeq + 1 } });
       // A cobrança da nota desfeita morre junto — mesma regra do cancelamento.
       // Parcela já paga NÃO some: isso é acerto de caixa, não de documento fiscal.
-      if (dto.estornarTitulo !== false) {
+      // Devolução de mercadoria NÃO mexe na cobrança: o abatimento proporcional é
+      // acerto do financeiro (não dá para adivinhar qual parcela reduzir).
+      if (!retorno && dto.estornarTitulo !== false) {
         await tx.contaReceber.deleteMany({ where: { notaFiscalId: orig.id, pago: 0 } });
       }
       return criada;
@@ -2486,6 +2532,7 @@ export class NfeService {
     numeroOrig: string,
     natureza?: string,
     observacoes?: string,
+    tipo: 'anulacao' | 'parcial' | 'total' = 'anulacao',
   ) {
     // Espelha item a item o que saiu na venda: mesmos valores, mesmos tributos.
     // Só o CFOP vira o de entrada — é isso que estorna o débito do ICMS.
@@ -2514,7 +2561,9 @@ export class NfeService {
       ...dest,
       valor_total: valorTotal,
       informacoes_adicionais_contribuinte: [
-        `Devolucao/anulacao da NF ${numeroOrig}, chave ${chaveRef}. Nota emitida com dados do destinatario incorretos; sera reemitida nos dados corretos.`,
+        tipo === 'anulacao'
+          ? `Devolucao/anulacao da NF ${numeroOrig}, chave ${chaveRef}. Nota emitida com dados do destinatario incorretos; sera reemitida nos dados corretos.`
+          : `Devolucao ${tipo === 'parcial' ? 'parcial ' : ''}de mercadoria referente a NF ${numeroOrig}, chave ${chaveRef}.`,
         observacoes?.trim() || '',
       ].filter(Boolean).join(' ').slice(0, 5000),
       items,

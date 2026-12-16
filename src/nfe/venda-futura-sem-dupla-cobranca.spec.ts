@@ -8,9 +8,9 @@
 import { NfeService } from './nfe.service';
 
 type Pedido = { id: number; pedidoPaiId: number | null };
-type Nota = { id: number; pedidoId: number; tipo: string; status: string; numero: string; serie: string };
+type Nota = { id: number; pedidoId: number; tipo: string; status: string; numero: string; serie: string; valor?: number };
 
-function servicoCom(pedidos: Pedido[], notas: Nota[], devolucoes: Array<{ notaRefId: number }> = []) {
+function servicoCom(pedidos: Pedido[], notas: Nota[], devolucoes: Array<{ notaRefId: number; valor?: number }> = []) {
   const prisma = {
     pedido: {
       findMany: ({ where }: { where: { OR: Array<{ id?: number; pedidoPaiId?: number }> } }) => {
@@ -99,5 +99,25 @@ describe('venda futura — trava da cobrança em dobro', () => {
       [{ notaRefId: 300 }],
     );
     await expect(chamar(s, 200, null)).resolves.toMatchObject({ numero: '1/000301' });
+  });
+
+  // Devolução PARCIAL de mercadoria (dez/2026) não desfaz o faturamento: o resto
+  // continua faturado e a entrega não pode cobrar de novo.
+  it('venda futura com devolução PARCIAL continua travando a cobrança', async () => {
+    const s = servicoCom(
+      [{ id: 400, pedidoPaiId: null }],
+      [{ id: 500, pedidoId: 400, tipo: 'faturamento', status: 'autorizada', numero: '1/000500', serie: '1', valor: 1000 }],
+      [{ notaRefId: 500, valor: 300 }],
+    );
+    await expect(chamar(s, 400, null)).resolves.toMatchObject({ numero: '1/000500' });
+  });
+
+  it('devoluções parciais que somam a nota inteira anulam a venda futura', async () => {
+    const s = servicoCom(
+      [{ id: 401, pedidoPaiId: null }],
+      [{ id: 501, pedidoId: 401, tipo: 'faturamento', status: 'autorizada', numero: '1/000501', serie: '1', valor: 1000 }],
+      [{ notaRefId: 501, valor: 600 }, { notaRefId: 501, valor: 400 }],
+    );
+    await expect(chamar(s, 401, null)).resolves.toBeNull();
   });
 });

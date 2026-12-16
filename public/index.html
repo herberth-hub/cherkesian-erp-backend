@@ -17186,18 +17186,28 @@ async function sincronizarCfop(){
 // destinatário errado é o caso clássico (CC-e não troca destinatário).
 function devVendaForm(id, numero){
   openModal(`<h3>↩️ Devolver venda — NF ${esc(numero)}</h3>
-    <div class="muted" style="font-size:12px;margin:-4px 0 10px">Emite uma <b>NF de entrada</b> (CFOP 1202/2202, finalidade 4) referenciando esta nota e espelhando os mesmos tributos — é ela que estorna o débito. Depois você reemite a venda nos dados corretos.</div>
-    <div class="panel" style="border-color:#e8d9ae;background:#fdfaf0;padding:8px 10px;font-size:12px;margin-bottom:10px">
+    <div class="muted" style="font-size:12px;margin:-4px 0 10px">Emite uma <b>NF de entrada</b> (CFOP 1202/2202, finalidade 4) referenciando esta nota e espelhando os mesmos tributos — é ela que estorna o débito.</div>
+    <div class="mrow"><label class="fl">O que aconteceu?</label>
+      <select id="dvv_modo" class="inp" onchange="APP.devVendaRascunho(${id})">
+        <option value="anulacao">Anular a nota inteira (dados errados — será reemitida)</option>
+        <option value="devolucao">A mercadoria voltou do cliente (parcial ou total)</option>
+      </select></div>
+    <div id="dvv_aviso_anul" class="panel" style="border-color:#e8d9ae;background:#fdfaf0;padding:8px 10px;font-size:12px;margin-bottom:10px">
       ⚠️ Se esta nota <b>ainda dá para cancelar</b> (dentro do prazo da SEFAZ), cancele — é mais simples e sem custo. A devolução é para quando o prazo já passou.
       <div style="margin-top:4px">A mercadoria física <b>não volta ao estoque</b>: isto é anulação de documento. Retorno físico é estorno da expedição.</div>
     </div>
+    <div id="dvv_aviso_dev" class="panel" style="display:none;border-color:#cfe3d4;background:#f3faf5;padding:8px 10px;font-size:12px;margin-bottom:10px">
+      Informe <b>quantas peças voltaram</b> em cada linha (0 = não voltou). Valores e impostos saem proporcionais. A mesma nota aceita várias devoluções até esgotar o que foi vendido.
+      <div style="margin-top:4px">Não mexe no estoque nem na cobrança: endereçar as peças e abater o título são passos à parte.</div>
+    </div>
+    <div id="dvv_linhas"></div>
     <div class="grid2">
       <div class="mrow"><label class="fl">CFOP <span class="muted" style="font-size:10px">(vazio = pela regra)</span></label>
         <input id="dvv_cfop" class="inp" placeholder="vazio: 1202 no estado / 2202 fora" onchange="APP.devVendaRascunho(${id})" title="Padrão da casa: 1202 dentro do estado, 2202 fora. Confirme com a contabilidade.">
         <div class="muted" style="font-size:10.5px;margin-top:3px">Dentro do estado <b>1202</b> · fora <b>2202</b></div></div>
       <div class="mrow"><label class="fl">Natureza da operação</label><input id="dvv_nat" class="inp" value="Devolucao de venda" onchange="APP.devVendaRascunho(${id})"></div>
     </div>
-    <div style="margin:2px 0 8px"><label style="font-size:12px"><input type="checkbox" id="dvv_est" checked> Cancelar também a cobrança desta nota (títulos <b>não pagos</b>)</label></div>
+    <div id="dvv_est_box" style="margin:2px 0 8px"><label style="font-size:12px"><input type="checkbox" id="dvv_est" checked> Cancelar também a cobrança desta nota (títulos <b>não pagos</b>)</label></div>
     <div class="mrow"><label class="fl">Observações (vão nos dados adicionais)</label><textarea id="dvv_obs" class="inp" rows="2" placeholder="ex.: nota emitida no CNPJ da matriz; sera reemitida para a unidade correta"></textarea></div>
     <div class="panel" style="background:#faf8f0;border-color:#efe2b8;padding:10px 12px;margin-top:8px">
       <div id="dvv_resumo" style="font-size:13px">Gerando rascunho…</div>
@@ -17215,18 +17225,47 @@ function devCnpj(s){
   return d.length===14 ? d.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/,'$1.$2.$3/$4-$5') : (s||'—');
 }
 function devVendaLer(id){
-  return {
+  const modo=val('dvv_modo')||'anulacao';
+  const body={
     notaFiscalId:id,
+    modo,
     cfop:val('dvv_cfop')||undefined,
     naturezaOperacao:val('dvv_nat')||undefined,
     observacoes:val('dvv_obs')||undefined,
-    estornarTitulo:!!($('dvv_est')||{}).checked,
+    estornarTitulo:modo==='anulacao' && !!($('dvv_est')||{}).checked,
   };
+  if(modo==='devolucao'){
+    const ins=[...document.querySelectorAll('#dvv_linhas input[data-item]')];
+    if(ins.length) body.itens=ins.map(i=>({numeroItem:Number(i.dataset.item),quantidade:Number(String(i.value||'0').replace(',','.'))||0}));
+  }
+  return body;
+}
+// Linhas da nota com a quantidade que voltou (só no modo devolução de mercadoria).
+function devVendaLinhas(id, linhas){
+  const box=$('dvv_linhas'); if(!box) return;
+  const lin=(linhas||[]).map(l=>`<tr style="border-top:1px solid #e3efe6">
+      <td style="padding:4px 8px">${l.numeroItem}</td>
+      <td style="padding:4px 8px">${esc(l.descricao||'')}</td>
+      <td style="padding:4px 8px;text-align:right">${Number(l.quantidade).toLocaleString('pt-BR')}</td>
+      <td style="padding:4px 8px;text-align:right">${l.jaDevolvido?Number(l.jaDevolvido).toLocaleString('pt-BR'):'—'}</td>
+      <td style="padding:4px 8px;text-align:right"><input class="inp" style="width:80px;text-align:right;padding:3px 6px" type="number" min="0" max="${l.disponivel}" step="1"
+        data-item="${l.numeroItem}" value="${l.disponivel}" ${l.disponivel>0?'':'disabled'} onchange="APP.devVendaRascunho(${id})"></td></tr>`).join('');
+  box.dataset.pronto='1';
+  box.innerHTML=`<div style="overflow:auto;margin-bottom:10px"><table style="width:100%;border-collapse:collapse;font-size:12px">
+    <thead><tr style="background:#e6f2ea;color:#2f6b45"><th style="padding:4px 8px">#</th><th style="padding:4px 8px;text-align:left">Item da nota</th><th style="padding:4px 8px;text-align:right">Vendido</th><th style="padding:4px 8px;text-align:right">Já voltou</th><th style="padding:4px 8px;text-align:right">Voltou agora</th></tr></thead>
+    <tbody>${lin||'<tr><td colspan=5 class="muted" style="padding:8px">sem itens</td></tr>'}</tbody></table></div>`;
 }
 async function devVendaRascunho(id){
   const box=$('dvv_resumo'); if(box) box.innerHTML='Gerando rascunho…';
+  const modo=val('dvv_modo')||'anulacao';
+  const lb=$('dvv_linhas');
+  // Trocou de modo: as linhas são refeitas a partir do que ainda pode voltar.
+  if(lb && lb.dataset.modo!==modo){ lb.dataset.modo=modo; lb.dataset.pronto=''; lb.innerHTML=''; }
+  const dev=modo==='devolucao';
+  [['dvv_aviso_anul',!dev],['dvv_aviso_dev',dev],['dvv_est_box',!dev]].forEach(([k,v])=>{ const e=$(k); if(e) e.style.display=v?'':'none'; });
   try{
     const r=await api('/nfe/devolucao-venda',{method:'POST',body:Object.assign(devVendaLer(id),{simular:true})});
+    if(dev && lb && !lb.dataset.pronto) devVendaLinhas(id, r.linhas);
     const pay=r.payloadPreview||{};
     const its=pay.items||[];
     const lin=its.map(i=>`<tr style="border-top:1px solid #f0e7d0">
@@ -17240,7 +17279,7 @@ async function devVendaRascunho(id){
     const icms=its.reduce((s,i)=>s+Number(i.icms_valor||0),0);
     if(box) box.innerHTML=`
       <div style="font-size:12.5px;margin-bottom:6px">👁 <b>Rascunho</b> — sairá como nota <b>${esc(r.numero)}</b> · CFOP <b style="color:#8a6d1e">${esc(r.cfop)}</b> · entrada, finalidade 4
-        <div class="muted" style="font-size:10.5px">anula a NF ${esc(r.notaOriginal||'')} · referencia a chave ${esc(r.chaveReferenciada||'')}</div></div>
+        <div class="muted" style="font-size:10.5px">${r.modo==='devolucao'?(r.parcial?'devolução PARCIAL da':'devolução de mercadoria da'):'anula a'} NF ${esc(r.notaOriginal||'')} · referencia a chave ${esc(r.chaveReferenciada||'')}${(r.devolucoesAnteriores||[]).length?' · já devolvida antes pela '+esc(r.devolucoesAnteriores.join(', ')):''}</div></div>
       <div style="font-size:12px;margin-bottom:6px">Destinatário: <b>${esc(r.destinatario||'—')}</b> <span class="muted">· ${esc(devCnpj(r.cnpjDestinatario))}</span></div>
       <div style="overflow:auto"><table style="width:100%;border-collapse:collapse;font-size:12px">
         <thead><tr style="background:#f3ecd8;color:#8a6d1e"><th style="padding:5px 8px;text-align:left">Item</th><th style="padding:5px 8px;text-align:right">Qtd</th><th style="padding:5px 8px;text-align:right">Unit.</th><th style="padding:5px 8px">CST</th><th style="padding:5px 8px;text-align:right">ICMS%</th><th style="padding:5px 8px;text-align:right">ICMS</th><th style="padding:5px 8px;text-align:right">Total</th></tr></thead>
@@ -17251,16 +17290,19 @@ async function devVendaRascunho(id){
 }
 async function devVendaEmitir(id, numero){
   const body=devVendaLer(id);
+  const dev=body.modo==='devolucao';
+  const pecas=dev?(body.itens||[]).reduce((s,i)=>s+Number(i.quantidade||0),0):0;
   const ok=await uiConfirm({tipo:'warn', titulo:'Emitir NF de devolução?', ok:'Emitir agora', cancel:'Voltar',
     msg:`Vai para a SEFAZ e não dá para desfazer (só cancelar depois, dentro do prazo).\n\n`
-      +`Anula a NF ${numero}.\nCFOP: ${body.cfop||'pela regra (1202 no estado / 2202 fora)'}\n`
-      +(body.estornarTitulo?'A cobrança não paga desta nota será cancelada.':'A cobrança desta nota será MANTIDA.')
+      +(dev?`Devolução de mercadoria da NF ${numero}`+(body.itens?` — ${pecas.toLocaleString('pt-BR')} peça(s).`:' — tudo o que ainda não voltou.'):`Anula a NF ${numero}.`)
+      +`\nCFOP: ${body.cfop||'pela regra (1202 no estado / 2202 fora)'}\n`
+      +(dev?'A cobrança desta nota NÃO é alterada.':(body.estornarTitulo?'A cobrança não paga desta nota será cancelada.':'A cobrança desta nota será MANTIDA.'))
       +'\n\nO estoque não é alterado.'});
   if(!ok) return;
   try{
     const r=await api('/nfe/devolucao-venda',{method:'POST',body});
     if(r.status==='rejeitada'){ await uiAlert({tipo:'err',titulo:'SEFAZ rejeitou',ok:'Entendi',msg:'Nota '+r.numero+': '+(r.motivo||'sem motivo informado.')}); return; }
-    closeModal(); toast('NF de devolução '+r.numero+' — '+r.status+'. Agora reemita a venda nos dados corretos.','ok'); loadRoute();
+    closeModal(); toast('NF de devolução '+r.numero+' — '+r.status+'.'+(dev?'':' Agora reemita a venda nos dados corretos.'),'ok'); loadRoute();
   }catch(e){ toast(e.message,'err'); }
 }
 /** Copia a chave de acesso (ela saiu da tabela, mas às vezes é preciso colar em algum portal). */
@@ -17306,7 +17348,7 @@ function nfAcoes(n){
     b.push(`<button class="btn-sm danger" onclick="APP.cancelarNfe(${n.id},'${esc(n.numero)}')">Cancelar</button>`);
     // Passou o prazo de cancelamento e a CC-e não resolve (ela não troca destinatário):
     // o caminho é a NF de ENTRADA de devolução, que estorna a venda.
-    if(n.tipo==='venda'||n.tipo==='faturamento') b.push(`<button class="btn-sm" style="color:#8a5a00" title="Anula esta venda por NF de entrada (devolução) — use quando passou o prazo de cancelamento" onclick="APP.devVendaForm(${n.id},'${esc(n.numero)}')">↩ Devolver</button>`);
+    if(n.tipo==='venda'||n.tipo==='faturamento') b.push(`<button class="btn-sm" style="color:#8a5a00" title="NF de entrada de devolução: anula a venda (prazo de cancelamento passou) ou registra a mercadoria que voltou do cliente, parcial ou total" onclick="APP.devVendaForm(${n.id},'${esc(n.numero)}')">↩ Devolver</button>`);
   } else if(n.status==='pendente' && n.provedor==='focusnfe'){
     // Nota enviada e ainda não autorizada: "Cancelar envio" confere a situação na
     // SEFAZ antes de desfazer. O Excluir direto apagava sem perguntar — se a SEFAZ
