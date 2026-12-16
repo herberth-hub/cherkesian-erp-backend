@@ -11,6 +11,8 @@ export interface SecaoRelatorio {
   titulo?: string;
   texto?: string;
   tabela?: { colunas: string[]; linhas: Array<Array<string | number | null>> };
+  /** PNG/JPG já resolvidos (mockup, foto do chat). Cada um ocupa a largura útil, sem distorcer. */
+  imagens?: Array<{ png: Buffer; legenda?: string }>;
 }
 
 export interface Relatorio {
@@ -66,6 +68,7 @@ export function relatorioPdf(r: Relatorio): Promise<Buffer> {
         doc.moveDown(0.5);
       }
       if (s.tabela && s.tabela.colunas?.length) tabela(doc, s.tabela, L, W, fundo);
+      for (const im of s.imagens ?? []) imagem(doc, im, L, W, fundo);
       doc.moveDown(0.6);
     }
 
@@ -81,6 +84,23 @@ export function relatorioPdf(r: Relatorio): Promise<Buffer> {
 }
 
 type Doc = any; // eslint-disable-line @typescript-eslint/no-explicit-any
+
+/** Imagem proporcional, no máximo a largura útil e ~60% da altura da página; pula página se não couber. */
+function imagem(doc: Doc, im: { png: Buffer; legenda?: string }, L: number, W: number, fundo: () => number) {
+  let img: { width: number; height: number };
+  try { img = doc.openImage(im.png); } catch { return; } // formato que o PDF não abre: ignora
+  const maxH = (doc.page.height - doc.page.margins.top - doc.page.margins.bottom) * 0.6;
+  const esc = Math.min(W / img.width, maxH / img.height, 1.5);
+  const w = img.width * esc;
+  const h = img.height * esc;
+  if (doc.y + h + 20 > fundo()) doc.addPage();
+  const y = doc.y;
+  doc.image(img, L + (W - w) / 2, y, { width: w, height: h });
+  doc.y = y + h + 4;
+  doc.x = L;
+  if (im.legenda) doc.font('Helvetica-Oblique').fontSize(9).fillColor('#555').text(latin1(im.legenda), L, doc.y, { width: W, align: 'center' });
+  doc.moveDown(0.6);
+}
 
 function tabela(doc: Doc, t: NonNullable<SecaoRelatorio['tabela']>, L: number, W: number, fundo: () => number) {
   const cols = t.colunas.map(latin1);

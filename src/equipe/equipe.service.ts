@@ -67,6 +67,8 @@ interface Contexto {
    * estas existem para a IA nesta rodada. Ver email/regras.ts.
    */
   permitidas?: ReadonlySet<string>;
+  /** Mockups gerados nesta resposta (só 1 por resposta: o modelo às vezes pede 2 ou 3 de uma vez). */
+  mockupsNaRodada?: number;
   /** Fotos/arquivos que vieram com o pedido (o Eduardo vetoriza daqui). */
   anexos?: AnexoIn[];
 }
@@ -1043,6 +1045,25 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
 
   static FOTOS_VALEM_MS = 48 * 3600_000;
   static TRABALHO_VALE_DIAS = 7;
+  /** Chat → quando começou a gerar (impede 2 mockups ao mesmo tempo no mesmo chat). */
+  private readonly gerandoMockup = new Map<string, number>();
+
+  /** As 3 vistas do último mockup gerado no chat (para ficha técnica/PDF). Substitui o anterior. */
+  private async guardarSaidaMockup(chatId: string, saida: Array<{ vista: string; png: Buffer }>) {
+    const vistas = Object.fromEntries(saida.map((x) => [x.vista, x.png.toString('base64')]));
+    await Promise.resolve().then(async () => {
+      await this.prisma.equipeMensagem.deleteMany({ where: { chatId, chave: { startsWith: `mockout:${chatId}:` } } });
+      await this.prisma.equipeMensagem.create({ data: { empresaId: this.empresaId, chatId, autor: 'Eduardo (mockup gerado)', agente: null, texto: JSON.stringify(vistas), chave: `mockout:${chatId}:${Date.now()}` } });
+    }).catch((e) => this.logger.warn(`mockup gerado não guardado: ${(e as Error).message}`));
+  }
+
+  private async saidaMockup(chatId: string): Promise<Record<string, string> | null> {
+    const l = await Promise.resolve().then(() => this.prisma.equipeMensagem.findFirst({
+      where: { chatId, chave: { startsWith: `mockout:${chatId}:` }, criadoEm: { gte: new Date(Date.now() - EquipeService.TRABALHO_VALE_DIAS * 86_400_000) } }, orderBy: { id: 'desc' },
+    })).catch(() => null);
+    if (!l) return null;
+    try { return JSON.parse(l.texto) as Record<string, string>; } catch { return null; }
+  }
 
   /** Guarda o mockup em andamento (substitui o anterior DESTE chat). Fotos inteiras: sem o corte de 8000 do guardar(). */
   private async guardarTrabalho(chatId: string, t: TrabalhoMockup) {
@@ -1401,7 +1422,7 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
           name: 'gerar_mockup',
           description: 'Gera o MOCKUP da peça (ChatGPT Images / OpenAI) a partir das fotos, desenhos ou croquis que vieram junto com este pedido e MANDA AQUI no chat. PADRÃO FIXO da casa, sempre os 3: FRENTE, COSTAS e um CONJUNTO com frente e costas lado a lado. ' +
             'Use sempre que pedirem mockup, montagem, foto de catálogo ou "como vai ficar" da peça. Sem imagem no pedido, use o que está guardado (fotos_do_chat, print_do_arquivo ou refazer); só peça se nada foi mandado. Logo junto (PNG) entra como referência e é reproduzido como está. ' +
-            'Leva 1–3 minutos e custa 3 gerações na OpenAI: rode UMA vez por pedido; ajuste = refazer=true. Depois diga em uma frase o que foi enviado.',
+            'Leva 1–3 minutos e custa 3 gerações na OpenAI: rode UMA vez por pedido; ajuste = refazer=true. Mockup JÁ gerado fica guardado: para colocar numa ficha técnica/PDF use enviar_pdf com imagens.mockup — NUNCA gere de novo para isso. Depois diga em uma frase o que foi enviado.',
           input_schema: { type: 'object', properties: {
             instrucoes: { type: 'string', description: 'Em português, a LISTA de detalhes da peça que você vê nas imagens e que o mockup TEM de ter (posição e cores do logo/bordado, faixas, recortes, gola, punhos, bolsos, aviamentos), o que NÃO pode aparecer (o que a pessoa disse que não existe) e o que ela pediu. Quanto mais explícito, mais fiel sai.' },
             refazer: { type: 'boolean', description: 'true = CORREÇÃO do último mockup deste chat: usa as MESMAS referências guardadas e tudo o que já foi pedido; em instrucoes vai só a correção nova. Nunca peça as fotos de novo para corrigir.' },
@@ -1413,6 +1434,9 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
         },
         run: async (_e, input) => {
           if (!this.mockup) return { erro: 'Mockup com IA indisponível neste servidor.' };
+          if (ctx.mockupsNaRodada) return { erro: 'O mockup JÁ foi gerado nesta resposta. Não gere de novo: responda com o que foi enviado.' };
+          const rodando = this.gerandoMockup.get(ctx.chatId);
+          if (rodando && Date.now() - rodando < 10 * 60_000) return { erro: 'Já há um mockup sendo gerado neste chat agora (começou há menos de 10 min). NÃO gere de novo: diga que ele chega em instantes. Para ficha técnica/PDF com os mockups prontos, use enviar_pdf com imagens.mockup.' };
           let imagens = (ctx.anexos ?? []).filter((a) => /^image\/(png|jpe?g|webp)$/i.test(a.mediaType));
           const anterior = await this.trabalhoDoChat(ctx.chatId);
           // Correção: mesmas referências do último mockup (a não ser que tenham vindo fotos novas junto).
@@ -1439,8 +1463,15 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
               ? { erro: 'Nenhuma foto da peça (PNG/JPG/WEBP) veio e não há PDF/PowerPoint guardado neste chat. Peça para mandar.' }
               : { erro: `Há o arquivo "${m.nome}" guardado no chat: abra com print_do_arquivo (sem pagina para ver as páginas), ache a peça e chame gerar_mockup com a pagina e o recorte. NÃO peça print para a pessoa.` };
           }
+          ctx.mockupsNaRodada = 1;
+          this.gerandoMockup.set(ctx.chatId, Date.now());
           await this.postar('engenharia', ctx.chatId, 'Gerando o mockup (frente, costas e conjunto). Leva uns minutos…');
-          const saida = await this.mockup.gerarDeReferencias(Number(ctx.user.sub), imagens.map((a) => ({ tipo: a.mediaType, bytes: Buffer.from(a.data, 'base64'), nome: a.nome.replace(/\.[^.]+$/, '') })), instrucoes);
+          let saida: Awaited<ReturnType<MockupIaService['gerarDeReferencias']>>;
+          try {
+            saida = await this.mockup.gerarDeReferencias(Number(ctx.user.sub), imagens.map((a) => ({ tipo: a.mediaType, bytes: Buffer.from(a.data, 'base64'), nome: a.nome.replace(/\.[^.]+$/, '') })), instrucoes);
+          } finally {
+            this.gerandoMockup.delete(ctx.chatId);
+          }
           await this.guardarTrabalho(ctx.chatId, {
             peca: String(input.peca ?? anterior?.peca ?? 'peça').slice(0, 120), instrucoes: continuacao ? anterior!.instrucoes : nova,
             correcoes, refs: imagens.slice(0, 6), em: new Date().toISOString(),
@@ -1451,6 +1482,7 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
             await this.enviarArquivo('engenharia', ctx.chatId, s.png, nome, s.vista === 'conjunto' ? 'Frente e costas' : s.vista === 'costas' ? 'Costas' : 'Frente', 'image/png');
             nomes.push(nome);
           }
+          await this.guardarSaidaMockup(ctx.chatId, saida);
           ctx.registro.push(`👕 mockup gerado: ${nomes.join(', ')}`);
           return { ok: true, enviados: nomes, correcoesAplicadas: correcoes.length, obs: 'As 3 imagens JÁ foram enviadas no chat. Responda em uma frase. Se pedirem ajuste: gerar_mockup com refazer=true e SÓ a correção em instrucoes (as fotos e as correções anteriores já estão guardadas). Correção que vale para toda peça desse cliente/tipo: guardar_aprendizado.' };
         },
@@ -1499,20 +1531,50 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
               colunas: { type: 'array', items: { type: 'string' } },
               linhas: { type: 'array', items: { type: 'array', items: { type: 'string' } } },
             }, required: ['colunas', 'linhas'] },
+            imagens: { type: 'object', description: 'IMAGENS DE VERDADE dentro do PDF (ficha técnica, catálogo): mockup = vistas do ÚLTIMO mockup gerado neste chat; fotos_do_chat = as últimas N fotos/imagens mandadas no chat (ex.: mockups que a pessoa anexou); do_pedido = as imagens que vieram junto com este pedido.', properties: {
+              mockup: { type: 'array', items: { type: 'string', enum: ['frente', 'costas', 'conjunto'] } },
+              fotos_do_chat: { type: 'integer' },
+              do_pedido: { type: 'boolean' },
+            } },
           } } },
         }, required: ['titulo', 'secoes'] },
       },
       run: async (_e, input) => {
         const p = PERSONAS[ctx.persona];
-        const secoes = (Array.isArray(input.secoes) ? input.secoes : []).slice(0, 40) as SecaoRelatorio[];
-        if (!secoes.length) return { erro: 'O relatório está vazio: passe ao menos uma seção com texto ou tabela.' };
+        const brutas = (Array.isArray(input.secoes) ? input.secoes : []).slice(0, 40) as Array<SecaoRelatorio & { imagens?: unknown }>;
+        if (!brutas.length) return { erro: 'O relatório está vazio: passe ao menos uma seção com texto ou tabela.' };
+        const faltou: string[] = [];
+        const secoes: SecaoRelatorio[] = [];
+        for (const sec of brutas) {
+          const pedidas = (sec.imagens && typeof sec.imagens === 'object' ? sec.imagens : {}) as { mockup?: string[]; fotos_do_chat?: number; do_pedido?: boolean };
+          const ims: Array<{ png: Buffer; legenda?: string }> = [];
+          if (Array.isArray(pedidas.mockup) && pedidas.mockup.length) {
+            const m = await this.saidaMockup(ctx.chatId);
+            for (const v of pedidas.mockup) {
+              const b64 = m?.[v];
+              if (b64) ims.push({ png: Buffer.from(b64, 'base64'), legenda: v === 'conjunto' ? 'Frente e costas' : v === 'costas' ? 'Costas' : 'Frente' });
+              else faltou.push(`mockup ${v} (nenhum mockup gerado guardado neste chat)`);
+            }
+          }
+          if (pedidas.fotos_do_chat) {
+            const fs2 = await this.fotosDoChat(ctx.chatId, Number(pedidas.fotos_do_chat));
+            if (!fs2.length) faltou.push('fotos do chat (nenhuma nas últimas 48 h)');
+            for (const f2 of fs2) ims.push({ png: Buffer.from(f2.data, 'base64') });
+          }
+          if (pedidas.do_pedido) for (const a of (ctx.anexos ?? []).filter((x) => /^image\/(png|jpe?g)$/i.test(x.mediaType))) ims.push({ png: Buffer.from(a.data, 'base64') });
+          secoes.push({ titulo: sec.titulo, texto: sec.texto, tabela: sec.tabela, ...(ims.length ? { imagens: ims } : {}) });
+        }
+        const qtdImagens = secoes.reduce((t, x2) => t + (x2.imagens?.length ?? 0), 0);
         const titulo = String(input.titulo ?? 'Relatório').slice(0, 150);
         const pdf = await relatorioPdf({ titulo, subtitulo: input.subtitulo ? String(input.subtitulo).slice(0, 300) : undefined, autor: `${p.apelido} · ${p.cargo.split(' — ')[0]}`, secoes });
         const f = this.falaPor(ctx.persona);
         if (!f) return { erro: 'Sem robô para mandar o arquivo.' };
         await f.bot.enviarArquivo(ctx.chatId, pdf, nomeArquivo(titulo), 'application/pdf', `${f.prefixo}📄 ${titulo}`.slice(0, 1024));
         ctx.registro.push(`📄 PDF enviado: ${titulo}`);
-        return { ok: true, enviado: nomeArquivo(titulo), paginas_kb: Math.round(pdf.length / 1024), obs: 'O PDF já está no chat. Não repita o conteúdo; diga só em uma frase o que mandou.' };
+        return {
+          ok: true, enviado: nomeArquivo(titulo), paginas_kb: Math.round(pdf.length / 1024), imagensNoPdf: qtdImagens, ...(faltou.length ? { naoEntrou: faltou } : {}),
+          obs: `O PDF já está no chat com ${qtdImagens} imagem(ns). Diga em uma frase o que mandou. NUNCA diga que tem imagem/mockup se imagensNoPdf = 0.`,
+        };
       },
     });
     if (ctx.persona !== 'qualidade') lista.push({
@@ -1812,7 +1874,8 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
         `Fotos/imagens mandadas neste chat nas últimas 48 h (usáveis com fotos_do_chat): ${fotosRecentes}.`,
         ...(trabalho
           ? [`MOCKUP EM ANDAMENTO (não resolvido até o Herberth aprovar): "${trabalho.peca}", ${trabalho.refs.length} foto(s) de referência GUARDADAS. Detalhes: ${trabalho.instrucoes.slice(0, 700) || '(nenhum)'}${trabalho.correcoes.length ? ` | Correções já pedidas: ${trabalho.correcoes.map((c, k) => `${k + 1}) ${c}`).join(' ')}`.slice(0, 900) : ''}`,
-            'Pedido de ajuste/correção desse mockup = gerar_mockup com refazer=true e só a correção nova em instrucoes. JAMAIS peça as fotos de novo.']
+            'Pedido de ajuste/correção desse mockup = gerar_mockup com refazer=true e só a correção nova em instrucoes. JAMAIS peça as fotos de novo.',
+            'Os mockups JÁ gerados (frente, costas, conjunto) ficam guardados: ficha técnica/PDF com eles = enviar_pdf com imagens.mockup. Nunca gere de novo só para pôr no PDF.']
           : [])]
         : []),
       'Conversa recente neste chat (mais antiga primeiro):', conversa || '(sem histórico)',
