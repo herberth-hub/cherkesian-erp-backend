@@ -5,6 +5,7 @@ import { MockupIaService } from '../engenharia/mockup-ia.service';
 import { NfEntradaEquipeService } from './nf-entrada.service';
 import { Recorte, abrirModelo, printModelo, tipoModelo } from './arquivo-modelo';
 import { COBRANCA_INTERNA, REGRA_MEMORIA, REGRA_RESPONSIVO, pediuDeNovo, prometeuSemFazer } from './promessa';
+import { PENDENCIA_VALE_MS, type Pendencia, REGRA_SIM_NAO, pendenciaNoTexto, traduzirResposta } from './sim-nao';
 
 /** Mockup em andamento no chat: referências + detalhes + cada correção pedida (vale 7 dias). */
 interface TrabalhoMockup { peca: string; instrucoes: string; correcoes: string[]; refs: AnexoIn[]; em: string }
@@ -590,6 +591,23 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
     if (texto || nArq) await this.guardar(chatId, autorNome, null, marcaArq + (porVoz ? '🎙️ ' : '') + texto);
     await this.registrarModelos(roboQueRecebeu, chatId, autorNome, msg);
 
+    // "Sim" / "pode" / "não" logo depois de um pedido de confirmação com código: vira o
+    // comando completo (lido da mensagem da PESSOA). Cada serviço ainda confere permissão e validade.
+    const pend = this.pendentes.get(chatId);
+    if (pend && texto && Date.now() - pend.em <= PENDENCIA_VALE_MS && !/\b(emitir|enviar|incluir|entrada)\s+(nf|or[cç]amento|conta)\b/i.test(texto)) {
+      const tr = traduzirResposta(pend, texto);
+      if (tr && 'nao' in tr) {
+        this.pendentes.delete(chatId);
+        await this.postar(pend.persona, chatId, 'Ok, não faço. Se mudar de ideia, é só falar.', msg.message_id);
+        return;
+      }
+      if (tr) {
+        this.pendentes.delete(chatId);
+        this.logger.log(`confirmação natural ("${texto.slice(0, 40)}") → ${tr.comando}`);
+        texto = tr.comando;
+      }
+    }
+
     // "EMITIR NF 1234": a confirmação é lida da mensagem da PESSOA, nunca da IA.
     const confNf = /\bemit(?:ir|e|a)\s+(?:a\s+)?n\.?\s?f\.?(?:-?e)?\s*(\d{4})\b/i.exec(texto);
     if (confNf) return this.confirmarNf(confNf[1], pessoa.user, chatId, msg.message_id);
@@ -869,6 +887,11 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
     if (!f || !texto.trim()) return;
     // O histórico marca falas com 🔊/🎙️ e o agente às vezes copia: tira do começo.
     const limpo = textoTelegram(texto).replace(/^(?:\s*(?:🔊|🎙️|🎙)\s*)+/u, '');
+    // Pedido de confirmação com código: guarda para entender o "sim"/"não" da pessoa.
+    // Fala sem código mais de 2 min depois = a conversa mudou de assunto: esquece.
+    const pendNova = pendenciaNoTexto(limpo);
+    if (pendNova) this.pendentes.set(chatId, { ...pendNova, persona });
+    else if ((this.pendentes.get(chatId)?.em ?? Infinity) < Date.now() - 2 * 60_000) this.pendentes.delete(chatId);
     if (porVoz && this.voz.podeFalar) {
       try {
         const audio = await this.voz.falar(limpo, persona);
@@ -1045,6 +1068,8 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
 
   static FOTOS_VALEM_MS = 48 * 3600_000;
   static TRABALHO_VALE_DIAS = 7;
+  /** Chat → último código de confirmação que um robô pediu (o "sim" da pessoa vira o comando). */
+  private readonly pendentes = new Map<string, Pendencia & { persona: PersonaId }>();
   /** Chat → quando começou a gerar (impede 2 mockups ao mesmo tempo no mesmo chat). */
   private readonly gerandoMockup = new Map<string, number>();
 
@@ -1853,6 +1878,7 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
       ctx.persona === 'diretor' ? '- Como diretor: consultas rápidas você mesmo responde; trabalho da área de um colega, use delegar. Não diga "vou fazer" sem fazer ou delegar na mesma resposta.' : '- Se o pedido for claramente de outra área, faça o que estiver ao seu alcance e diga quem da equipe cuida do resto.',
       REGRA_RESPONSIVO,
       REGRA_MEMORIA,
+      REGRA_SIM_NAO,
       '- APRENDER: quando o Herberth corrigir você ou disser como algo deve ser feito, chame guardar_aprendizado com a regra geral na mesma resposta — ele não quer repetir nada. Correção de outra pessoa: siga no caso e pergunte ao Herberth se vira regra.',
       ...(licoes.length
         ? ['', 'APRENDIZADOS (o Herberth já ensinou — siga SEMPRE, valem mais que o seu jeito padrão):', ...licoes.map((l, i) => `${i + 1}. ${l.texto}${l.para === 'equipe' ? ' (equipe)' : ''}`)]
