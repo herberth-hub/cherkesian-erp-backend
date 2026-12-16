@@ -4,7 +4,10 @@ import { BadRequestException, Injectable, Logger, OnModuleDestroy, OnModuleInit,
 import { MockupIaService } from '../engenharia/mockup-ia.service';
 import { NfEntradaEquipeService } from './nf-entrada.service';
 import { Recorte, abrirModelo, printModelo, tipoModelo } from './arquivo-modelo';
-import { COBRANCA_INTERNA, REGRA_RESPONSIVO, prometeuSemFazer } from './promessa';
+import { COBRANCA_INTERNA, REGRA_MEMORIA, REGRA_RESPONSIVO, pediuDeNovo, prometeuSemFazer } from './promessa';
+
+/** Mockup em andamento no chat: referências + detalhes + cada correção pedida (vale 7 dias). */
+interface TrabalhoMockup { peca: string; instrucoes: string; correcoes: string[]; refs: AnexoIn[]; em: string }
 import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuthUser } from '../auth/auth.types';
@@ -916,6 +919,7 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
     ];
     const system = await this.systemPrompt(ctx, ferramentas);
     let cobrou = false;
+    let lembrou = false;
     try {
       for (let i = 0; i < MAX_VOLTAS; i++) {
         const resp = await this.client.messages.create({
@@ -935,6 +939,16 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
             this.logger.log(`${ctx.persona}: prometeu sem fazer — devolvido para executar agora`);
             messages.push({ role: 'assistant', content: resp.content }, { role: 'user', content: COBRANCA_INTERNA });
             continue;
+          }
+          // Pediu de novo foto/arquivo que JÁ está guardado: devolve UMA vez com o que existe.
+          if (!lembrou && txt && i < MAX_VOLTAS - 1 && ctx.persona === 'engenharia' && pediuDeNovo(txt)) {
+            const tem = await this.oQueJaTem(ctx.chatId);
+            if (tem) {
+              lembrou = true;
+              this.logger.log('engenharia: pediu de novo o que já está guardado — devolvido');
+              messages.push({ role: 'assistant', content: resp.content }, { role: 'user', content: `SISTEMA: você está pedindo de novo foto/arquivo, mas JÁ está guardado neste chat: ${tem}. Não peça de novo: use agora (gerar_mockup com refazer=true para corrigir o último mockup, fotos_do_chat ou print_do_arquivo) e responda com o resultado.` });
+              continue;
+            }
           }
           if (ctx.registro.length) await this.guardar(ctx.chatId, `${PERSONAS[ctx.persona].apelido} (ações)`, ctx.persona, ctx.registro.join('\n'));
           return txt || 'Feito.';
@@ -1027,7 +1041,35 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  static FOTOS_VALEM_MS = 3 * 3600_000;
+  static FOTOS_VALEM_MS = 48 * 3600_000;
+  static TRABALHO_VALE_DIAS = 7;
+
+  /** Guarda o mockup em andamento (substitui o anterior DESTE chat). Fotos inteiras: sem o corte de 8000 do guardar(). */
+  private async guardarTrabalho(chatId: string, t: TrabalhoMockup) {
+    await Promise.resolve().then(async () => {
+      await this.prisma.equipeMensagem.deleteMany({ where: { chatId, chave: { startsWith: `mockjob:${chatId}:` } } });
+      await this.prisma.equipeMensagem.create({ data: { empresaId: this.empresaId, chatId, autor: 'Eduardo (mockup em andamento)', agente: null, texto: JSON.stringify(t), chave: `mockjob:${chatId}:${Date.now()}` } });
+    }).catch((e) => this.logger.warn(`mockup em andamento não guardado: ${(e as Error).message}`));
+  }
+
+  private async trabalhoDoChat(chatId: string): Promise<TrabalhoMockup | null> {
+    const l = await Promise.resolve().then(() => this.prisma.equipeMensagem.findFirst({
+      where: { chatId, chave: { startsWith: `mockjob:${chatId}:` }, criadoEm: { gte: new Date(Date.now() - EquipeService.TRABALHO_VALE_DIAS * 86_400_000) } },
+      orderBy: { id: 'desc' },
+    })).catch(() => null);
+    if (!l) return null;
+    try { const t = JSON.parse(l.texto) as TrabalhoMockup; return t.refs?.length ? t : null; } catch { return null; }
+  }
+
+  /** O que já está guardado no chat (para não pedir de novo). Vazio = nada. */
+  private async oQueJaTem(chatId: string): Promise<string> {
+    const [t, fotos, arqs] = await Promise.all([this.trabalhoDoChat(chatId), this.contarFotosRecentes(chatId), this.modelosGuardados(chatId)]);
+    return [
+      t ? `o mockup em andamento de "${t.peca}" com ${t.refs.length} foto(s) de referência e ${t.correcoes.length} correção(ões)` : '',
+      fotos ? `${fotos} foto(s) mandadas nas últimas 48 h` : '',
+      arqs.length ? `os arquivos ${arqs.map((a) => `"${a.nome}"`).join(', ')}` : '',
+    ].filter(Boolean).join('; ');
+  }
 
   /** As últimas N fotos/imagens mandadas neste chat (3 h), na ordem em que chegaram. */
   private async fotosDoChat(chatId: string, n: number): Promise<AnexoIn[]> {
@@ -1358,10 +1400,12 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
         def: {
           name: 'gerar_mockup',
           description: 'Gera o MOCKUP da peça (ChatGPT Images / OpenAI) a partir das fotos, desenhos ou croquis que vieram junto com este pedido e MANDA AQUI no chat. PADRÃO FIXO da casa, sempre os 3: FRENTE, COSTAS e um CONJUNTO com frente e costas lado a lado. ' +
-            'Use sempre que pedirem mockup, montagem, foto de catálogo ou "como vai ficar" da peça. Sem imagem no pedido, peça para mandar. Logo junto (PNG) entra como referência e é reproduzido como está. ' +
-            'Leva 1–3 minutos e custa 3 gerações na OpenAI: rode UMA vez por peça. Depois diga em uma frase o que foi enviado.',
+            'Use sempre que pedirem mockup, montagem, foto de catálogo ou "como vai ficar" da peça. Sem imagem no pedido, use o que está guardado (fotos_do_chat, print_do_arquivo ou refazer); só peça se nada foi mandado. Logo junto (PNG) entra como referência e é reproduzido como está. ' +
+            'Leva 1–3 minutos e custa 3 gerações na OpenAI: rode UMA vez por pedido; ajuste = refazer=true. Depois diga em uma frase o que foi enviado.',
           input_schema: { type: 'object', properties: {
             instrucoes: { type: 'string', description: 'Em português, a LISTA de detalhes da peça que você vê nas imagens e que o mockup TEM de ter (posição e cores do logo/bordado, faixas, recortes, gola, punhos, bolsos, aviamentos), o que NÃO pode aparecer (o que a pessoa disse que não existe) e o que ela pediu. Quanto mais explícito, mais fiel sai.' },
+            refazer: { type: 'boolean', description: 'true = CORREÇÃO do último mockup deste chat: usa as MESMAS referências guardadas e tudo o que já foi pedido; em instrucoes vai só a correção nova. Nunca peça as fotos de novo para corrigir.' },
+            peca: { type: 'string', description: 'Nome curto da peça (ex.: "camiseta BK manga curta").' },
             fotos_do_chat: { type: 'integer', description: 'Quando as fotos foram mandadas em mensagens ANTERIORES (não junto com este pedido): quantas das últimas fotos do chat usar (1 a 6), ex.: 2 = frente e costas mandadas logo antes.' },
             pagina: { type: 'integer', description: 'Quando a peça está num PDF (book/ficha técnica) ou PowerPoint mandado no chat: a página/slide da peça. O print sai sozinho e vira a referência.' },
             recorte: RECORTE_SCHEMA,
@@ -1370,6 +1414,10 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
         run: async (_e, input) => {
           if (!this.mockup) return { erro: 'Mockup com IA indisponível neste servidor.' };
           let imagens = (ctx.anexos ?? []).filter((a) => /^image\/(png|jpe?g|webp)$/i.test(a.mediaType));
+          const anterior = await this.trabalhoDoChat(ctx.chatId);
+          // Correção: mesmas referências do último mockup (a não ser que tenham vindo fotos novas junto).
+          let continuacao = !!(anterior && !imagens.length && input.pagina == null && input.refazer === true);
+          if (continuacao) imagens = anterior!.refs;
           if (!imagens.length && input.fotos_do_chat != null && input.pagina == null) imagens = await this.fotosDoChat(ctx.chatId, Number(input.fotos_do_chat));
           if (input.pagina != null) {
             const p = await this.printDoAnexo(ctx, Number(input.pagina), input.recorte as Recorte | undefined, false);
@@ -1379,6 +1427,12 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
             const ult = this.ultimoPrint.get(ctx.chatId);
             if (ult && ult.ate > Date.now()) imagens = [{ nome: ult.nome, mediaType: 'image/png', data: ult.png.toString('base64') }];
           }
+          if (!imagens.length && anterior) { imagens = anterior.refs; continuacao = true; }
+          const nova = String(input.instrucoes ?? '').trim();
+          const correcoes = continuacao ? [...anterior!.correcoes, ...(nova ? [nova] : [])] : [];
+          const instrucoes = continuacao
+            ? [anterior!.instrucoes, correcoes.length ? `CORREÇÕES PEDIDAS (todas valem, a última é a mais recente):\n${correcoes.map((c, k) => `${k + 1}. ${c}`).join('\n')}` : ''].filter(Boolean).join('\n\n')
+            : nova;
           if (!imagens.length) {
             const m = await this.modeloDoChat(ctx);
             return 'erro' in m
@@ -1386,7 +1440,11 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
               : { erro: `Há o arquivo "${m.nome}" guardado no chat: abra com print_do_arquivo (sem pagina para ver as páginas), ache a peça e chame gerar_mockup com a pagina e o recorte. NÃO peça print para a pessoa.` };
           }
           await this.postar('engenharia', ctx.chatId, 'Gerando o mockup (frente, costas e conjunto). Leva uns minutos…');
-          const saida = await this.mockup.gerarDeReferencias(Number(ctx.user.sub), imagens.map((a) => ({ tipo: a.mediaType, bytes: Buffer.from(a.data, 'base64'), nome: a.nome.replace(/\.[^.]+$/, '') })), String(input.instrucoes ?? ''));
+          const saida = await this.mockup.gerarDeReferencias(Number(ctx.user.sub), imagens.map((a) => ({ tipo: a.mediaType, bytes: Buffer.from(a.data, 'base64'), nome: a.nome.replace(/\.[^.]+$/, '') })), instrucoes);
+          await this.guardarTrabalho(ctx.chatId, {
+            peca: String(input.peca ?? anterior?.peca ?? 'peça').slice(0, 120), instrucoes: continuacao ? anterior!.instrucoes : nova,
+            correcoes, refs: imagens.slice(0, 6), em: new Date().toISOString(),
+          });
           const nomes: string[] = [];
           for (const s of saida) {
             const nome = `mockup-${s.vista}.png`;
@@ -1394,7 +1452,7 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
             nomes.push(nome);
           }
           ctx.registro.push(`👕 mockup gerado: ${nomes.join(', ')}`);
-          return { ok: true, enviados: nomes, obs: 'As 3 imagens JÁ foram enviadas no chat. Responda em uma frase; se algo não bater com a peça, a pessoa pede ajuste e você gera de novo com instrucoes.' };
+          return { ok: true, enviados: nomes, correcoesAplicadas: correcoes.length, obs: 'As 3 imagens JÁ foram enviadas no chat. Responda em uma frase. Se pedirem ajuste: gerar_mockup com refazer=true e SÓ a correção em instrucoes (as fotos e as correções anteriores já estão guardadas). Correção que vale para toda peça desse cliente/tipo: guardar_aprendizado.' };
         },
       });
     }
@@ -1696,8 +1754,9 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
     const vinc = await this.prisma.equipeVinculo.findMany({ where: { empresaId: this.empresaId, tipo: 'usuario', ativo: true } });
     const us = vinc.length ? await this.prisma.usuario.findMany({ where: { id: { in: vinc.map((v) => v.usuarioId!).filter(Boolean) } }, select: { id: true, nome: true, usuario: true, acesso: true, cargo: true, setor: true } }) : [];
     const pessoas = us.map((u) => `- ${u.nome} (login ${u.usuario}, perfil ${u.acesso}${u.cargo ? ', ' + u.cargo : ''}${u.setor ? ', ' + u.setor : ''})`).join('\n');
-    const hist = await this.prisma.equipeMensagem.findMany({ where: { chatId: ctx.chatId, chave: null }, orderBy: { id: 'desc' }, take: 18 });
-    const conversa = hist.reverse().map((m) => `[${new Date(m.criadoEm.getTime() - 3 * 3600_000).toISOString().slice(11, 16)}] ${m.autor}: ${m.texto.slice(0, 600)}`).join('\n');
+    const hist = await this.prisma.equipeMensagem.findMany({ where: { chatId: ctx.chatId, chave: null }, orderBy: { id: 'desc' }, take: 30 });
+    const conversa = hist.reverse().map((m) => `[${new Date(m.criadoEm.getTime() - 3 * 3600_000).toISOString().slice(11, 16)}] ${m.autor}: ${m.texto.slice(0, 1000)}`).join('\n');
+    const trabalho = ctx.persona === 'engenharia' ? await this.trabalhoDoChat(ctx.chatId) : null;
     const modelos = ctx.persona === 'engenharia' ? await this.modelosGuardados(ctx.chatId) : [];
     const licoes = await this.aprendizados(ctx.persona);
     const fotosRecentes = ctx.persona === 'engenharia' ? await this.contarFotosRecentes(ctx.chatId) : 0;
@@ -1731,6 +1790,7 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
       '- Cobrança de funcionário: só com pendência concreta (o quê, de qual pedido/OP/OC, até quando). Firme e educado, sem expor a pessoa.',
       ctx.persona === 'diretor' ? '- Como diretor: consultas rápidas você mesmo responde; trabalho da área de um colega, use delegar. Não diga "vou fazer" sem fazer ou delegar na mesma resposta.' : '- Se o pedido for claramente de outra área, faça o que estiver ao seu alcance e diga quem da equipe cuida do resto.',
       REGRA_RESPONSIVO,
+      REGRA_MEMORIA,
       '- APRENDER: quando o Herberth corrigir você ou disser como algo deve ser feito, chame guardar_aprendizado com a regra geral na mesma resposta — ele não quer repetir nada. Correção de outra pessoa: siga no caso e pergunte ao Herberth se vira regra.',
       ...(licoes.length
         ? ['', 'APRENDIZADOS (o Herberth já ensinou — siga SEMPRE, valem mais que o seu jeito padrão):', ...licoes.map((l, i) => `${i + 1}. ${l.texto}${l.para === 'equipe' ? ' (equipe)' : ''}`)]
@@ -1749,7 +1809,11 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
         ? ['', modelos.length
           ? `PDF/PowerPoint guardados neste chat (abra com print_do_arquivo, campo arquivo = parte do nome): ${modelos.map((m) => `"${m.nome}" (${m.quando})`).join(', ')}.`
           : 'Nenhum PDF/PowerPoint guardado neste chat nos últimos 7 dias.',
-        `Fotos/imagens mandadas neste chat nas últimas 3 h (usáveis com fotos_do_chat): ${fotosRecentes}.`]
+        `Fotos/imagens mandadas neste chat nas últimas 48 h (usáveis com fotos_do_chat): ${fotosRecentes}.`,
+        ...(trabalho
+          ? [`MOCKUP EM ANDAMENTO (não resolvido até o Herberth aprovar): "${trabalho.peca}", ${trabalho.refs.length} foto(s) de referência GUARDADAS. Detalhes: ${trabalho.instrucoes.slice(0, 700) || '(nenhum)'}${trabalho.correcoes.length ? ` | Correções já pedidas: ${trabalho.correcoes.map((c, k) => `${k + 1}) ${c}`).join(' ')}`.slice(0, 900) : ''}`,
+            'Pedido de ajuste/correção desse mockup = gerar_mockup com refazer=true e só a correção nova em instrucoes. JAMAIS peça as fotos de novo.']
+          : [])]
         : []),
       'Conversa recente neste chat (mais antiga primeiro):', conversa || '(sem histórico)',
     ].join('\n');

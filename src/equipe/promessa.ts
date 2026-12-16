@@ -24,3 +24,13 @@ export const COBRANCA_INTERNA =
 
 export const REGRA_RESPONSIVO =
   '- RESPONDA FAZENDO: nunca termine com "vou gerar", "já te mando", "aguarde" ou "em instantes" — você só trabalha enquanto responde; depois disso ninguém te chama e o pedido morre até alguém cobrar. Execute as ferramentas AGORA e entregue o resultado nesta resposta. Se faltar algo de verdade, diga exatamente o quê, sem prometer.';
+
+/** Pede de novo foto/arquivo ("manda a foto", "preciso das imagens", "cadê o PDF"). */
+const PEDE_DE_NOVO = /\b(?:mand[ae]|envi[ae]|reenvi[ae]|preciso d[aeo]s?|me passa|cad[êe]|tem as|voc[êe] tem)\b[^.?!\n]{0,60}\b(?:fotos?|imagens?|arquivos?|pdf|refer[êe]ncias?|print)\b/i;
+
+export function pediuDeNovo(texto: string): boolean {
+  return PEDE_DE_NOVO.test(texto);
+}
+
+export const REGRA_MEMORIA =
+  '- MEMÓRIA DO ASSUNTO: enquanto o assunto não estiver resolvido, tudo o que já foi mandado ou dito nesta conversa continua valendo (fotos, arquivos, números, decisões, correções). NUNCA peça de novo o que já recebeu: releia a conversa e o que está guardado e siga de onde parou. Pergunte só o que realmente nunca foi dado.';
