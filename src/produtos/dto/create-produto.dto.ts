@@ -99,9 +99,9 @@ export class ProdutoFichaDto extends ProdutoFiscalDto {
   @IsOptional() @IsString() @MaxLength(80) marca?: string;
   @IsOptional() @IsString() @MaxLength(60) linha?: string;
   @IsOptional() @IsString() @MaxLength(60) grupo?: string;
-  @IsOptional() @IsString() @MaxLength(80) modelagem?: string;
-  @IsOptional() @IsString() @MaxLength(120) tecido?: string;
-  @IsOptional() @IsString() @MaxLength(160) composicao?: string;
+  @IsOptional() @IsString() @MaxLength(300, { message: 'Modelagem: no máximo 300 caracteres.' }) modelagem?: string;
+  @IsOptional() @IsString() @MaxLength(200, { message: 'Tecido: no máximo 200 caracteres.' }) tecido?: string;
+  @IsOptional() @IsString() @MaxLength(300, { message: 'Composição: no máximo 300 caracteres.' }) composicao?: string;
   /** Tecido homologado do estoque vinculado (cria/atualiza a receita BOM). */
   @IsOptional() @IsInt() tecidoMaterialId?: number;
   @IsOptional() @IsNumber() tecidoConsumo?: number;
