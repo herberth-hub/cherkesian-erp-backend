@@ -13911,26 +13911,41 @@ function abrevEtq(d){
   [['Conjunto','CJ.'],['Operacional','OP.'],['Profissional','Prof.'],['Manga Curta','M.C.'],['Manga Longa','M.L.'],['Manga Japonesa','M.Jap.'],['Gola Careca','Gola Car.'],['Gola Italiana','Gola Ital.'],['Elástico','Elást.'],['Elastico','Elást.'],['Faixa Refletiva','Faixa Reflet.'],['Total','Tot.'],['Hospitalar','Hosp.'],['Unissex','Unis.'],['c/ Bolso','c/Bolso'],['s/ Bolso','s/Bolso']].forEach(([a,b])=>{ s=s.split(a).join(b); });
   return s.replace(/\s{2,}/g,' ').trim();
 }
+// Texto da etiqueta térmica: a Zebra não tem fonte de emoji — 📍/🤝 saem como
+// borrões. Tira os pictogramas e deixa só o texto.
+function txtEtq(s){
+  return String(s||'').replace(/[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{2B00}-\u{2BFF}️‍]/gu,'').replace(/\s{2,}/g,' ').trim();
+}
 function imprimirEtqUnidades(pecas, meta){
   meta = meta||{};
   const n = (pecas||[]).length;
-  const pages=(pecas||[]).map(p=>`<div class="page${p.segundaLinha?' seg':''}"><div class="ul">
+  // Etiqueta "cheia" (2+ faixas extras: cód. cliente, lote, endereço, 2ª linha):
+  // fontes e código de barras um pouco menores para TUDO caber nos 50 mm.
+  // Sem isso a descrição era espremida pelo flex e sumia atrás do tamanho
+  // (etiquetas do comodato Yerevan com LOTE, dez/2026).
+  const pages=(pecas||[]).map(p=>{
+    const extras=[p.segundaLinha,p.refCliente,p.loteFornecedor,p.endereco].filter(Boolean).length;
+    return `<div class="page${p.segundaLinha?' seg':''}${extras>=2?' cheia':''}"><div class="ul">
       ${p.segundaLinha?`<div class="ulseg">⚠ SEGUNDA LINHA${p.defeito?`<span class="ulsegd">${esc(p.defeito)}</span>`:''}</div>`:''}
       ${p.ref?`<div class="ulref">REF ${esc(p.ref)}</div>`:''}
       ${p.refCliente?`<div class="ulrefcli">COD. CLIENTE ${esc(p.refCliente)}</div>`:''}
       <div class="ulp">${esc(abrevEtq(p.descricao))}</div>
       <div class="uld"><b>${p.tamanho?('TAM '+esc(p.tamanho)):''}${p.qtdLote?(' · '+esc(p.qtdLote)+' '+esc(p.unLote||'un')):''}</b>${p.cor?((p.tamanho||p.qtdLote?' · ':'')+esc(p.cor)):''}</div>
       ${p.loteFornecedor?`<div class="ullote">LOTE ${esc(p.loteFornecedor)}</div>`:''}
-      ${p.endereco?`<div class="ulend">📍 ${esc(p.endereco)}</div>`:''}
+      ${p.endereco?`<div class="ulend">${esc(txtEtq(p.endereco).toUpperCase())}</div>`:''}
       <img src="${p.barcode}">
-      <div class="ulc">${esc(p.codigo)}</div></div></div>`).join('');
+      <div class="ulc">${esc(p.codigo)}</div></div></div>`;
+  }).join('');
   const w=abrirJanelaDoc('Etiquetas');
   w.document.write(`<html><head><title>Etiquetas ${esc(meta.loteEntrada||'')}</title><meta charset=utf-8>
     <style id="upsz">@page{size:A4;margin:8mm}</style>
     <style>
     *{box-sizing:border-box} html,body{margin:0} body{font-family:Arial;-webkit-print-color-adjust:exact;print-color-adjust:exact}
     .ul{text-align:center;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:.5mm}
-    .ulref{font-size:8pt;font-weight:700;color:#333} .ulrefcli{font-size:9pt;font-weight:800;border:1.2px solid #000;border-radius:3px;padding:0 4px;margin:.2mm 0} .ulp{font-size:10pt;font-weight:800;line-height:1.05;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden} .uld{font-size:8pt;color:#333} .ullote{font-size:9pt;font-weight:800;border:1.2px solid #000;border-radius:3px;padding:0 4px;margin:.3mm 0} .ulend{font-size:9pt;font-weight:800;background:#000;color:#fff;border-radius:3px;padding:0 5px;margin:.3mm 0} .ul img{max-width:100%} .ulc{font-family:'Courier New',monospace;font-weight:800;font-size:10pt}
+    .ulref{font-size:8pt;font-weight:700;color:#333} .ulrefcli{font-size:9pt;font-weight:800;border:1.2px solid #000;border-radius:3px;padding:0 4px;margin:.2mm 0} .ulp{font-size:10pt;font-weight:800;line-height:1.05;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden} .uld{font-size:8pt;color:#333} .ullote{font-size:9pt;font-weight:800;border:1.2px solid #000;border-radius:3px;padding:0 4px;margin:.3mm 0} .ulend{font-size:9pt;font-weight:800;background:#000;color:#fff;border-radius:3px;padding:0 5px;margin:.3mm 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis} .ul img{max-width:100%} .ulc{font-family:'Courier New',monospace;font-weight:800;font-size:10pt}
+    /* Nenhuma linha pode ser ESPREMIDA pelo flex: sem isto a descrição (que tem
+       overflow:hidden) encolhia até sumir quando a etiqueta enchia. */
+    .ul>*{flex-shrink:0;max-width:100%}
     /* SEGUNDA LINHA: faixa única (aviso + defeito) — tem de ser lida de longe, na
        prateleira, sem virar a peça, e sem roubar linha das outras informações. */
     .ulseg{font-size:10pt;font-weight:900;letter-spacing:.5px;line-height:1.1;background:#000;color:#fff;border-radius:3px;padding:.3mm 6px;width:100%}
@@ -13948,6 +13963,11 @@ function imprimirEtqUnidades(pecas, meta){
     body.z50mode .page:last-child{page-break-after:auto}
     body.z50mode .ul{width:100%;height:100%;padding:1.5mm 9mm 1.5mm 14mm}
     body.z50mode .ulref{font-size:8.5pt} body.z50mode .ulp{font-size:11pt} body.z50mode .uld{font-size:9pt} body.z50mode .ullote{font-size:10.5pt} body.z50mode .ulend{font-size:10.5pt} body.z50mode .ul img{height:13mm} body.z50mode .ulc{font-size:12pt;margin-top:.5mm}
+    /* Etiqueta cheia na Zebra: orçamento de 47 mm úteis. */
+    body.z50mode .page.cheia .ul{gap:.35mm;padding-top:1mm;padding-bottom:1mm}
+    body.z50mode .page.cheia .ulref{font-size:8pt} body.z50mode .page.cheia .ulp{font-size:10pt;line-height:1.08}
+    body.z50mode .page.cheia .uld{font-size:8.5pt} body.z50mode .page.cheia .ullote,body.z50mode .page.cheia .ulend,body.z50mode .page.cheia .ulrefcli{font-size:9.5pt;line-height:1.15}
+    body.z50mode .page.cheia .ul img{height:11mm} body.z50mode .page.cheia .ulc{font-size:11pt;margin-top:0}
     @media print{ body{background:#fff} .bar{display:none!important} body.z50mode .page{margin:0} }
     body.z50mode{background:#eee}
     .bar{position:fixed;top:6px;left:6px;right:6px;display:flex;gap:6px;flex-wrap:wrap;background:#fff;padding:6px;border:1px solid #ccc;border-radius:6px;z-index:9}
