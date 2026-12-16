@@ -4,6 +4,7 @@ import { BadRequestException, Injectable, Logger, OnModuleDestroy, OnModuleInit,
 import { MockupIaService } from '../engenharia/mockup-ia.service';
 import { NfEntradaEquipeService } from './nf-entrada.service';
 import { Recorte, abrirModelo, printModelo, tipoModelo } from './arquivo-modelo';
+import { COBRANCA_INTERNA, REGRA_RESPONSIVO, prometeuSemFazer } from './promessa';
 import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuthUser } from '../auth/auth.types';
@@ -914,6 +915,7 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
       { role: 'user', content: blocos.length ? [{ type: 'text', text: entrada }, ...blocos] : entrada },
     ];
     const system = await this.systemPrompt(ctx, ferramentas);
+    let cobrou = false;
     try {
       for (let i = 0; i < MAX_VOLTAS; i++) {
         const resp = await this.client.messages.create({
@@ -927,6 +929,13 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
         });
         if (resp.stop_reason !== 'tool_use') {
           const txt = resp.content.filter((b): b is Anthropic.TextBlock => b.type === 'text').map((b) => b.text).join('\n').trim();
+          // Prometeu ("vou gerar agora") e parou: devolve UMA vez para fazer já, sem o dono cobrar.
+          if (!cobrou && txt && i < MAX_VOLTAS - 1 && prometeuSemFazer(txt)) {
+            cobrou = true;
+            this.logger.log(`${ctx.persona}: prometeu sem fazer — devolvido para executar agora`);
+            messages.push({ role: 'assistant', content: resp.content }, { role: 'user', content: COBRANCA_INTERNA });
+            continue;
+          }
           if (ctx.registro.length) await this.guardar(ctx.chatId, `${PERSONAS[ctx.persona].apelido} (ações)`, ctx.persona, ctx.registro.join('\n'));
           return txt || 'Feito.';
         }
@@ -1721,6 +1730,7 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
         : '',
       '- Cobrança de funcionário: só com pendência concreta (o quê, de qual pedido/OP/OC, até quando). Firme e educado, sem expor a pessoa.',
       ctx.persona === 'diretor' ? '- Como diretor: consultas rápidas você mesmo responde; trabalho da área de um colega, use delegar. Não diga "vou fazer" sem fazer ou delegar na mesma resposta.' : '- Se o pedido for claramente de outra área, faça o que estiver ao seu alcance e diga quem da equipe cuida do resto.',
+      REGRA_RESPONSIVO,
       '- APRENDER: quando o Herberth corrigir você ou disser como algo deve ser feito, chame guardar_aprendizado com a regra geral na mesma resposta — ele não quer repetir nada. Correção de outra pessoa: siga no caso e pergunte ao Herberth se vira regra.',
       ...(licoes.length
         ? ['', 'APRENDIZADOS (o Herberth já ensinou — siga SEMPRE, valem mais que o seu jeito padrão):', ...licoes.map((l, i) => `${i + 1}. ${l.texto}${l.para === 'equipe' ? ' (equipe)' : ''}`)]
