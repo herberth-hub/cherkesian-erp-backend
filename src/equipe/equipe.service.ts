@@ -1234,7 +1234,7 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
         areas: sempre,
         def: {
           name: 'ml_anuncios',
-          description: 'Anúncios do Mercado Livre (ativos e pausados): preço, disponível no ML, vendidos, SKU, link, o produto do ERP ligado pelo SKU (ou uma sugestão pelo título) e o estoque real do ERP (peças etiquetadas livres/reservadas).',
+          description: 'Anúncios do Mercado Livre (ativos e pausados): preço, disponível no ML, vendidos, SKU, link, o produto do ERP ligado pelo SKU (tamanho e kit vêm do SKU, ex.: PRD-CAL-0018-KIT2-GG) ou uma sugestão pelo título, e o estoque: prateleiraMl = peças em comodato da Yerevan, a ÚNICA fonte do que pode ser vendido no ML; estoqueGeral é dos pedidos de contrato e não se oferece; alerta quando avulsa + kit expõem mais peças do que a prateleira tem.',
           input_schema: { type: 'object', properties: { busca: { type: 'string', description: 'Filtra por título, código MLB ou SKU (opcional).' } } },
         },
         run: async (empresaId, input) => ml.anuncios(empresaId, input.busca ? String(input.busca) : undefined),
@@ -1279,7 +1279,7 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
         areas: sempre,
         def: {
           name: 'ml_importar_venda',
-          description: 'Importa uma venda paga do Mercado Livre como pedido no ERP (orçamento PV), cadastrando o comprador. Não duplica: venda já importada devolve o PV existente.',
+          description: 'Importa uma venda paga do Mercado Livre como pedido no ERP (orçamento PV), cadastrando o comprador. Liga o produto e o tamanho pelo SKU, transforma kit em peças (kit de 2 = 2 calças) e põe a filial da conta do ML (HC Quality) como emissora da nota; as peças saem da prateleira do ML (comodato da Yerevan). Não duplica: venda já importada devolve o PV existente.',
           input_schema: { type: 'object', properties: {
             venda_ml: { type: 'string', description: 'Número da venda no ML (vendaMl).' },
             produtos_erp: { type: 'array', items: { type: 'number' }, description: 'Opcional: produtoId do ERP de cada item da venda, na ordem (só se tiver certeza).' },

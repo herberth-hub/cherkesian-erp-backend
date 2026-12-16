@@ -1,4 +1,4 @@
-import { problemaNaResposta } from './ml-vendedor.service';
+import { lerSkuMl, pecasDoItem, problemaNaResposta } from './ml-vendedor.service';
 import { pendenciaNoTexto, traduzirResposta } from '../equipe/sim-nao';
 import { ORDEM_PERSONAS, PERSONAS, personasChamadas } from '../equipe/personas';
 
@@ -27,5 +27,24 @@ describe('Marina / Mercado Livre', () => {
     expect(PERSONAS.ecommerce.apelido).toBe('Marina');
     expect(personasChamadas('Marina, como está o Mercado Livre?')).toEqual(['ecommerce']);
     expect(personasChamadas('comprei 500 ml de tinta')).toEqual([]);
+  });
+});
+
+describe('Marina / SKU do anúncio → produto, tamanho e kit', () => {
+  it('lê código, tamanho e kit no padrão dos anúncios', () => {
+    expect(lerSkuMl('PRD-CAL-0018-G1')).toEqual({ codigo: 'PRD-CAL-0018', tamanho: 'G1', porKit: 1 });
+    expect(lerSkuMl('PRD-CAL-0018-KIT2-GG')).toEqual({ codigo: 'PRD-CAL-0018', tamanho: 'GG', porKit: 2 });
+    expect(lerSkuMl('prd-cal-0018-p')).toEqual({ codigo: 'prd-cal-0018', tamanho: 'P', porKit: 1 });
+  });
+  it('SKU sem sufixo é o próprio código (não confunde número do código com tamanho)', () => {
+    expect(lerSkuMl('BLU00006')).toEqual({ codigo: 'BLU00006', tamanho: null, porKit: 1 });
+    expect(lerSkuMl('PRD-CAL-0018')).toEqual({ codigo: 'PRD-CAL-0018', tamanho: null, porKit: 1 });
+    expect(lerSkuMl('')).toBeNull();
+  });
+  it('kit vira peças com o preço dividido; sem centavo sobrando, senão não mexe', () => {
+    expect(pecasDoItem(1, 139.9, 2)).toEqual({ quantidade: 2, valorUnit: 69.95 });
+    expect(pecasDoItem(3, 139.9, 2)).toEqual({ quantidade: 6, valorUnit: 69.95 });
+    expect(pecasDoItem(1, 99.99, 2)).toBeNull();
+    expect(pecasDoItem(2, 59.9, 1)).toBeNull();
   });
 });

@@ -37,6 +37,47 @@ export function problemaNaResposta(texto: string): string | null {
   return null;
 }
 
+/**
+ * PRATELEIRA DO ML — decisão do Herberth em 16/12/2026: o que pode ser vendido
+ * no Mercado Livre é o que ele põe em COMODATO para a Yerevan (cliente 151). As
+ * peças continuam na fábrica; o comodato é só a marcação. Não usar o em_estoque
+ * geral: ele é dos pedidos de contrato (Sanepav etc.). A venda sai pela conta da
+ * HC Quality (a nota também).
+ */
+export const PRATELEIRA_ML_CLIENTE_ID = Number(process.env.ML_PRATELEIRA_CLIENTE_ID) || 151;
+
+const TAMANHO_SKU = /^(PP|P|M|G|GG|XG|XGG|EXG|EG|EGG|G\d|\d{2})$/i;
+
+/**
+ * SKU do anúncio → produto do ERP. O padrão dos anúncios é
+ * `<código do produto>[-KIT<n>]-<tamanho>` (ex.: PRD-CAL-0018-G1,
+ * PRD-CAL-0018-KIT2-GG). Um SKU sem sufixo é o próprio código (ex.: BLU00006).
+ * `porKit` = peças que saem a cada unidade vendida.
+ */
+export function lerSkuMl(sku: string | null | undefined): { codigo: string; tamanho: string | null; porKit: number } | null {
+  const s = String(sku ?? '').trim();
+  if (!s) return null;
+  const partes = s.split('-');
+  let tamanho: string | null = null;
+  let porKit = 1;
+  if (partes.length > 1 && TAMANHO_SKU.test(partes[partes.length - 1])) tamanho = partes.pop()!.toUpperCase();
+  const kit = partes.length > 1 ? /^KIT(\d{1,2})$/i.exec(partes[partes.length - 1]) : null;
+  if (kit) { porKit = Math.max(1, Number(kit[1])); partes.pop(); }
+  return { codigo: partes.join('-'), tamanho, porKit };
+}
+
+/** Quantas peças / por quanto cada uma, quando a venda é de kit (preço só se divide sem sobrar centavo). */
+export function pecasDoItem(qtdVendida: number, precoUnit: number, porKit: number): { quantidade: number; valorUnit: number } | null {
+  const q = Math.max(1, Math.floor(Number(qtdVendida) || 1));
+  const k = Math.max(1, Math.floor(porKit || 1));
+  if (k === 1) return null;
+  const centavos = Math.round(Number(precoUnit) * 100);
+  if (!(centavos > 0) || centavos % k !== 0) return null;
+  return { quantidade: q * k, valorUnit: centavos / k / 100 };
+}
+
+const soDigitos = (x: unknown) => String(x ?? '').replace(/\D/g, '');
+
 @Injectable()
 export class MlVendedorService {
   private readonly log = new Logger('MlVendedor');
@@ -165,10 +206,13 @@ export class MlVendedorService {
     const porCodigo = new Map(produtos.flatMap((p) => [[normCod(p.codigo), p], ...(p.referencia ? [[normCod(p.referencia), p] as const] : [])]));
     const linhas = itens.map((b) => {
       const sku = b.seller_custom_field || (b.attributes ?? []).find((a: any) => a.id === 'SELLER_SKU')?.value_name || null;
-      const exato = sku ? porCodigo.get(normCod(sku)) : undefined;
+      const lido = this.vincularSku(sku, porCodigo);
+      const exato = lido?.produto;
       const sug = exato ? null : buscarProdutos(produtos as never[], String(b.title ?? ''), 1)[0] as any;
       const p: any = exato ?? null;
       return {
+        tamanho: lido?.tamanho ?? null,
+        pecasPorVenda: lido?.porKit ?? 1,
         anuncio: b.id,
         titulo: b.title,
         status: b.status,
@@ -185,13 +229,36 @@ export class MlVendedorService {
     });
     const ligados = [...new Set(linhas.map((l) => l.produtoErp?.id).filter((x): x is number => !!x))];
     if (ligados.length) {
+      // Prateleira do ML = comodato da Yerevan. O em_estoque geral só aparece como referência.
       const est = await this.prisma.unidadeEstoque.groupBy({
-        by: ['produtoId', 'status'], where: { produtoId: { in: ligados }, status: { in: ['em_estoque', 'reservado'] } }, _count: { _all: true },
+        by: ['produtoId', 'tamanho', 'status'],
+        where: {
+          produtoId: { in: ligados },
+          OR: [{ status: 'comodato', comodatoClienteId: PRATELEIRA_ML_CLIENTE_ID }, { status: 'em_estoque' }],
+        },
+        _count: { _all: true },
       });
+      const tam = (t: string | null | undefined) => String(t ?? '').trim().toUpperCase();
+      const conta = (pid: number, t: string | null, st: string) =>
+        est.filter((e) => e.produtoId === pid && e.status === st && (t == null || tam(e.tamanho) === t)).reduce((s, e) => s + e._count._all, 0);
+      // Avulsa e kit do mesmo tamanho dividem as MESMAS peças: soma o que está exposto no ML.
+      const exposto = new Map<string, number>();
+      for (const l of linhas) {
+        if (!l.produtoErp || l.status !== 'active') continue;
+        const k = `${l.produtoErp.id}|${l.tamanho ?? '*'}`;
+        exposto.set(k, (exposto.get(k) ?? 0) + (Number(l.disponivelNoMl) || 0) * l.pecasPorVenda);
+      }
       for (const l of linhas) {
         if (!l.produtoErp) continue;
-        const de = (st: string) => est.find((e) => e.produtoId === l.produtoErp!.id && e.status === st)?._count._all ?? 0;
-        (l as any).estoqueErp = { livre: de('em_estoque'), reservado: de('reservado'), obs: 'peças etiquetadas do produto inteiro (todas as cores/tamanhos)' };
+        const prateleira = conta(l.produtoErp.id, l.tamanho, 'comodato');
+        const noMl = exposto.get(`${l.produtoErp.id}|${l.tamanho ?? '*'}`) ?? 0;
+        (l as any).estoqueErp = {
+          prateleiraMl: prateleira,
+          estoqueGeral: conta(l.produtoErp.id, l.tamanho, 'em_estoque'),
+          expostoNoMl: noMl,
+          alerta: noMl > prateleira ? `O ML oferece ${noMl} peça(s) ${l.tamanho ?? ''} (avulsa + kit) e a prateleira do ML tem ${prateleira}: baixar a quantidade antes que venda o que não tem.` : null,
+          obs: `prateleira do ML = comodato da Yerevan (cliente ${PRATELEIRA_ML_CLIENTE_ID})${l.tamanho ? `, tamanho ${l.tamanho}` : ', todos os tamanhos'}; estoque geral é dos pedidos de contrato, não oferecer`,
+        };
       }
     }
     const b = String(busca ?? '').trim();
@@ -221,7 +288,72 @@ export class MlVendedorService {
     if (!id) throw new BadRequestException('Informe o número da venda do Mercado Livre.');
     const ja = await this.prisma.pedido.findFirst({ where: { empresaId, ordemCompraCliente: `ML ${id}` }, select: { numero: true } });
     if (ja) return { ok: true, jaImportada: true, numero: ja.numero };
-    return this.ml.importarPedido(empresaId, id, vinculos);
+    // O SKU do anúncio diz o produto, o tamanho e se é kit — sem isso o pedido nascia
+    // em texto livre e a expedição não tinha como conferir a peça.
+    const ordem = await this.req(empresaId, `/orders/${id}`).catch(() => null);
+    const itensMl: any[] = ordem?.order_items ?? [];
+    const produtos = await this.prisma.produto.findMany({ where: { empresaId }, select: { id: true, codigo: true, referencia: true } });
+    const porCodigo = new Map(produtos.flatMap((p) => [[normCod(p.codigo), p], ...(p.referencia ? [[normCod(p.referencia), p] as const] : [])]));
+    const lidos = itensMl.map((it) => this.vincularSku(it.item?.seller_sku ?? it.item?.seller_custom_field ?? null, porCodigo));
+    const vinc = vinculos?.length ? vinculos : lidos.map((l) => l?.produto?.id ?? null);
+    const r = await this.ml.importarPedido(empresaId, id, vinc);
+    const ajuste = await this.ajustarPedidoMl(empresaId, r.numero, itensMl, lidos).catch((e) => {
+      this.log.warn(`ajuste do pedido ${r.numero}: ${(e as Error).message}`);
+      return { emissora: null, aviso: 'Pedido criado, mas sem os ajustes de tamanho/kit/emissora: conferir na tela.' };
+    });
+    return { ...r, ...ajuste };
+  }
+
+  private vincularSku<P extends { id: number }>(sku: string | null | undefined, porCodigo: Map<string, P>) {
+    const lido = lerSkuMl(sku);
+    if (!lido) return null;
+    // O SKU inteiro pode ser um código do ERP; senão, o código sem o sufixo de kit/tamanho.
+    const inteiro = porCodigo.get(normCod(String(sku)));
+    if (inteiro) return { produto: inteiro, tamanho: null as string | null, porKit: 1 };
+    return { produto: porCodigo.get(normCod(lido.codigo)) ?? null, tamanho: lido.tamanho, porKit: lido.porKit };
+  }
+
+  /** Filial do ERP com o mesmo CNPJ da conta do ML (a HC Quality): é ela que emite a nota. */
+  private async filialDaConta(empresaId: number) {
+    const me = await this.req(empresaId, '/users/me').catch(() => null);
+    const doc = soDigitos(me?.identification?.number);
+    if (doc.length !== 14) return null;
+    const filiais = await this.prisma.filial.findMany({ where: { empresaId, ativa: true }, select: { id: true, nome: true, cnpj: true } });
+    return filiais.find((f) => soDigitos(f.cnpj) === doc) ?? null;
+  }
+
+  /** Kit vira peças (2 calças, não "1 kit"), o tamanho vai para a grade e a nota sai pela filial da conta. */
+  private async ajustarPedidoMl(empresaId: number, numero: string, itensMl: any[], lidos: Array<ReturnType<MlVendedorService['vincularSku']>>) {
+    const ped = await this.prisma.pedido.findFirst({
+      where: { empresaId, numero },
+      select: { id: true, obs: true, itens: { select: { id: true }, orderBy: { id: 'asc' } } },
+    });
+    if (!ped) return { emissora: null };
+    const filial = await this.filialDaConta(empresaId);
+    const ops: any[] = [];
+    ped.itens.forEach((pi, i) => {
+      const it = itensMl[i];
+      const l = lidos[i];
+      if (!it || !l?.produto) return;
+      const qtd = Math.max(1, Number(it.quantity) || 1);
+      const pecas = pecasDoItem(qtd, Number(it.unit_price), l.porKit);
+      const quantidade = pecas?.quantidade ?? qtd;
+      ops.push(this.prisma.pedidoItem.update({
+        where: { id: pi.id },
+        data: {
+          ...(pecas ? { quantidade: pecas.quantidade, valorUnit: pecas.valorUnit } : {}),
+          ...(l.tamanho ? { grade: { [l.tamanho]: quantidade } } : {}),
+        },
+      }));
+    });
+    const nota = `Peças saem da PRATELEIRA DO ML (comodato Yerevan, cliente ${PRATELEIRA_ML_CLIENTE_ID}) — não do estoque geral.`
+      + (filial ? ` NF pela ${filial.nome}.` : ' ATENÇÃO: filial emissora não identificada pelo CNPJ da conta do ML — escolher a HC Quality.');
+    ops.push(this.prisma.pedido.update({
+      where: { id: ped.id },
+      data: { ...(filial ? { filialId: filial.id } : {}), obs: [ped.obs, nota].filter(Boolean).join('\n') },
+    }));
+    await this.prisma.$transaction(ops);
+    return { emissora: filial?.nome ?? null, prateleira: `comodato do cliente ${PRATELEIRA_ML_CLIENTE_ID}` };
   }
 
   // ===================== AÇÕES (só com confirmação) =====================
