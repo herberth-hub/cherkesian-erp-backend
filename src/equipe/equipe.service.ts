@@ -1011,6 +1011,20 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
+  /** Lista dos PDF/PowerPoint guardados no chat (para o Eduardo saber que tem). */
+  private async modelosGuardados(chatId: string): Promise<Array<{ nome: string; quando: string }>> {
+    const desde = new Date(Date.now() - EquipeService.MODELO_VALE_DIAS * 86_400_000);
+    const linhas = await this.prisma.equipeMensagem.findMany({
+      where: { chatId, chave: { startsWith: `arq:${chatId}:` }, criadoEm: { gte: desde } }, orderBy: { id: 'desc' }, take: 10,
+    }).catch(() => []);
+    return linhas.map((l) => {
+      let nome = 'arquivo';
+      try { nome = (JSON.parse(l.texto) as { nome?: string }).nome ?? nome; } catch { /* linha antiga */ }
+      const d = new Date(l.criadoEm.getTime() - 3 * 3600_000).toISOString();
+      return { nome, quando: `${d.slice(8, 10)}/${d.slice(5, 7)} ${d.slice(11, 16)}` };
+    });
+  }
+
   /** O PDF/PowerPoint do pedido; se não veio junto, o último mandado neste chat (ou o de nome parecido). */
   private async modeloDoChat(ctx: Contexto, nome?: string): Promise<AnexoIn | { erro: string }> {
     const busca = String(nome ?? '').trim().toLowerCase();
@@ -1588,6 +1602,7 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
     const pessoas = us.map((u) => `- ${u.nome} (login ${u.usuario}, perfil ${u.acesso}${u.cargo ? ', ' + u.cargo : ''}${u.setor ? ', ' + u.setor : ''})`).join('\n');
     const hist = await this.prisma.equipeMensagem.findMany({ where: { chatId: ctx.chatId, chave: null }, orderBy: { id: 'desc' }, take: 18 });
     const conversa = hist.reverse().map((m) => `[${new Date(m.criadoEm.getTime() - 3 * 3600_000).toISOString().slice(11, 16)}] ${m.autor}: ${m.texto.slice(0, 600)}`).join('\n');
+    const modelos = ctx.persona === 'engenharia' ? await this.modelosGuardados(ctx.chatId) : [];
     const fixo = [
       `Você é ${p.nome} ("${p.apelido}"), ${p.cargo} do Grupo Cherkesian — fábrica de uniformes profissionais (empresas: Cherkesian Têxtil, HC Quality e Yerevan Confecções). O dono é o Herberth Cherkesian.`,
       `Você faz parte da EQUIPE VIRTUAL do Herberth: assistentes de IA ligados ao ERP que trabalham por ele num grupo do Telegram. Fale como uma pessoa de verdade da empresa, com naturalidade — mas se alguém perguntar, diga com tranquilidade que é um assistente virtual.`,
@@ -1609,6 +1624,9 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
       ctx.persona === 'fiscal'
         ? '- NF-e de venda de expedição: use preparar_nf; quem confirma é uma pessoa, escrevendo "EMITIR NF <código>". Cancelar nota, carta de correção, NF avulsa, remessa e devolução você ainda não faz: diga que é pelo ERP › Notas fiscais. NF de FORNECEDOR (compra) para dar entrada: use preparar_entrada_nf (nfs_entrada_pendentes lista as que faltam na SEFAZ); SEMPRE pergunte ao Herberth se já está paga e qual a forma de pagamento — quem lança é ele, respondendo "ENTRADA NF <código> PAGO <forma>" ou "A PAGAR <forma>"; você nunca supõe o pagamento. Contas a pagar, a receber e compras você CONSULTA (títulos, vencidos, ordens de compra) e avisa; valores só no privado. Pagar, dar baixa, mexer em banco e apagar coisas você não faz.'
         : '- Nota fiscal de venda de expedição quem emite é a Bia (fiscal)' + (ctx.persona === 'diretor' ? ': use delegar com agente fiscal.' : ': diga para chamar a Bia.') + ' O que não tem ferramenta (cancelar nota, pagar, mexer em banco, apagar coisas) você não faz: diga que ainda não tem acesso e quem deve fazer.',
+      ctx.persona === 'engenharia'
+        ? '- BOOK/CATÁLOGO EM PDF OU POWERPOINT: VOCÊ MESMO abre e tira o print. Fluxo: print_do_arquivo sem pagina (vê quantas páginas e o conteúdo) → print_do_arquivo com a pagina e o recorte da peça (o print vai no chat) → gerar_mockup (usa o último print). Vários modelos: um de cada vez, avisando no chat. NUNCA peça para a pessoa abrir o PDF ou tirar print — se no histórico você disse que não conseguia, isso mudou: agora consegue. Só peça o arquivo se não houver nenhum guardado no chat.'
+        : '',
       ctx.persona === 'qualidade'
         ? '- AUDITORIA: os achados vêm SÓ de auditar_pedido/auditoria_geral (regras fixas). Você explica o fato, a evidência que falta e o risco, e sugere o que fazer. Você NÃO aprova, NÃO bloqueia, NÃO altera nada no ERP e NUNCA diz que algo está "conforme", "aprovado" ou "certificado" — sem achado quer dizer só que as checagens automáticas não acharam nada. Decisão e assinatura são do Herberth.'
         : '',
@@ -1624,6 +1642,11 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
       `Agora: ${a.data.split('-').reverse().join('/')} ${String(a.hora).padStart(2, '0')}:${String(a.minuto).padStart(2, '0')} (horário de Brasília).`,
       `Quem está falando com você: ${ctx.user.nome} (login ${ctx.user.usuario}, perfil ${ctx.user.acesso}). Você trabalha com as permissões DESTA pessoa.`,
       '',
+      ...(ctx.persona === 'engenharia'
+        ? ['', modelos.length
+          ? `PDF/PowerPoint guardados neste chat (abra com print_do_arquivo, campo arquivo = parte do nome): ${modelos.map((m) => `"${m.nome}" (${m.quando})`).join(', ')}.`
+          : 'Nenhum PDF/PowerPoint guardado neste chat nos últimos 7 dias.']
+        : []),
       'Conversa recente neste chat (mais antiga primeiro):', conversa || '(sem histórico)',
     ].join('\n');
     return [
