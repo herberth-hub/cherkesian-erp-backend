@@ -156,6 +156,8 @@ export class CreditoService {
     }
     const limite = new Date(Date.now() - (cfg.validadeDias || 30) * 86400000);
     let consulta = await this.prisma.consultaCredito.findFirst({ where: { clienteId, consultadoEm: { gte: limite } }, orderBy: { consultadoEm: 'desc' } });
+    // Resultado SIMULADO guardado não vale fora do modo simulado: consulta de novo.
+    if (consulta?.fonte === 'simulado' && cfg.provedor !== 'simulado') consulta = null;
     if (!consulta) consulta = await this.consultar(clienteId, empresaId, usuario);
     const bloqueado = consulta.situacao === 'restricao';
     if (!bloqueado) {
@@ -191,13 +193,20 @@ export class CreditoService {
       return { situacao: 'regular', score: null, fonte: 'off', resumo: 'Consulta de crédito desativada nas configurações.' };
     }
     if (cfg.provedor === 'simulado') return this.simulado(doc, cfg.scoreMin);
-    if (cfg.provedor === 'brasilapi') return doc.length === 14 ? this.brasilApi(doc) : this.simulado(doc, cfg.scoreMin);
+    if (cfg.provedor === 'brasilapi') return doc.length === 14 ? this.brasilApi(doc) : CreditoService.semConsulta();
     if (cfg.provedor === 'externo' || (cfg.provedor === 'auto' && cfg.apiUrl)) {
       if (cfg.apiUrl) return this.externo(cfg, doc, empresaId);
     }
-    // auto sem API externa configurada
+    // auto sem API externa configurada. CPF: não há onde consultar. Antes caía no
+    // SIMULADO (score tirado dos 3 últimos dígitos) e bloqueava pedido de verdade
+    // com restrição inventada (16/12/2026, cliente 168). Simulado só quando escolhido.
     if (doc.length === 14) return this.brasilApi(doc);
-    return this.simulado(doc, cfg.scoreMin);
+    return CreditoService.semConsulta();
+  }
+
+  /** Sem serviço de crédito para este documento: não bloqueia e diz por quê. */
+  static semConsulta(): Resultado {
+    return { situacao: 'regular', score: null, fonte: 'sem_consulta', resumo: 'CPF sem consulta de crédito (nenhum serviço como a Serasa configurado): não bloqueia.' };
   }
 
   /** BrasilAPI — situação cadastral do CNPJ na Receita (grátis, sem token). */

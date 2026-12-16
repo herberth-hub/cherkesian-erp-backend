@@ -5,7 +5,7 @@ import { MockupIaService } from '../engenharia/mockup-ia.service';
 import { NfEntradaEquipeService } from './nf-entrada.service';
 import { Recorte, abrirModelo, printModelo, tipoModelo } from './arquivo-modelo';
 import { COBRANCA_INTERNA, REGRA_MEMORIA, REGRA_RESPONSIVO, pediuDeNovo, prometeuSemFazer } from './promessa';
-import { PENDENCIA_VALE_MS, type Pendencia, REGRA_SIM_NAO, pendenciaNoTexto, traduzirResposta } from './sim-nao';
+import { PENDENCIA_VALE_MS, type Pendencia, REGRA_NAO_REPETIR, REGRA_SIM_NAO, pendenciaNoTexto, traduzirResposta } from './sim-nao';
 
 /** Mockup em andamento no chat: referências + detalhes + cada correção pedida (vale 7 dias). */
 interface TrabalhoMockup { peca: string; instrucoes: string; correcoes: string[]; refs: AnexoIn[]; em: string }
@@ -1879,6 +1879,7 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
       REGRA_RESPONSIVO,
       REGRA_MEMORIA,
       REGRA_SIM_NAO,
+      REGRA_NAO_REPETIR,
       '- APRENDER: quando o Herberth corrigir você ou disser como algo deve ser feito, chame guardar_aprendizado com a regra geral na mesma resposta — ele não quer repetir nada. Correção de outra pessoa: siga no caso e pergunte ao Herberth se vira regra.',
       ...(licoes.length
         ? ['', 'APRENDIZADOS (o Herberth já ensinou — siga SEMPRE, valem mais que o seu jeito padrão):', ...licoes.map((l, i) => `${i + 1}. ${l.texto}${l.para === 'equipe' ? ' (equipe)' : ''}`)]

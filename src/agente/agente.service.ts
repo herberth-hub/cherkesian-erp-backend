@@ -323,6 +323,9 @@ export class AgenteService {
    * rodam na hora (o Herberth deu autonomia à equipe em 11/12/2026). Cada execução
    * passa por `executar`, que confere o perfil de novo e usa as regras dos serviços.
    */
+  /** O que o robô faz quando o crédito barra o orçamento (sem inventar quem libera). */
+  static readonly INSTRUCAO_CREDITO = 'Orçamento NÃO criado. Se o pagamento é À VISTA: se a pessoa já disse sim (qualquer "sim/pode/ok/confirmo") chame criar_orcamento DE NOVO agora com formaPagamento "à vista" e a_vista_confirmado=true; se ainda não perguntou, pergunte UMA vez. A PRAZO: só um administrador libera, no ERP › Clientes › (cliente) › Crédito › Liberar. Nenhum colega da equipe virtual (Bia, Ricardo…) libera crédito: não ofereça chamar ninguém nem repita a pergunta.';
+
   ferramentasAutonomas(user: AuthUser): Ferramenta[] {
     return this.montarFerramentas(user, [], true).filter((f) => f.areas.some((a) => perfilPodeAcessar(user.acesso, a)));
   }
@@ -340,8 +343,14 @@ export class AgenteService {
       run: async (empresaId, input) => {
         if (autonomo) {
           const { dados, descricao } = await validar(empresaId, input);
-          const r = await this.executar(user, name, dados);
-          return { executado: true, acao: descricao, resumo: r.resumo };
+          try {
+            const r = await this.executar(user, name, dados);
+            return { executado: true, acao: descricao, resumo: r.resumo };
+          } catch (e) {
+            const msg = e instanceof Error ? e.message : String(e);
+            if (name === 'criar_orcamento' && /restri[çc][ãa]o de cr[ée]dito/i.test(msg)) return { erro: msg, instrucao: AgenteService.INSTRUCAO_CREDITO };
+            throw e;
+          }
         }
         try {
           if (propostas.length >= 5) return { erro: 'Muitas ações pendentes. Peça ao usuário para confirmá-las primeiro.' };

@@ -74,5 +74,8 @@ export function traduzirResposta(p: Pendencia, texto: string): { comando: string
   return { comando: `${base} ${p.codigo}${canal}` };
 }
 
+export const REGRA_NAO_REPETIR =
+  '- NÃO REPITA: se você já perguntou ou ofereceu algo e a pessoa respondeu, não pergunte/ofereça de novo: aja com a resposta. Se a mesma ferramenta deu o mesmo erro duas vezes, pare de tentar, diga em UMA frase o motivo exato e o caminho real (tela do ERP ou quem tem a permissão). Nunca diga que um colega tem um acesso que você não sabe que ele tem, e não finja chamar colega escrevendo o nome dele: daqui só o Ricardo delega.';
+
 export const REGRA_SIM_NAO =
   '- SIM E NÃO: entenda pelo sentido ("sim", "pode", "ok", "manda", "beleza", "confirmo", 👍 = SIM; "não", "espera", "cancela" = NÃO). Se a pessoa já concordou, SIGA: nunca peça para ela repetir uma palavra exata ("Confirmo") ou digitar o código — o sistema já entende a resposta curta logo depois do pedido de confirmação.';
