@@ -3,6 +3,7 @@ import { randomInt } from 'crypto';
 import { BadRequestException, Injectable, Logger, OnModuleDestroy, OnModuleInit, Optional } from '@nestjs/common';
 import { MockupIaService } from '../engenharia/mockup-ia.service';
 import { NfEntradaEquipeService } from './nf-entrada.service';
+import { MlVendedorService } from '../mercadolivre/ml-vendedor.service';
 import { Recorte, abrirModelo, printModelo, tipoModelo } from './arquivo-modelo';
 import { COBRANCA_INTERNA, REGRA_MEMORIA, REGRA_RESPONSIVO, pediuDeNovo, prometeuSemFazer } from './promessa';
 import { PENDENCIA_VALE_MS, type Pendencia, REGRA_NAO_REPETIR, REGRA_SIM_NAO, pendenciaNoTexto, traduzirResposta } from './sim-nao';
@@ -133,6 +134,7 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
     private readonly auditoria: AuditoriaEquipeService,
     @Optional() private readonly mockup?: MockupIaService,
     @Optional() private readonly nfEntrada?: NfEntradaEquipeService,
+    @Optional() private readonly mlVendedor?: MlVendedorService,
   ) {
     for (const id of ORDEM_PERSONAS) {
       const tk = this.config.get<string>(PERSONAS[id].envToken);
@@ -594,7 +596,7 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
     // "Sim" / "pode" / "não" logo depois de um pedido de confirmação com código: vira o
     // comando completo (lido da mensagem da PESSOA). Cada serviço ainda confere permissão e validade.
     const pend = this.pendentes.get(chatId);
-    if (pend && texto && Date.now() - pend.em <= PENDENCIA_VALE_MS && !/\b(emitir|enviar|incluir|entrada)\s+(nf|or[cç]amento|conta)\b/i.test(texto)) {
+    if (pend && texto && Date.now() - pend.em <= PENDENCIA_VALE_MS && !/\b(emitir|enviar|incluir|entrada|confirmar)\s+(nf|or[cç]amento|conta|ml)\b/i.test(texto)) {
       const tr = traduzirResposta(pend, texto);
       if (tr && 'nao' in tr) {
         this.pendentes.delete(chatId);
@@ -611,6 +613,15 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
     // "EMITIR NF 1234": a confirmação é lida da mensagem da PESSOA, nunca da IA.
     const confNf = /\bemit(?:ir|e|a)\s+(?:a\s+)?n\.?\s?f\.?(?:-?e)?\s*(\d{4})\b/i.exec(texto);
     if (confNf) return this.confirmarNf(confNf[1], pessoa.user, chatId, msg.message_id);
+    // "CONFIRMAR ML 123456": resposta a comprador / mudança de anúncio no Mercado Livre. Só o dono publica.
+    const confMl = /\bconfirmar\s+ml\s+(\d{6})\b/i.exec(texto);
+    if (confMl && this.mlVendedor) {
+      const r = this.ehDono(pessoa.user)
+        ? await this.mlVendedor.confirmar(pessoa.user.empresaId, confMl[1])
+        : 'Publicação no Mercado Livre só com a confirmação do Herberth.';
+      await this.postar('ecommerce', chatId, r, msg.message_id);
+      return;
+    }
     if (this.ouvinteConfirmacao && texto && await this.ouvinteConfirmacao(texto, pessoa.user, this.ehDono(pessoa.user), chatId, msg.message_id)) return;
 
     // Quem responde: no privado, o robô da conversa. No grupo, todos os chamados pelo
@@ -1199,6 +1210,90 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
+  /** Ferramentas da Marina (Mercado Livre). Ler é livre; publicar só com "CONFIRMAR ML <código>" do dono. */
+  private ferramentasMl(ctx: Contexto, ml: MlVendedorService): Ferramenta[] {
+    const sempre = ['dashboard'] as Ferramenta['areas'];
+    const vazio = { type: 'object', properties: {} } as const;
+    const postarCodigo = async (r: { resumo: string; comoConfirmar: string; codigo: string }, rotulo: string) => {
+      await this.postar('ecommerce', ctx.chatId, `${r.resumo}\n\n${r.comoConfirmar}`);
+      ctx.registro.push(`🛒 ${rotulo} preparado · código ${r.codigo}`);
+      return { ok: true, obs: 'O resumo e o código JÁ foram postados no chat. Diga só uma frase curta pedindo o sim do Herberth; não repita o resumo nem o código, e não diga que publicou.' };
+    };
+    return [
+      {
+        areas: sempre,
+        def: { name: 'ml_resumo', description: 'Conta do Mercado Livre agora: reputação (cor, despacho com atraso, reclamações, cancelamentos), anúncios ativos/pausados, perguntas sem resposta e vendas a despachar com o prazo de postagem.', input_schema: vazio },
+        run: async (empresaId) => ml.resumo(empresaId),
+      },
+      {
+        areas: sempre,
+        def: { name: 'ml_vendas_a_despachar', description: 'Vendas pagas do Mercado Livre ainda não despachadas: itens, comprador, situação do envio, PRAZO de postagem (postarAte) e se já viraram pedido no ERP.', input_schema: vazio },
+        run: async (empresaId) => ({ vendas: await ml.aDespachar(empresaId) }),
+      },
+      {
+        areas: sempre,
+        def: {
+          name: 'ml_anuncios',
+          description: 'Anúncios do Mercado Livre (ativos e pausados): preço, disponível no ML, vendidos, SKU, link, o produto do ERP ligado pelo SKU (ou uma sugestão pelo título) e o estoque real do ERP (peças etiquetadas livres/reservadas).',
+          input_schema: { type: 'object', properties: { busca: { type: 'string', description: 'Filtra por título, código MLB ou SKU (opcional).' } } },
+        },
+        run: async (empresaId, input) => ml.anuncios(empresaId, input.busca ? String(input.busca) : undefined),
+      },
+      {
+        areas: sempre,
+        def: { name: 'ml_perguntas', description: 'Perguntas de compradores ainda SEM resposta no Mercado Livre, com o anúncio (título, preço, disponível) de cada uma.', input_schema: vazio },
+        run: async (empresaId) => ml.perguntas(empresaId),
+      },
+      {
+        areas: sempre,
+        def: {
+          name: 'ml_preparar_resposta',
+          description: 'Prepara a resposta a uma pergunta de comprador e POSTA no chat o texto com o código. NÃO publica: só sai quando o Herberth responde sim. Proibido telefone, WhatsApp, e-mail, link ou levar o comprador para fora do Mercado Livre.',
+          input_schema: { type: 'object', properties: {
+            pergunta_id: { type: 'number', description: 'perguntaId de ml_perguntas.' },
+            texto: { type: 'string', description: 'A resposta, cordial e curta, só com o que o anúncio/ERP confirmam.' },
+          }, required: ['pergunta_id', 'texto'] },
+        },
+        run: async (empresaId, input) => postarCodigo(await ml.prepararResposta(empresaId, Number(input.pergunta_id), String(input.texto ?? '')), 'Resposta ML'),
+      },
+      {
+        areas: sempre,
+        def: {
+          name: 'ml_preparar_anuncio',
+          description: 'Prepara mudança num anúncio do Mercado Livre (preço, estoque disponível, pausar ou reativar) e POSTA no chat o resumo com o código. NÃO altera: só sai quando o Herberth responde sim.',
+          input_schema: { type: 'object', properties: {
+            anuncio: { type: 'string', description: 'Código MLB do anúncio.' },
+            preco: { type: 'number' },
+            estoque: { type: 'number', description: 'Quantidade disponível no ML.' },
+            pausar: { type: 'boolean' },
+            reativar: { type: 'boolean' },
+          }, required: ['anuncio'] },
+        },
+        run: async (empresaId, input) => postarCodigo(await ml.prepararAnuncio(empresaId, String(input.anuncio ?? ''), {
+          preco: input.preco != null ? Number(input.preco) : undefined,
+          estoque: input.estoque != null ? Number(input.estoque) : undefined,
+          status: input.pausar ? 'paused' : input.reativar ? 'active' : undefined,
+        }), 'Mudança de anúncio ML'),
+      },
+      {
+        areas: sempre,
+        def: {
+          name: 'ml_importar_venda',
+          description: 'Importa uma venda paga do Mercado Livre como pedido no ERP (orçamento PV), cadastrando o comprador. Não duplica: venda já importada devolve o PV existente.',
+          input_schema: { type: 'object', properties: {
+            venda_ml: { type: 'string', description: 'Número da venda no ML (vendaMl).' },
+            produtos_erp: { type: 'array', items: { type: 'number' }, description: 'Opcional: produtoId do ERP de cada item da venda, na ordem (só se tiver certeza).' },
+          }, required: ['venda_ml'] },
+        },
+        run: async (empresaId, input) => {
+          const r = await ml.importar(empresaId, String(input.venda_ml ?? ''), Array.isArray(input.produtos_erp) ? input.produtos_erp.map((x) => Number(x) || null) : undefined);
+          ctx.registro.push(`🛒 Venda ML ${String(input.venda_ml)} → ${(r as { numero?: string }).numero ?? '?'}`);
+          return r;
+        },
+      },
+    ];
+  }
+
   private ferramentasDaEquipe(ctx: Contexto): Ferramenta[] {
     const lista: Ferramenta[] = [];
     const sempre = ['dashboard'] as Ferramenta['areas'];
@@ -1207,7 +1302,7 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
         areas: sempre,
         def: {
           name: 'delegar',
-          description: 'Delega uma tarefa a um agente da equipe (pcp = Paty, engenharia = Eduardo, atendente = Júlia, fiscal = Bia — nota fiscal, contas a pagar e a receber, compras, qualidade = Helena — auditoria dos pedidos). Ele executa em seguida e responde no chat com o resultado. Use para trabalho da área dele ou que leve mais de uma consulta.',
+          description: 'Delega uma tarefa a um agente da equipe (pcp = Paty, engenharia = Eduardo, atendente = Júlia, fiscal = Bia — nota fiscal, contas a pagar e a receber, compras, qualidade = Helena — auditoria dos pedidos, ecommerce = Marina — Mercado Livre: vendas, perguntas de compradores, anúncios). Ele executa em seguida e responde no chat com o resultado. Use para trabalho da área dele ou que leve mais de uma consulta.',
           input_schema: { type: 'object', properties: {
             agente: { type: 'string', enum: COLEGAS },
             titulo: { type: 'string', description: 'Resumo curto da tarefa.' },
@@ -1268,6 +1363,7 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
         },
       });
     }
+    if (ctx.persona === 'ecommerce' && this.mlVendedor) lista.push(...this.ferramentasMl(ctx, this.mlVendedor));
     if (ctx.persona === 'fiscal') {
       lista.push(
         {
@@ -1828,6 +1924,8 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
       }
       const ctx: Contexto = { persona: r.persona, user: { sub: u.id, usuario: u.usuario, nome: u.nome, acesso: u.acesso, empresaId: u.empresaId }, chatId: grupo.telegramId, grupo: true, registro: [] };
       const resposta = await this.rodarAgente(ctx, r.prompt);
+      // Conferência sem novidade ("ok") não vira mensagem no grupo.
+      if (/^\s*ok[.!]?\s*$/i.test(resposta)) continue;
       await this.postar(r.persona, grupo.telegramId, resposta);
     }
   }
@@ -1872,6 +1970,9 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
         : '- Nota fiscal de venda de expedição quem emite é a Bia (fiscal)' + (ctx.persona === 'diretor' ? ': use delegar com agente fiscal.' : ': diga para chamar a Bia.') + ' O que não tem ferramenta (cancelar nota, pagar, mexer em banco, apagar coisas) você não faz: diga que ainda não tem acesso e quem deve fazer.',
       ctx.persona === 'engenharia'
         ? '- FOTOS MANDADAS ANTES: se pedirem mockup "das imagens que mandei", use gerar_mockup com fotos_do_chat (quantas das últimas fotos), sem pedir para reenviar. Em instrucoes liste TODOS os detalhes que você vê e o que a pessoa disse que não tem; confira o resultado com a foto e, se faltar algo, gere de novo com a correção.\n- BOOK/CATÁLOGO EM PDF OU POWERPOINT: VOCÊ MESMO abre e tira o print. Fluxo: print_do_arquivo sem pagina (vê quantas páginas e o conteúdo) → print_do_arquivo com a pagina e o recorte da peça (o print vai no chat) → gerar_mockup (usa o último print). Vários modelos: um de cada vez, avisando no chat. NUNCA peça para a pessoa abrir o PDF ou tirar print — se no histórico você disse que não conseguia, isso mudou: agora consegue. Só peça o arquivo se não houver nenhum guardado no chat.'
+        : '',
+      ctx.persona === 'ecommerce'
+        ? '- MERCADO LIVRE: consulte com ml_resumo, ml_vendas_a_despachar, ml_anuncios e ml_perguntas — nunca invente venda, prazo, preço ou estoque. Prazo de postagem vencendo é a prioridade: a reputação da conta caiu por despacho com atraso. Venda paga que ainda não está no ERP: importe com ml_importar_venda (vira orçamento no ERP com o cliente cadastrado). Resposta a comprador e mudança de preço/estoque/pausa: use ml_preparar_resposta / ml_preparar_anuncio — elas postam o resumo com o código e só publicam quando o Herberth responde sim. Nunca diga que respondeu ou alterou antes disso. Resposta ao comprador: cordial, curta, só com o que o anúncio e o ERP confirmam; NUNCA telefone, WhatsApp, e-mail, link, site ou "compra direto na fábrica" (o Mercado Livre pune). Shopee e TikTok Shop ainda não estão ligados: diga que dependem da conta de vendedor e do app aprovado.'
         : '',
       ctx.persona === 'qualidade'
         ? '- AUDITORIA: os achados vêm SÓ de auditar_pedido/auditoria_geral (regras fixas). Você explica o fato, a evidência que falta e o risco, e sugere o que fazer. Você NÃO aprova, NÃO bloqueia, NÃO altera nada no ERP e NUNCA diz que algo está "conforme", "aprovado" ou "certificado" — sem achado quer dizer só que as checagens automáticas não acharam nada. Decisão e assinatura são do Herberth.'

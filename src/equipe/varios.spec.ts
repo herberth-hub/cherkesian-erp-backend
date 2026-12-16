@@ -70,8 +70,8 @@ describe('equipe: vários chamados + rede', () => {
   it('"pessoal" do dono chama a equipe toda; se um falhar, avisa e os outros seguem', async () => {
     const t = montar(['R', 'P', 'E', 'J'], 'pcp');
     await t.processar('Bom dia, pessoal. Cada um manda um áudio se apresentando.');
-    // Bia (fiscal) e Helena (qualidade) sem robô próprio no teste falam pelo robô do Ricardo.
-    expect(t.enviados.map((e) => e.robo)).toEqual(['diretor', 'pcp', 'engenharia', 'atendente', 'diretor', 'diretor']);
+    // Bia (fiscal), Helena (qualidade) e Marina (ecommerce) sem robô próprio no teste falam pelo robô do Ricardo.
+    expect(t.enviados.map((e) => e.robo)).toEqual(['diretor', 'pcp', 'engenharia', 'atendente', 'diretor', 'diretor', 'diretor']);
     expect(t.enviados[1].texto).toContain('problema de conexão');
   });
 });

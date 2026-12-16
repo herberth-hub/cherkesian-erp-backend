@@ -8,7 +8,7 @@
  * pix") vira o comando completo. Continua sendo lida da mensagem da pessoa,
  * nunca da IA, e o serviço de cada código ainda confere permissão e validade.
  */
-export type Pendencia = { tipo: 'nf' | 'orcamento' | 'conta' | 'entrada'; codigo: string; em: number };
+export type Pendencia = { tipo: 'nf' | 'orcamento' | 'conta' | 'entrada' | 'ml'; codigo: string; em: number };
 
 export const PENDENCIA_VALE_MS = 30 * 60_000;
 
@@ -23,6 +23,7 @@ export function pendenciaNoTexto(texto: string, agora = Date.now()): Pendencia |
     [/\benviar\s+orcamento\s+(\d{6})\b/g, 'orcamento'],
     [/\bincluir\s+conta\s+(\d{6})\b/g, 'conta'],
     [/\bentrada\s+nf\s+(\d{6})\b/g, 'entrada'],
+    [/\bconfirmar\s+ml\s+(\d{6})\b/g, 'ml'],
   ] as const) {
     for (const m of t.matchAll(re)) achados.push({ i: m.index ?? 0, p: { tipo, codigo: m[1], em: agora } });
   }
@@ -68,7 +69,7 @@ export function traduzirResposta(p: Pendencia, texto: string): { comando: string
   const r = respostaSimNao(texto);
   if (r === 'nao') return { nao: true };
   if (r !== 'sim') return null;
-  const base = { nf: 'EMITIR NF', orcamento: 'ENVIAR ORCAMENTO', conta: 'INCLUIR CONTA' }[p.tipo];
+  const base = { nf: 'EMITIR NF', orcamento: 'ENVIAR ORCAMENTO', conta: 'INCLUIR CONTA', ml: 'CONFIRMAR ML' }[p.tipo];
   // Canal do orçamento ("manda por whatsapp") segue junto.
   const canal = p.tipo === 'orcamento' ? (/\bwhats|zap\b/i.test(sem(texto)) ? ' whatsapp' : /\be-?mail\b/i.test(sem(texto)) ? ' email' : '') : '';
   return { comando: `${base} ${p.codigo}${canal}` };

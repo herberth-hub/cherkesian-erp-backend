@@ -14,10 +14,12 @@ import { FinanceiroModule } from '../financeiro/financeiro.module';
 import { EngenhariaModule } from '../engenharia/engenharia.module';
 import { NotasEntradaModule } from '../notas-entrada/notas-entrada.module';
 import { NfEntradaEquipeService } from './nf-entrada.service';
+import { MercadoLivreModule } from '../mercadolivre/mercadolivre.module';
+import { MlVendedorService } from '../mercadolivre/ml-vendedor.service';
 
 @Module({
-  imports: [AgenteModule, ExpedicoesModule, WhatsappModule, NfeModule, EmbalagensModule, DocumentosModule, FinanceiroModule, EngenhariaModule, NotasEntradaModule],
+  imports: [AgenteModule, ExpedicoesModule, WhatsappModule, NfeModule, EmbalagensModule, DocumentosModule, FinanceiroModule, EngenhariaModule, NotasEntradaModule, MercadoLivreModule],
   controllers: [EquipeController],
-  providers: [EquipeService, FiscalEquipeService, AuditoriaEquipeService, EmailEquipeService, NfEntradaEquipeService],
+  providers: [EquipeService, FiscalEquipeService, AuditoriaEquipeService, EmailEquipeService, NfEntradaEquipeService, MlVendedorService],
 })
 export class EquipeModule {}
