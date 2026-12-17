@@ -652,7 +652,9 @@ export class DocumentosService {
       ['Forma de pagamento', pag.texto],
       ['Frete', (pedido.frete ?? 'a combinar') + (vFrete > 0 ? ` · ${money(vFrete)}` : '')],
       ['Prazo de entrega', prazoTxt],
-      ['Validade da proposta', tipo === 'proposta' ? '15 dias' : '—'],
+      // Validade: a escrita na observação comercial ("VALIDADE DA PROPOSTA: 30 DIAS") manda;
+      // sem ela, o padrão de 15 dias. Antes era fixo e contradizia a observação.
+      ['Validade da proposta', tipo === 'proposta' ? `${/VALIDADE DA PROPOSTA:\s*(\d+)\s*DIAS/i.exec(pedido.obsComercial ?? '')?.[1] ?? 15} dias` : '—'],
     ]);
     if (tipo === 'proposta') {
       textoBloco(doc, 'Peça desenvolvida pela primeira vez: produção liberada após aprovação da peça-piloto.');
