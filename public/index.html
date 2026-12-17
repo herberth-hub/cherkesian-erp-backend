@@ -4889,10 +4889,43 @@ async function formReceita(id){
     produtos: (produtos||[]).filter(p=>p.id!==id),
     componentes: Array.isArray(prod.componentes)? prod.componentes.map(c=>({produtoId:c.produtoId, quantidade:Number(c.quantidade)||1})) : [],
     aplicacoes: Array.isArray(prod.aplicacoes)? prod.aplicacoes.map(a=>({tipo:a.tipo||'', tamanho:a.tamanho||'', local:a.local||'', custo:Number(a.custo||0)})) : [],
-    open: null, // id do consumo com o painel "por tamanho" aberto
+    // Consumos com o painel "por tamanho" aberto — quantos quiser ao mesmo tempo.
+    // Recarregar a receita (adicionar material etc.) mantém abertos os que estavam.
+    abertos: (window.__RECP[id] && window.__RECP[id].abertos) || new Set(),
   };
+  window.__RECP[id] = window.__REC;
   renderReceita();
 }
+/**
+ * VÁRIAS RECEITAS ABERTAS AO MESMO TEMPO.
+ *
+ * Cada janela de receita guarda o seu estado em __RECP[produtoId], e __REC
+ * aponta para a da janela em que o usuário está mexendo: qualquer clique,
+ * foco ou tecla dentro de uma janela de receita troca __REC para ela ANTES do
+ * botão rodar. Sem isso, clicar na primeira janela gravava/redesenhava a
+ * última receita aberta.
+ *
+ * As janelas repetem os mesmos ids (rec_mat, rec_tot, rec_qt…) e
+ * getElementById só acha o primeiro. Por isso só a janela ativa fica com os
+ * ids verdadeiros; nas outras eles ganham um prefixo até ela voltar a ser a
+ * ativa.
+ */
+window.__RECP = window.__RECP || {};
+function recAtivar(pid){
+  const R=window.__RECP[pid]; if(!R) return;
+  window.__REC=R;
+  document.querySelectorAll('.win[data-rec]').forEach(w=>{
+    const ativa = Number(w.dataset.rec)===Number(pid);
+    w.querySelectorAll(ativa?'[data-oid]':'[id]').forEach(e=>{
+      if(ativa){ e.id=e.dataset.oid; e.removeAttribute('data-oid'); }
+      else if(!e.dataset.oid){ e.dataset.oid=e.id; e.id='rq'+w.dataset.rec+'_'+e.id; }
+    });
+  });
+}
+['mousedown','touchstart','focusin','keydown'].forEach(ev=>document.addEventListener(ev,e=>{
+  const w=e.target && e.target.closest && e.target.closest('.win[data-rec]'); if(!w) return;
+  if(!window.__REC || Number(w.dataset.rec)!==Number(window.__REC.id)) recAtivar(w.dataset.rec);
+}, true));
 function recMat(mid){ return (window.__REC.materiais||[]).find(x=>x.id===mid)||null; }
 function recMatName(mid){ const m=recMat(mid); return m?(m.codigo+' · '+m.descricao):('#'+mid); }
 /**
@@ -4998,8 +5031,18 @@ function recPintarValores(){
   if(ef) ef.innerHTML=recFechamentoCusto(tot, custoAplic, nPend, aplicSemPreco);
 }
 function recProdName(pid){ const p=(window.__REC.produtos||[]).find(x=>x.id===pid)|| (window.__REC.prod.id===pid?window.__REC.prod:null); return p?(p.codigo+' · '+p.descricao):('#'+pid); }
-function renderReceita(){
+function renderReceita(Rx){
+  // Rx: a receita a redesenhar quando a chamada vem depois de um await — nesse
+  // meio-tempo o usuário pode ter clicado em OUTRA janela de receita.
+  if(Rx){ window.__RECP[Rx.id]=Rx; recAtivar(Rx.id); }
   const R=window.__REC; if(!R) return;
+  if(!(R.abertos instanceof Set)) R.abertos=new Set();
+  // Painéis "por tamanho" abertos com valor digitado e ainda não salvo: o
+  // redesenho não pode apagar o que está na tela (ex.: abrir um segundo painel
+  // com o primeiro em edição).
+  const digitado={};
+  R.abertos.forEach(cid=>{ const c=(R.consumos||[]).find(x=>x.id===cid); if(!c) return;
+    (R.grade.length?R.grade:Object.keys(c.porTamanho||{})).forEach(t=>{ const e=document.getElementById('pt_'+cid+'_'+t); if(e) digitado[e.id]=e.value; }); });
   R.previa={}; // o modal é redesenhado a partir do que está GRAVADO: a simulação da tela morre aqui
   const verR$ = recVeValores();
   const isConj = (R.componentes&&R.componentes.length)>0;
@@ -5007,12 +5050,12 @@ function renderReceita(){
   const bomRows = (R.consumos||[]).map(cs=>{
     const pt = cs.porTamanho||{};
     const temPT = pt && Object.keys(pt).length>0;
-    const aberto = R.open===cs.id;
+    const aberto = R.abertos.has(cs.id);
     const grid = R.grade.length ? R.grade : Object.keys(pt);
     const ptEditor = aberto ? `<tr><td colspan="5" style="background:#faf8f0;padding:8px 10px">
         <div class="muted" style="font-size:11px;margin-bottom:6px">Consumo por tamanho (mesma unidade). Deixe em branco os tamanhos que usam a quantidade base.</div>
         <div style="display:flex;flex-wrap:wrap;gap:8px">${grid.map(t=>`<div style="display:flex;flex-direction:column;width:76px"><label class="fl" style="font-size:10px">${esc(t)}</label><input class="inp" id="pt_${cs.id}_${esc(t)}" type="number" step="0.0001" value="${pt[t]!=null?pt[t]:''}" style="padding:5px 6px;font-size:12px"></div>`).join('')||'<span class="muted" style="font-size:12px">Defina a grade de tamanhos no produto para editar por tamanho.</span>'}</div>
-        <div style="margin-top:8px;display:flex;gap:6px"><button class="btn-primary" onclick="APP.recSalvarPorTamanho(${cs.id})">Salvar por tamanho</button><button class="btn-sm" onclick="APP.recLimparPorTamanho(${cs.id})">Limpar</button><button class="btn-sm" onclick="APP.recToggle(0)">Fechar</button></div>
+        <div style="margin-top:8px;display:flex;gap:6px"><button class="btn-primary" onclick="APP.recSalvarPorTamanho(${cs.id})">Salvar por tamanho</button><button class="btn-sm" onclick="APP.recLimparPorTamanho(${cs.id})">Limpar</button><button class="btn-sm" onclick="APP.recToggle(${cs.id})">Fechar</button></div>
       </td></tr>` : '';
     const mat = recMat(cs.materialId);
     const L = recCustoLinha(cs);
@@ -5033,7 +5076,7 @@ function renderReceita(){
         <td style="padding:6px 8px;border-top:1px solid #eee;white-space:nowrap;text-align:right">
           <span id="dirty_${cs.id}" class="pill" style="display:none;background:#fff2d8;color:#8a5a1b;font-size:10px;margin-right:4px" title="O valor na tela ainda não foi gravado — clique no 💾">não salvo</span>
           <button class="btn-sm" onclick="APP.recSalvarLinha(${cs.id})">💾</button>
-          <button class="btn-sm" onclick="APP.recToggle(${aberto?0:cs.id})">📐 tam.</button>
+          <button class="btn-sm" onclick="APP.recToggle(${cs.id})"${aberto?' style="background:#faf3dc"':''}>📐 tam.</button>
           <button class="btn-sm" style="color:#c14a34" onclick="APP.recRemover(${cs.id})">✕</button>
         </td></tr>${avisoRow}${ptEditor}`;
   }).join('');
@@ -5061,7 +5104,7 @@ function renderReceita(){
   const custoAplic = (R.aplicacoes||[]).reduce((s,a)=>s+(Number(a.custo)||0),0);
   const aplicSemPreco = (R.aplicacoes||[]).filter(a=>!(Number(a.custo)>0)).length;
 
-  openModal(`<h3>🧬 Receita técnica — ${esc(R.prod.codigo)} <span class="muted" style="font-size:12px;font-weight:400">${esc(R.prod.descricao)}</span></h3>
+  const winEl = openModal(`<h3>🧬 Receita técnica — ${esc(R.prod.codigo)} <span class="muted" style="font-size:12px;font-weight:400">${esc(R.prod.descricao)}</span></h3>
     <div class="muted" style="font-size:12px;margin:-4px 0 10px">Grade: ${R.grade.length?R.grade.map(esc).join(' · '):'<i>sem grade — defina em Produto p/ consumo por tamanho</i>'}</div>
 
     ${secDivisor('COMPONENTES DO CONJUNTO')}
@@ -5108,7 +5151,9 @@ function renderReceita(){
 
     ${verR$?`<div id="rec_fech">${recFechamentoCusto(custoTot, custoAplic, nPend, aplicSemPreco)}</div>`:''}
 
-    <div class="mactions"><button class="btn-primary" onclick="APP.closeModal()">Fechar</button></div>`);
+    <div class="mactions"><button class="btn-primary" onclick="APP._winClose(Number(this.closest('.win').dataset.id))">Fechar</button></div>`);
+  if(winEl){ winEl.dataset.rec=R.id; recAtivar(R.id); }
+  Object.keys(digitado).forEach(k=>{ const e=document.getElementById(k); if(e) e.value=digitado[k]; });
 }
 /**
  * O FECHAMENTO DO CUSTO DA PEÇA.
@@ -5247,14 +5292,14 @@ function recIndPct(v){
 }
 /** Grava na EMPRESA: premissa de precificação vale para todo produto e todo dia. */
 async function recIndPctSalvar(pct){
+  const R=window.__REC;
   try{
     await api('/produtos/custo-industrial',{method:'PATCH',body:{percentual:pct},silent:true});
-    const R=window.__REC;
     if(R.industrial) R.industrial.percentualManual=pct;
     R.indPct=undefined; // volta a ler do servidor, que agora e a fonte
     toast(pct==null?'Voltou a usar o rateio calculado.':'Custo industrial: '+String(pct).replace('.',',')+'% do preço.','ok');
-    renderReceita();
-  }catch(e){ toast(e.message,'err'); window.__REC.indPct=undefined; renderReceita(); }
+    renderReceita(R);
+  }catch(e){ toast(e.message,'err'); R.indPct=undefined; renderReceita(R); }
 }
 function recFilialSel(v){ const R=window.__REC; R.filialSel=Number(v)||null; R.aliqManual=null; renderReceita(); }
 function recAliq(v){ window.__REC.aliqManual=Number(String(v).replace(',','.'))||0; renderReceita(); }
@@ -5283,8 +5328,8 @@ async function recSalvarFaccao(){
   if(!(v>=0)||isNaN(v)){ toast('Custo de facção inválido.','err'); renderReceita(); return; }
   try{
     await api('/produtos/'+R.id,{method:'PATCH',body:{custoFaccao:Number(v.toFixed(2))},silent:true});
-    R.prod.custoFaccao=Number(v.toFixed(2)); toast('Facção salva.','ok'); renderReceita();
-  }catch(e){ toast(e.message,'err'); renderReceita(); }
+    R.prod.custoFaccao=Number(v.toFixed(2)); toast('Facção salva.','ok'); renderReceita(R);
+  }catch(e){ toast(e.message,'err'); renderReceita(R); }
 }
 /**
  * De onde veio o rateio: sem isso o custo industrial é um número que caiu do céu.
@@ -5315,7 +5360,8 @@ function recIndustrialHtml(){
     <div class="muted" style="font-size:10.5px;margin-top:5px">Categoria nova e desconhecida entra como <b>rateada</b> — o destino conservador. Se alguma linha estiver no balde errado, me avise que eu reclassifico.</div>
   </div>`;
 }
-function recToggle(cid){ window.__REC.open = cid||null; renderReceita(); }
+// Abre/fecha o painel "por tamanho" DESTE consumo; os outros abertos continuam abertos.
+function recToggle(cid){ const R=window.__REC; if(!(R.abertos instanceof Set)) R.abertos=new Set(); if(R.abertos.has(cid)) R.abertos.delete(cid); else R.abertos.add(cid); renderReceita(); }
 async function recAddMaterial(){
   const R=window.__REC; const txt=val('rec_mat').trim(); const qt=Number(val('rec_qt')); const un=val('rec_un').trim()||'m';
   if(!txt){ toast('Escolha o material.','err'); return; }
@@ -5327,10 +5373,10 @@ async function recAddMaterial(){
   catch(e){ toast(e.message,'err'); }
 }
 async function recSalvarLinha(cid){
-  const qt=Number(val('qt_'+cid)); const un=val('un_'+cid).trim();
+  const R=window.__REC; const qt=Number(val('qt_'+cid)); const un=val('un_'+cid).trim();
   if(!(qt>0)){ toast('Quantidade inválida.','err'); return; }
   try{ await api('/consumo/'+cid,{method:'PATCH',body:{quantidade:qt, unidade:un||undefined}}); toast('Linha salva.','ok');
-    const cs=window.__REC.consumos.find(x=>x.id===cid); if(cs){ cs.quantidade=qt; if(un)cs.unidade=un; } renderReceita();
+    const cs=R.consumos.find(x=>x.id===cid); if(cs){ cs.quantidade=qt; if(un)cs.unidade=un; } renderReceita(R);
   }catch(e){ toast(e.message,'err'); }
 }
 /**
@@ -5348,27 +5394,29 @@ async function recSalvarCusto(cid){
   if(Number(Number(m.custo||0).toFixed(2))===Number(novo.toFixed(2))) return;
   const ok=await uiConfirm({tipo:'warn', titulo:'Mudar o preço deste material?', ok:'Salvar preço', cancel:'Cancelar',
     msg:`${m.codigo} · ${m.descricao}\n\nDe ${money(m.custo)} para ${money(novo)} por ${m.unidade||'un'}.\n\nIsto muda a FICHA DO MATERIAL: o custo de todos os produtos que usam este artigo passa a ser calculado com o preço novo.`});
-  if(!ok){ renderReceita(); return; }
+  if(!ok){ renderReceita(R); return; }
   try{
     await api('/materiais/'+m.id,{method:'PATCH',body:{custo:novo}});
-    m.custo=novo; toast('Preço do material atualizado.','ok'); renderReceita();
-  }catch(e){ toast(e.message,'err'); renderReceita(); }
+    m.custo=novo; toast('Preço do material atualizado.','ok'); renderReceita(R);
+  }catch(e){ toast(e.message,'err'); renderReceita(R); }
 }
 async function recSalvarPorTamanho(cid){
   const R=window.__REC; const grid=R.grade.length?R.grade:Object.keys((R.consumos.find(x=>x.id===cid)||{}).porTamanho||{});
   const pt={}; grid.forEach(t=>{ const v=val('pt_'+cid+'_'+t); if(v!=='' && !isNaN(Number(v))) pt[t]=Number(v); });
   try{ await api('/consumo/'+cid,{method:'PATCH',body:{porTamanho:pt}}); toast('Consumo por tamanho salvo.','ok');
-    const cs=R.consumos.find(x=>x.id===cid); if(cs) cs.porTamanho=pt; R.open=null; renderReceita();
+    const cs=R.consumos.find(x=>x.id===cid); if(cs) cs.porTamanho=pt; R.abertos.delete(cid); renderReceita(R);
   }catch(e){ toast(e.message,'err'); }
 }
 async function recLimparPorTamanho(cid){
+  const R=window.__REC;
   try{ await api('/consumo/'+cid,{method:'PATCH',body:{porTamanho:{}}}); toast('Por tamanho limpo.','ok');
-    const cs=window.__REC.consumos.find(x=>x.id===cid); if(cs) cs.porTamanho={}; window.__REC.open=null; renderReceita();
+    const cs=R.consumos.find(x=>x.id===cid); if(cs) cs.porTamanho={}; R.abertos.delete(cid); renderReceita(R);
   }catch(e){ toast(e.message,'err'); }
 }
 async function recRemover(cid){
+  const R=window.__REC;
   if(!await uiConfirm('Remover este material da receita?')) return;
-  try{ await api('/consumo/'+cid,{method:'DELETE'}); toast('Removido.','ok'); formReceita(window.__REC.id); }
+  try{ await api('/consumo/'+cid,{method:'DELETE'}); toast('Removido.','ok'); R.abertos.delete(cid); formReceita(R.id); }
   catch(e){ toast(e.message,'err'); }
 }
 function recCompAdd(){
@@ -5419,7 +5467,7 @@ async function recAplicSalvar(){
   const cus=Number(val('rec_aplcusto')||0)||0;
   if(tipo && (tam||loc||cus) && !R.aplicacoes.some(a=>a.tipo===tipo && (a.tamanho||'')===tam && (a.local||'')===loc)){ R.aplicacoes.push({tipo, tamanho:tam, local:loc, custo:cus}); }
   const ok=await recAplicPersist(false);
-  if(ok){ R.aplicacoes=(R.prod.aplicacoes||[]).map(a=>({tipo:a.tipo, tamanho:a.tamanho||'', local:a.local||'', custo:Number(a.custo||0)})); renderReceita(); }
+  if(ok){ R.aplicacoes=(R.prod.aplicacoes||[]).map(a=>({tipo:a.tipo, tamanho:a.tamanho||'', local:a.local||'', custo:Number(a.custo||0)})); renderReceita(R); }
 }
 
 // Símbolos de conservação do tecido (NBR NM ISO 3758), lidos da etiqueta do rolo.
