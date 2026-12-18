@@ -23,7 +23,7 @@ export type ContaReceberView = ContaReceber & { status: TituloStatus; saldo: str
  */
 const REGRA_COMISSAO_VENDA: Array<{ vendedor: string; percentual: number }> = [
   { vendedor: 'HERBERTH', percentual: 0.025 },
-  { vendedor: 'MARCELLO GAMERO', percentual: 0.025 },
+  // MARCELLO GAMERO saiu do grupo em 12/2026: não gera mais comissão nas vendas novas.
 ];
 
 @Injectable()
