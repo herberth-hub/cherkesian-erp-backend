@@ -15,6 +15,7 @@ import { conferirQuantidades } from './quantidade-item';
 import { decidirCancelamentoDeEnvio, RespostaProvedor } from './cancelar-envio';
 import { camposDestinatario, prepararReenvio } from './reenviar';
 import { linhasDisponiveis, montarItensDevolucao, totalItens } from './devolucao-parcial';
+import { devolucaoPeloFilho } from './desmembramento';
 
 /** Só dígitos (CNPJ/CPF/CEP/telefone). */
 const digitos = (v?: string | null) => (v ?? '').replace(/\D/g, '');
@@ -1253,9 +1254,24 @@ export class NfeService {
         if (paga > 0 || filho.ops.length > 0) {
           throw new ConflictException(`O pedido-filho ${filho.numero} tem recebível pago ou produção própria — cancele a NF (não exclua) para reverter com segurança.`);
         }
-        const snap = nota.expedicaoId
-          ? (((await tx.expedicao.findUnique({ where: { id: nota.expedicaoId } }))?.itens as Array<{ pedidoItemId?: number; quantidade?: number; grade?: Record<string, number> | null }> | null) ?? [])
-          : [];
+        const expNota = nota.expedicaoId ? await tx.expedicao.findUnique({ where: { id: nota.expedicaoId } }) : null;
+        const snap = ((expNota?.itens as Array<{ pedidoItemId?: number; quantidade?: number; grade?: Record<string, number> | null }> | null) ?? []);
+        if (!snap.length) {
+          // Expedição já estornada (ou sem retrato): devolve pelo próprio filho.
+          // As peças NÃO estão mais expedidas — só a quantidade/grade do pedido volta.
+          const paiItens = await tx.pedidoItem.findMany({ where: { pedidoId: filho.pedidoPaiId } });
+          for (const d of devolucaoPeloFilho(filho.itens, paiItens)) {
+            const it = paiItens.find((p) => p.id === d.paiItemId)!;
+            const data: Prisma.PedidoItemUpdateInput = { quantidade: { increment: d.quantidade } };
+            if (d.grade) {
+              const g = { ...((it.grade as Record<string, number> | null) ?? {}) };
+              for (const [t, q] of Object.entries(d.grade)) g[t] = Number(g[t] ?? 0) + Number(q);
+              data.grade = g as unknown as Prisma.InputJsonValue;
+              it.grade = g as unknown as Prisma.JsonValue; // dois itens do filho no mesmo item do pai
+            }
+            await tx.pedidoItem.update({ where: { id: it.id }, data });
+          }
+        }
         for (const s of snap) {
           if (!s.pedidoItemId) continue;
           const it = await tx.pedidoItem.findUnique({ where: { id: s.pedidoItemId } });
@@ -1278,7 +1294,14 @@ export class NfeService {
         const itPai = await tx.pedidoItem.findMany({ where: { pedidoId: filho.pedidoPaiId }, select: { quantidade: true, valorUnit: true } });
         const totalPai = itPai.reduce((s, i) => s + i.quantidade, 0);
         const vPai = itPai.reduce((s, i) => s + i.quantidade * Number(i.valorUnit), 0);
-        await tx.pedido.update({ where: { id: filho.pedidoPaiId }, data: { valorTotal: new Prisma.Decimal(vPai.toFixed(2)), etapa: totalPai > 0 ? 'parcial' : 'concluido', status: totalPai > 0 ? `Parcial — faltam ${totalPai} pç` : 'Concluído' } });
+        // Sem a expedição e sem outra expedição no pai, nada saiu: o pedido volta a ser expedível.
+        const semExpedicao = !expNota && (await tx.expedicao.count({ where: { pedidoId: filho.pedidoPaiId } })) === 0;
+        await tx.pedido.update({
+          where: { id: filho.pedidoPaiId },
+          data: semExpedicao && totalPai > 0
+            ? { valorTotal: new Prisma.Decimal(vPai.toFixed(2)), etapa: 'estoque', status: 'Pronto para expedição' }
+            : { valorTotal: new Prisma.Decimal(vPai.toFixed(2)), etapa: totalPai > 0 ? 'parcial' : 'concluido', status: totalPai > 0 ? `Parcial — faltam ${totalPai} pç` : 'Concluído' },
+        });
       }
       await tx.notaFiscal.delete({ where: { id } });
       // Libera a expedição: se ela apontava esta NF, limpa o vínculo p/ poder REEMITIR.
