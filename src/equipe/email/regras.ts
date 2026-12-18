@@ -25,7 +25,7 @@ export const FERRAMENTAS_EMAIL_JULIA: ReadonlySet<string> = new Set([
 
 /** Proibidas em qualquer execução disparada por e-mail (conferido em teste). */
 export const PROIBIDAS_NO_EMAIL = [
-  'aprovar_pedido', 'gerar_op', 'preparar_nf', 'enviar_whatsapp', 'enviar_pdf', 'delegar', 'passar_a_palavra',
+  'aprovar_pedido', 'gerar_op', 'preparar_nf', 'enviar_whatsapp', 'enviar_email', 'enviar_pdf', 'delegar', 'passar_a_palavra',
   'cobrar_funcionario', 'responder_no_privado', 'listar_titulos_pagar', 'listar_titulos_receber', 'consultar_contas_bancarias',
 ];
 

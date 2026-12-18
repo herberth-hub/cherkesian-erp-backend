@@ -20,6 +20,8 @@ import { FiscalEquipeService } from './fiscal.service';
 import { AuditoriaEquipeService } from './auditoria.service';
 import { perfilPodeAcessar, podeVerFinanceiro } from '../common/rbac/acesso.config';
 import { SecaoRelatorio, nomeArquivo, relatorioPdf } from './relatorio-pdf';
+import { EmailService } from '../email/email.service';
+import { LIMITE_ANEXOS_BYTES, MAX_DESTINATARIOS, corpoComAssinatura, destinatarios, nomeAnexo } from './email-saida';
 import { ACOES_ERP, COLEGAS, ORDEM_PERSONAS, PERSONAS, PersonaId, agoraSP, chamouTodos, cortarTexto, partirMensagem, personaChamada, personasChamadas, rotinasDaVez, semTextoQuebrado, textoTelegram } from './personas';
 import { TelegramBot, TgMessage, TgUpdate, segredoWebhook } from './telegram';
 import { CHAVES_VOZ, ChaveVoz, VozEquipe, formatoChaveVoz, testarChaveVoz } from './voz';
@@ -73,6 +75,8 @@ interface Contexto {
   mockupsNaRodada?: number;
   /** Fotos/arquivos que vieram com o pedido (o Eduardo vetoriza daqui). */
   anexos?: AnexoIn[];
+  /** Rodada de ROTINA (ninguém pediu nada): ferramentas que falam com gente de fora ficam de fora. */
+  rotina?: boolean;
 }
 
 /**
@@ -135,6 +139,7 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
     @Optional() private readonly mockup?: MockupIaService,
     @Optional() private readonly nfEntrada?: NfEntradaEquipeService,
     @Optional() private readonly mlVendedor?: MlVendedorService,
+    @Optional() private readonly email?: EmailService,
   ) {
     for (const id of ORDEM_PERSONAS) {
       const tk = this.config.get<string>(PERSONAS[id].envToken);
@@ -1171,6 +1176,57 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
     });
   }
 
+  /** enviar_email: confere destinatários, junta os anexos pedidos e manda pela conta SMTP do ERP. */
+  private async enviarEmailPedido(ctx: Contexto, input: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const naoFoi = 'NÃO foi enviado. Diga isso claramente a quem pediu; não diga que mandou.';
+    if (!this.email) return { erro: 'E-mail indisponível neste servidor.', obs: naoFoi };
+    const para = destinatarios(input.para);
+    const cc = destinatarios(input.cc);
+    if (!para.ok.length || para.invalidos.length || cc.invalidos.length) {
+      return { erro: `Endereço de e-mail inválido ou faltando: ${[...para.invalidos, ...cc.invalidos].join(', ') || 'nenhum destinatário'}.`, obs: naoFoi + ' Peça o e-mail certo.' };
+    }
+    if (para.ok.length + cc.ok.length > MAX_DESTINATARIOS) return { erro: `No máximo ${MAX_DESTINATARIOS} destinatários por e-mail.`, obs: naoFoi };
+    const assunto = String(input.assunto ?? '').replace(/\s+/g, ' ').trim().slice(0, 200);
+    const texto = String(input.texto ?? '').trim().slice(0, 10_000);
+    if (!assunto || !texto) return { erro: 'Falta o assunto ou o texto do e-mail.', obs: naoFoi };
+
+    const pedidos = (input.anexos && typeof input.anexos === 'object' ? input.anexos : {}) as { do_pedido?: boolean; fotos_do_chat?: number; arquivo_do_chat?: string };
+    const brutos: AnexoIn[] = [];
+    const faltou: string[] = [];
+    if (pedidos.do_pedido) {
+      if (ctx.anexos?.length) brutos.push(...ctx.anexos); else faltou.push('nada veio junto com esta mensagem');
+    }
+    if (Number(pedidos.fotos_do_chat) > 0) {
+      const fotos = await this.fotosDoChat(ctx.chatId, Number(pedidos.fotos_do_chat));
+      if (fotos.length) brutos.push(...fotos); else faltou.push('nenhuma foto neste chat nas últimas 48 h');
+    }
+    if (pedidos.arquivo_do_chat) {
+      const nome = String(pedidos.arquivo_do_chat);
+      const a = await this.modeloDoChat(ctx, /^(ultimo|último|sim|true)$/i.test(nome) ? undefined : nome);
+      if ('erro' in a) faltou.push(a.erro); else brutos.push(a);
+    }
+    if (faltou.length) return { erro: `Anexo pedido não encontrado: ${faltou.join('; ')}.`, obs: naoFoi + ' Peça para mandarem o arquivo de novo aqui no chat.' };
+    const usados = new Set<string>();
+    const anexos = brutos.map((a) => ({ filename: nomeAnexo(a.nome, usados), content: Buffer.from(a.data, 'base64'), contentType: a.mediaType || undefined }));
+    const bytes = anexos.reduce((t, a) => t + a.content.length, 0);
+    if (bytes > LIMITE_ANEXOS_BYTES) return { erro: `Anexos com ${Math.round(bytes / 1048576)} MB — o limite é 20 MB.`, obs: naoFoi };
+    if (!this.email.configurado) return { erro: 'A conta de e-mail da empresa (SMTP) não está configurada no servidor.', obs: naoFoi };
+
+    const p = PERSONAS[ctx.persona];
+    try {
+      const r = await this.email.enviar({
+        para: para.ok.join(', '), cc: cc.ok.length ? cc.ok.join(', ') : undefined,
+        assunto, texto: corpoComAssinatura(texto, p.apelido, p.cargo), anexos, remetenteNome: 'HC QUALITY CORPORATE',
+      });
+      if (!r.enviado || r.simulado) return { erro: r.detalhe, obs: naoFoi };
+    } catch (e) {
+      this.logger.warn(`enviar_email (${ctx.persona}): ${(e as Error).message}`);
+      return { erro: `O servidor de e-mail recusou: ${(e as Error).message.slice(0, 200)}`, obs: naoFoi };
+    }
+    ctx.registro.push(`✉️ E-mail para ${para.ok.join(', ')}${cc.ok.length ? ` (cc ${cc.ok.join(', ')})` : ''}: "${assunto}" · ${anexos.length} anexo(s) · pedido por ${ctx.user.nome ?? ctx.user.usuario}`);
+    return { ok: true, enviadoPara: para.ok, cc: cc.ok, assunto, anexos: anexos.map((a) => a.filename), obs: 'Enviado. Diga em uma frase para quem foi, o assunto e os anexos.' };
+  }
+
   /** O PDF/PowerPoint do pedido; se não veio junto, o último mandado neste chat (ou o de nome parecido). */
   private async modeloDoChat(ctx: Contexto, nome?: string): Promise<AnexoIn | { erro: string }> {
     const busca = String(nome ?? '').trim().toLowerCase();
@@ -1722,6 +1778,30 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
         return { ok: true, enviadoPara: r.telefone, obs: 'Enviado. Quando a pessoa responder, a resposta chega para você aqui no chat.' };
       },
     });
+    // E-mail só quando uma PESSOA pede (nunca em rotina; execução vinda de e-mail de fora já não tem — PROIBIDAS_NO_EMAIL).
+    if (this.email && !ctx.rotina) lista.push({
+      areas: sempre,
+      def: {
+        name: 'enviar_email',
+        description: 'Manda um E-MAIL de verdade, pela conta de e-mail da empresa (a mesma do ERP), para alguém de fora (transportadora, cliente, fornecedor, oficina). Use quando quem está falando pedir para mandar/enviar e-mail. ' +
+          'Endereço: use o que a pessoa disse; se não disse, procure no ERP (cliente, transportadora, fornecedor) e CONFIRME com quem pediu antes de mandar. ' +
+          `Escreva o e-mail completo e educado (saudação, o pedido em poucas linhas, agradecimento); a assinatura "${PERSONAS[ctx.persona].apelido} · assistente virtual da HC Quality" entra sozinha. ` +
+          'Anexos: o que veio com este pedido (do_pedido), a(s) última(s) foto(s) mandada(s) neste chat (fotos_do_chat — use 1 para "essa foto" mandada antes) ou o último PDF/PowerPoint mandado no chat (arquivo_do_chat). ' +
+          'Pode levar preço, proposta ou cotação que quem pediu mandou enviar; nunca coloque por conta própria contas a receber/pagar, salários, comissões ou dados bancários. Depois de mandar, diga para quem foi e o assunto.',
+        input_schema: { type: 'object', properties: {
+          para: { type: 'string', description: `E-mail(s) de quem recebe, separados por vírgula (até ${MAX_DESTINATARIOS}).` },
+          cc: { type: 'string', description: 'Opcional: e-mail(s) em cópia.' },
+          assunto: { type: 'string', description: 'Ex.: "Cotação de frete — pedido PV222 — Barueri/SP → Cascavel/PR".' },
+          texto: { type: 'string', description: 'O corpo do e-mail, em texto, exatamente como vai (sem a assinatura).' },
+          anexos: { type: 'object', properties: {
+            do_pedido: { type: 'boolean', description: 'Anexar as fotos/arquivos que vieram junto com ESTA mensagem.' },
+            fotos_do_chat: { type: 'integer', description: 'Anexar as últimas N fotos mandadas neste chat (até 6, das últimas 48 h).' },
+            arquivo_do_chat: { type: 'string', description: 'Anexar o PDF/PowerPoint mandado no chat: parte do nome do arquivo, ou "ultimo".' },
+          } },
+        }, required: ['para', 'assunto', 'texto'] },
+      },
+      run: async (_e, input) => this.enviarEmailPedido(ctx, input),
+    });
     if (ctx.grupo) {
       lista.push({
         areas: sempre,
@@ -1923,7 +2003,7 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
       } catch {
         continue; // já rodou hoje (chave única)
       }
-      const ctx: Contexto = { persona: r.persona, user: { sub: u.id, usuario: u.usuario, nome: u.nome, acesso: u.acesso, empresaId: u.empresaId }, chatId: grupo.telegramId, grupo: true, registro: [] };
+      const ctx: Contexto = { persona: r.persona, user: { sub: u.id, usuario: u.usuario, nome: u.nome, acesso: u.acesso, empresaId: u.empresaId }, chatId: grupo.telegramId, grupo: true, registro: [], rotina: true };
       const resposta = await this.rodarAgente(ctx, r.prompt);
       // Conferência sem novidade ("ok") não vira mensagem no grupo.
       if (/^\s*ok[.!]?\s*$/i.test(resposta)) continue;
