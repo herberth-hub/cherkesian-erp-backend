@@ -699,6 +699,7 @@ model Produto {
   setor        String?                     // setor de uso (ex.: HIGIENE/LIMPEZA)
   componentes  Json?                       // conjunto/kit: [{produtoId, quantidade}] — ao gerar OP, explode nestes
   aplicacoes   Json?                       // aplicações da receita: [{tipo:"Bordado"|"DTF"|"Silk", tamanho:"10x8 cm", local?}] — sai na ficha técnica
+  encaixes     Json?                       // sugestão de encaixe do CAD/Audaces: [{tecido:"ramado"|"tubular", largura:1.75, tamanhos:"P + GG", aproveitamento:82, obs?}] — sai na OP e no plano de corte
   consumo   Consumo[]
   estoque   Estoque[]
   medidas   ProdutoMedida[]

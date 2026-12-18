@@ -364,6 +364,7 @@ export class ProdutosService {
             tipo: dto.tipo,
             componentes: (dto.componentes ?? undefined) as unknown as Prisma.InputJsonValue | undefined,
             aplicacoes: (dto.aplicacoes ?? undefined) as unknown as Prisma.InputJsonValue | undefined,
+            encaixes: (dto.encaixes ?? undefined) as unknown as Prisma.InputJsonValue | undefined,
             ...this.dadosFicha(dto),
             ...this.dadosPeso(dto),
             ...this.dadosFiscais(dto),
@@ -528,6 +529,10 @@ export class ProdutosService {
             dto.aplicacoes === undefined
               ? undefined
               : (dto.aplicacoes as unknown as Prisma.InputJsonValue),
+          encaixes:
+            dto.encaixes === undefined
+              ? undefined
+              : (dto.encaixes as unknown as Prisma.InputJsonValue),
           ...this.dadosFicha(dto),
           ...this.dadosPeso(dto),
           ...this.dadosFiscais(dto),

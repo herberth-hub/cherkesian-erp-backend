@@ -181,6 +181,23 @@ export class ProdutoFichaDto extends ProdutoFiscalDto {
   @ValidateNested({ each: true })
   @Type(() => AplicacaoDto)
   aplicacoes?: AplicacaoDto[];
+
+  /** Sugestão de encaixe do CAD/Audaces (tecido, largura, tamanhos, aproveitamento). Sai na OP e no plano de corte. */
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(20)
+  @ValidateNested({ each: true })
+  @Type(() => EncaixeDto)
+  encaixes?: EncaixeDto[];
+}
+
+/** Uma sugestão de encaixe: tecido ramado/tubular, largura (m), tamanhos no mesmo risco e % de aproveitamento. */
+export class EncaixeDto {
+  @IsIn(['ramado', 'tubular'], { message: 'Tecido do encaixe: ramado ou tubular.' }) tecido!: 'ramado' | 'tubular';
+  @IsNumber({ maxDecimalPlaces: 3 }) @IsPositive({ message: 'Informe a largura do tecido (m).' }) largura!: number;
+  @IsString() @IsNotEmpty({ message: 'Informe os tamanhos do encaixe (ex.: P + GG).' }) @MaxLength(80) tamanhos!: string;
+  @IsNumber({ maxDecimalPlaces: 1 }) @IsPositive({ message: 'Informe o % de aproveitamento.' }) @Max(100, { message: 'Aproveitamento vai até 100%.' }) aproveitamento!: number;
+  @IsOptional() @IsString() @MaxLength(80) obs?: string;
 }
 
 /** Uma aplicação da receita técnica: tipo (Bordado/DTF/Silk) + tamanho (livre) + local opcional. */

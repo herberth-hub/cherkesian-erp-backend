@@ -38,6 +38,7 @@ import {
 import { conteudoDaRemessa, ordenarTamanhos } from '../expedicoes/conteudo-remessa';
 import { carregarPlano, cotacaoDoPedido, oQueFaltaNoPlano, tipoVolume } from '../embalagens/cotacao-frete';
 import { linhaEmTexto } from '../embalagens/plano-embalagem';
+import { linhaEncaixe, normalizarEncaixes } from '../produtos/encaixes';
 import { QUANDO_FALTAR_CADASTRO, medidasEmTexto, regrasDaPolitica } from '../embalagens/politica-texto';
 import { LIMITE_VOLUME } from '../expedicoes/expedicoes.service';
 
@@ -1059,6 +1060,9 @@ export class DocumentosService {
       secao(doc, `Quantidade — ${op.quantidade} peças (tamanho único)`);
     }
 
+    // Sugestão de encaixe do CAD: largura certa do tecido e tamanhos no mesmo risco.
+    if (produto) this.secaoEncaixe(doc, produto.encaixes);
+
     // Romaneio de corte: materiais a separar para esta OP. Usa o snapshot gravado
     // na geração (com status de conferência); OPs antigas caem no cálculo ao vivo da BOM.
     type Rom = { materialId?: number | null; codigo: string; descricao: string; localizacao?: string | null; quantidade: number; unidade: string; conferido?: boolean; conferidoPor?: string; lotes?: string[] };
@@ -1137,6 +1141,36 @@ export class DocumentosService {
     return doc;
   }
 
+  /**
+   * SUGESTÃO DE ENCAIXE (CAD / Audaces), da ficha do produto: tecido ramado ou
+   * tubular, largura, tamanhos combinados no mesmo risco e % de aproveitamento.
+   * Sai na OP, na OP do pedido e no plano de corte para o CAD e o corte não
+   * escolherem a largura errada. A de maior aproveitamento vem primeiro.
+   */
+  private secaoEncaixe(doc: Pdf, encaixesRaw: unknown): void {
+    const enc = normalizarEncaixes(encaixesRaw);
+    if (!enc.length) return;
+    if (doc.y > doc.page.height - 150) doc.addPage();
+    secao(doc, 'Sugestão de encaixe (CAD / Audaces)');
+    tabela(
+      doc,
+      [
+        { titulo: 'Tecido', largura: 70 },
+        { titulo: 'Largura', largura: 70, alinhamento: 'right' },
+        { titulo: 'Encaixe (tamanhos)', largura: 150 },
+        { titulo: 'Aproveitamento', largura: 80, alinhamento: 'right' },
+        { titulo: 'Obs.', largura: 125 },
+      ],
+      enc.map((e) => linhaEncaixe(e)),
+    );
+    if (enc.length > 1) {
+      doc.fillColor('#555').font('Helvetica').fontSize(8.5)
+        .text('Do maior para o menor aproveitamento: use a 1ª linha se essa largura de tecido estiver disponível.', 50, doc.y, { width: doc.page.width - 100 });
+      doc.moveDown(0.4);
+      doc.fillColor('#242a26').font('Helvetica').fontSize(10);
+    }
+  }
+
   /** Renderiza a seção "Instruções de entrega / etiquetagem" de um pedido (se houver). */
   private secaoEntrega(doc: Pdf, instrucoesEntrega: unknown): void {
     const ie = (instrucoesEntrega && typeof instrucoesEntrega === 'object')
@@ -1170,7 +1204,7 @@ export class DocumentosService {
     const ops = await this.prisma.oP.findMany({ where: { pedidoId }, orderBy: { id: 'asc' } });
     if (!ops.length) throw new BadRequestException('Este pedido ainda não tem OP gerada.');
     const prodIds = ops.map((o) => o.produtoId).filter((x): x is number => x != null);
-    const produtos = prodIds.length ? await this.prisma.produto.findMany({ where: { id: { in: prodIds } }, select: { id: true, codigo: true, descricao: true, cor: true, fotoModelo: true } }) : [];
+    const produtos = prodIds.length ? await this.prisma.produto.findMany({ where: { id: { in: prodIds } }, select: { id: true, codigo: true, descricao: true, cor: true, fotoModelo: true, encaixes: true } }) : [];
     await this.resolverAnexosLista(produtos, ['fotoModelo']); // foto pode estar no bucket
     const prodMap = new Map(produtos.map((p) => [p.id, p]));
     const totalPecas = ops.reduce((s, o) => s + o.quantidade, 0);
@@ -1189,6 +1223,7 @@ export class DocumentosService {
     // Uma seção compacta por OP: produto + cor + grade de tamanhos.
     type Rom = { materialId?: number | null; codigo: string; descricao: string; localizacao?: string | null; quantidade: number; unidade: string };
     const totMat = new Map<string, { codigo: string; descricao: string; unidade: string; quantidade: number; materialId?: number | null }>();
+    const encaixeImpresso = new Set<number>();
     for (const op of ops) {
       const prod = op.produtoId ? prodMap.get(op.produtoId) : null;
       if (doc.y > doc.page.height - 200) doc.addPage();
@@ -1203,6 +1238,8 @@ export class DocumentosService {
       if (grade && Object.keys(grade).length) {
         gradeTabela(doc, Object.entries(grade).map(([t, q]) => [t, String(Number(q) || 0)] as [string, string]));
       }
+      // Encaixe do CAD: uma vez por modelo (várias OPs do mesmo produto não repetem).
+      if (prod && !encaixeImpresso.has(prod.id)) { encaixeImpresso.add(prod.id); this.secaoEncaixe(doc, prod.encaixes); }
       // Acumula os materiais do romaneio (soma por material).
       const rom = (op.romaneioMateriais as unknown as Rom[] | null) ?? [];
       for (const r of rom) {
@@ -1612,7 +1649,7 @@ export class DocumentosService {
       return rom.find((r) => /^MP-TEC/i.test(r.codigo)) ?? rom.find((r) => /^MP-/i.test(r.codigo)) ?? null;
     };
 
-    type Grupo = { modelo: string; tecido: string; ops: string[]; grade: Record<string, number>; consumo: number; unidade: string };
+    type Grupo = { produtoId: number | null; modelo: string; tecido: string; ops: string[]; grade: Record<string, number>; consumo: number; unidade: string };
     const grupos = new Map<string, Grupo>();
     for (const op of ops) {
       const prod = op.produtoId ? prodMap.get(op.produtoId) ?? null : null;
@@ -1620,7 +1657,7 @@ export class DocumentosService {
       const tec = tecidoDaOp(op);
       const tecido = tec ? tec.descricao.split(' · ')[0] : (prod?.tecido || 'Tecido não definido');
       const key = `${op.produtoId ?? 0}|${tec?.codigo ?? tecido}`;
-      const g: Grupo = grupos.get(key) ?? { modelo, tecido, ops: [], grade: {}, consumo: 0, unidade: tec?.unidade ?? 'm' };
+      const g: Grupo = grupos.get(key) ?? { produtoId: op.produtoId ?? null, modelo, tecido, ops: [], grade: {}, consumo: 0, unidade: tec?.unidade ?? 'm' };
       g.ops.push(op.numero);
       const grade = (op.gradeTamanhos as Record<string, number> | null) ?? {};
       if (Object.keys(grade).length) {
@@ -1656,6 +1693,7 @@ export class DocumentosService {
       ]);
       const entries = Object.entries(g.grade).sort((a, b) => ESCADA.indexOf(a[0]) - ESCADA.indexOf(b[0]));
       gradeTabela(doc, entries.map(([t, q]) => [t, String(q)]));
+      if (g.produtoId) this.secaoEncaixe(doc, prodMap.get(g.produtoId)?.encaixes);
     }
     assinaturas(doc, 'Risco / Encaixe', 'Corte / Enfesto');
     rodapeGrupo(doc);

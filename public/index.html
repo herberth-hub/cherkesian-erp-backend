@@ -4276,6 +4276,7 @@ async function formProduto(id, prefill){
   window.__pesoPorTam=(p.pesoPorTamanho&&typeof p.pesoPorTamanho==='object')?Object.assign({},p.pesoPorTamanho):{};
   window.__codPorTam=(p.codigosPorTamanho&&typeof p.codigosPorTamanho==='object')?Object.assign({},p.codigosPorTamanho):{};
   let __tecMat=null, __tecCons='', __tecUn='m'; window.__tecPorTam={}; window.__tecAuto=false; window.__TECAD=[]; window.__TECAD_DEL=[]; window.__tecOrig=null;
+  window.__ENC=(Array.isArray(p.encaixes)?p.encaixes:[]).map(e=>({tecido:e.tecido==='tubular'?'tubular':'ramado', largura:e.largura!=null?e.largura:'', tamanhos:e.tamanhos||'', aproveitamento:e.aproveitamento!=null?e.aproveitamento:'', obs:e.obs||''}));
   if(id){ try{ const cs=await api('/consumo?produtoId='+id); if(cs&&cs.length){
     const matDe=cid=>(window.__MATLIST||[]).find(m=>m.id===cid)||null;
     // Tecido PRINCIPAL = material (tecido/malha/matéria-prima) com maior consumo, EXCLUINDO
@@ -4360,6 +4361,9 @@ async function formProduto(id, prefill){
     ${secDivisor('OUTROS TECIDOS DA PEÇA (forro, gola, punho, recorte de outra cor…)')}
     <div class="muted" style="font-size:11.5px;margin:-2px 0 8px">Cada tecido a mais entra na receita com o próprio consumo — a OP reserva, a compra enxerga e o custo do material passa a contar com ele.</div>
     <div id="f_tecad"></div>
+    ${secDivisor('SUGESTÃO DE ENCAIXE (CAD / AUDACES)')}
+    <div class="muted" style="font-size:11.5px;margin:-2px 0 8px">Tecido ramado ou tubular, largura, tamanhos que encaixam no mesmo risco e o % de aproveitamento que o CAD deu. Sai na OP, na OP do pedido e no plano de corte — o CAD e o corte já sabem qual largura de tecido usar.</div>
+    <div id="f_enc"></div>
     </div><div class="faba" data-aba="embalagem">
     ${secDivisor('PESO E EMBALAGEM (peso líquido/bruto e volumes no pedido/NF)')}
     <div class="muted" style="font-size:11.5px;margin:-2px 0 8px">📦 <b>Política de expedição:</b> todo produto informa o peso da peça e a embalagem em que vai (caixa e/ou fardo, com as peças que cabem). É disso que saem os volumes, o peso e a cotação de frete do pedido. <a href="#" onclick="APP.politicaExpedicao();return false" style="font-weight:700;color:#7a5b12">ver a política</a></div>
@@ -4425,7 +4429,7 @@ async function formProduto(id, prefill){
   pcorSincronizaCampo();
   if((window.__PCOR||{}).ativa) pcorMockups(window.__PCOR.ativa).then(pcorRender);
   tecPick();
-  tecAdRender();
+  tecAdRender(); encRender();
   prodTipoToggle();
 }
 /**
@@ -4526,6 +4530,38 @@ function tecAdRender(){
     <div class="mrow" style="margin-top:2px"><button type="button" class="btn-sm" onclick="APP.tecAdTamToggle(${i})" title="Consumo diferente por tamanho para este tecido">📏 Consumo por tamanho${nPT?' · '+nPT+' tamanho(s) preenchido(s)':''}</button>${r.aberto?tecAdTamGrid(r,i):''}</div>
   </div>`; }).join('')
     + `<button type="button" class="btn-sm" onclick="APP.tecAdAdd()">＋ Adicionar ${tecAdRotulo(L.length).toLowerCase()}</button>`;
+}
+// ----- Sugestão de encaixe (CAD/Audaces): lista em window.__ENC, gravada em Produto.encaixes -----
+function encRender(){
+  const box=$('f_enc'); if(!box) return;
+  const L=window.__ENC||(window.__ENC=[]);
+  const th=t=>`<th style="text-align:left;font-size:10.5px;color:var(--muted);font-weight:700;padding:0 6px 4px">${t}</th>`;
+  box.innerHTML=(L.length?`<table style="width:100%;border-collapse:collapse;margin-bottom:6px"><tr>${th('Tecido')}${th('Largura (m)')}${th('Encaixe (tamanhos)')}${th('Aproveit. (%)')}${th('Obs. (parte/tecido)')}<th></th></tr>`
+    + L.map((r,i)=>`<tr>
+      <td style="padding:2px 4px"><select class="inp" onchange="APP.encSet(${i},'tecido',this.value)" style="padding:5px 6px"><option value="ramado" ${r.tecido!=='tubular'?'selected':''}>Ramado</option><option value="tubular" ${r.tecido==='tubular'?'selected':''}>Tubular</option></select></td>
+      <td style="padding:2px 4px"><input class="inp" type="number" step="0.01" min="0" value="${esc(String(r.largura))}" placeholder="1.75" oninput="APP.encSet(${i},'largura',this.value)" style="width:90px;padding:5px 6px"></td>
+      <td style="padding:2px 4px"><input class="inp" value="${esc(r.tamanhos)}" placeholder="P + GG" maxlength="80" oninput="APP.encSet(${i},'tamanhos',this.value)" style="padding:5px 6px"></td>
+      <td style="padding:2px 4px"><input class="inp" type="number" step="0.1" min="0" max="100" value="${esc(String(r.aproveitamento))}" placeholder="82" oninput="APP.encSet(${i},'aproveitamento',this.value)" style="width:80px;padding:5px 6px"></td>
+      <td style="padding:2px 4px"><input class="inp" value="${esc(r.obs)}" placeholder="corpo, gola…" maxlength="80" oninput="APP.encSet(${i},'obs',this.value)" style="padding:5px 6px"></td>
+      <td style="padding:2px 4px"><button type="button" class="btn-sm" style="color:#c14a34" onclick="APP.encDel(${i})" title="Tirar esta sugestão (vale ao salvar)">×</button></td></tr>`).join('')+'</table>':'')
+    + `<button type="button" class="btn-sm" onclick="APP.encAdd()">＋ Adicionar sugestão de encaixe</button>`;
+}
+function encAdd(){ const L=window.__ENC||(window.__ENC=[]); if(L.length>=20){ toast('Limite de 20 sugestões de encaixe.','err'); return; } L.push({tecido:'ramado',largura:'',tamanhos:'',aproveitamento:'',obs:''}); encRender(); }
+function encDel(i){ (window.__ENC||[]).splice(i,1); encRender(); }
+function encSet(i,campo,v){ const r=(window.__ENC||[])[i]; if(r) r[campo]=v; }
+/** Linhas completas da tela; linha em branco é ignorada, linha pela metade é erro. */
+function encColher(){
+  const lista=[]; const L=window.__ENC||[];
+  for(let i=0;i<L.length;i++){
+    const r=L[i]; const n=v=>Number(String(v==null?'':v).replace(',','.'));
+    const larg=n(r.largura), apr=n(r.aproveitamento), tam=String(r.tamanhos||'').trim(), obs=String(r.obs||'').trim();
+    if(!(larg>0) && !(apr>0) && !tam && !obs) continue;
+    if(!(larg>0)) return {erro:'Encaixe '+(i+1)+': informe a largura do tecido (m).'};
+    if(!tam) return {erro:'Encaixe '+(i+1)+': informe os tamanhos (ex.: P + GG).'};
+    if(!(apr>0) || apr>100) return {erro:'Encaixe '+(i+1)+': aproveitamento entre 0 e 100%.'};
+    lista.push({tecido:r.tecido==='tubular'?'tubular':'ramado', largura:Math.round(larg*1000)/1000, tamanhos:tam, aproveitamento:Math.round(apr*10)/10, ...(obs?{obs}:{})});
+  }
+  return {lista};
 }
 function tecAdAdd(){
   const L=window.__TECAD||(window.__TECAD=[]);
@@ -4781,6 +4817,8 @@ async function saveProduto(id){
   if(tecAd.erro){ prodAba('custo'); toast(tecAd.erro,'err'); const el=$('f_tecad_in_'+tecAd.indice); if(el){ try{ el.scrollIntoView({behavior:'smooth',block:'center'}); el.focus(); }catch(_){} } return; }
   if(tecAd.lista.length) body.tecidosAdicionais=tecAd.lista;
   if((window.__TECAD_DEL||[]).length) body.tecidosRemovidos=window.__TECAD_DEL.slice();
+  // Sugestão de encaixe: vai sempre (lista vazia = tirou todas).
+  if(window.__ENC){ const en=encColher(); if(en.erro){ prodAba('custo'); toast(en.erro,'err'); return; } body.encaixes=en.lista; }
   const tipo = val('p_tipo'); if(tipo) body.tipo = tipo;
   const orig = val('f_orig'); if(orig!=='') body.origem = Number(orig);
   const ialq = val('f_ialq'); if(ialq) body.icmsAliquota = Number(ialq);
@@ -20662,6 +20700,7 @@ window.APP = { eqCodigo, eqConfigurar, eqSalvarToken, eqSalvarChaveVoz, eqSalvar
   formReceber, saveReceber, formPagar, savePagar, baixar, baixaTotal, confirmBaixar, copiarPix, copiarPixForn, pagarFiltrar, pagarPreset, pagarEmp, pagarSelCount, pagarToggleAll, pagarExcluirSel, pagarPagarSel, receberFiltrar, receberPreset, receberEmp, receberSelCount, receberToggleAll, receberExcluirSel, receberReceberSel, imprimirCobranca, viewCobranca, cobrancaToggleAll, cobrancaSalvarConfig, cobrancaPreview, cobrancaEnviarSel, cobrancaEnviar, formRecorrentes, saveRecorrente, recorToggle, recorDel,
   formReceberEdit, saveReceberEdit, rcParcGerar, rcParcSync, rcParcDel, parcelarReceber, formPagarEdit, savePagarEdit, delRec, pgParcGerar, pgParcGerarNovo, pgParcSync, pgParcDel, parcelarPagar, verBoleto,
   tecAdRender, tecAdAdd, tecAdDel, tecAdSet, tecAdTam, tecAdTamToggle, tecAdDD, tecAdDDHide, tecAdPick,
+  encRender, encAdd, encDel, encSet,
   viewPosVenda, pvRender, pvLink, pvPrevia, pvEnviar, pvEnviarPendentes, pvVer, pvTratar, pvTratarSalvar, pvEntregue, pvConfig, pvConfigSalvar,
   viewContratos, ctrFiltrar, ctrRender, ctrToggle, formContrato, ctrRenderItens, ctrAddItem, ctrDelItem, ctrCliDD, ctrCliDDHide, ctrCliPick, ctrProdDD, ctrProdDDHide, ctrProdPick, saveContrato,
   viewCrm, crmRender, crmFiltrar, formLead, saveLead, crmMover, crmPerder, crmPerderOk, crmDetalhe, crmAddInter, crmConverter, crmGerarOrcamento, crmExcluir, crmTabelaPrecos, crmTabRender, crmCopiaPreco, crmSerasa,
