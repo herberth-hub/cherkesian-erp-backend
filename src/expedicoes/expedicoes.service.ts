@@ -12,6 +12,7 @@ import { ArquivosService } from '../arquivos/arquivos.service';
 import { CreateExpedicaoDto } from './dto/create-expedicao.dto';
 import { CreateExpedicaoAvulsaDto } from './dto/create-expedicao-avulsa.dto';
 import { montarOrdens, OrdemExpedicao } from './ordens-expedicao';
+import { casarLinhaDaPeca } from './casar-linha';
 import { calcularFaltas, FaltaEstoque } from './falta-estoque';
 import { CANAL_MOTORISTA, EntregaMotorista, HORAS_PARA_TROCAR_FOTO, ehEntregaDoMotorista, montarEntregas, podeTrocarFoto } from './entregas-motorista';
 import { proximoSequencial } from '../common/utils/codigo.util';
@@ -1529,7 +1530,8 @@ export class ExpedicoesService {
           const equivRows = idsProd.length ? await tx.produto.findMany({ where: { id: { in: idsProd } }, select: { id: true, equivalenteId: true } }) : [];
           const equivMap = new Map(equivRows.map((r) => [r.id, r.equivalenteId ?? r.id]));
           const canon = (pid: number | null | undefined) => (pid == null ? null : (equivMap.get(pid) ?? pid));
-          const linha = snapItens.find((it) => canon(it.produtoId) === canon(un.produtoId) && this.corCombina(it.cor, un.cor));
+          // Sem produto dos dois lados, casa pela descrição (null === null jogava tudo na 1ª linha).
+          const linha = casarLinhaDaPeca(snapItens, un, canon, (a, b) => this.corCombina(a, b));
           if (!linha && temVinculo) {
             // Dois pedidos do MESMO cliente conferindo ao mesmo tempo é o normal
             // aqui, e aí pegar o fardo errado é questão de tempo. Dizer DE QUAL
