@@ -4,7 +4,7 @@ services:
   - type: web
     name: cherkesian-erp-backend
     runtime: node
-    plan: free
+    plan: starter # pago (US$ 7/mês, 0,5 CPU / 512 MB): não dorme — desde 18/12/2026, incidente do Render com o plano grátis
     region: oregon
     branch: main
     # --include=dev garante @nestjs/cli, typescript e prisma no build
