@@ -72,8 +72,9 @@ describe('PDF da cotação de frete', () => {
     // 120 × 0,18 = 21,6 líquido + 2 fardos × 0,2 + 120 × 0,05 de saquinho = 28,0 kg
     expect(tem('28,0 kg')).toBe(true);
     expect(tem('0,156 m³')).toBe(true);
-    // A linha da tabela de volumes: Qtd · Embalagem · Medidas · Peças · Peso/volume · Peso total
-    expect(depoisDe('PESO TOTAL', 6)).toEqual(['2', 'Fardo · Fardo Canelinha', '60 x 26 x 50', '120', '14,0 kg', '28,0 kg']);
+    // A linha da tabela de volumes: Qtd · Embalagem · Medidas · Peças (por volume) · Peso/volume · Peso total.
+    // 120 peças em 2 fardos cheios iguais = uma faixa só, "60 cada".
+    expect(depoisDe('PESO TOTAL', 6)).toEqual(['2', 'Fardo · Fardo Canelinha', '60 x 26 x 50', '60 cada', '14,0 kg', '28,0 kg']);
   });
 
   it('mostra o valor da mercadoria (seguro), mas nenhum preço unitário', async () => {
