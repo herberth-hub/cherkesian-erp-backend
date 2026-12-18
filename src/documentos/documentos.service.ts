@@ -2127,17 +2127,18 @@ export class DocumentosService {
       { titulo: 'Peças', largura: 45, alinhamento: 'right' },
       { titulo: 'Peso / volume', largura: 75, alinhamento: 'right' },
       { titulo: 'Peso total', largura: 75, alinhamento: 'right' },
-    ], p.linhas.map((l) => [
-      String(l.volumes),
+    ], p.linhas.flatMap((l) => l.faixas.map((f) => [
+      // Uma linha por faixa: os volumes cheios e o último, cada um com o seu peso.
+      String(f.volumes),
       `${l.tipo === 'fardo' ? 'Fardo' : 'Caixa'} · ${l.nome}`,
       l.dimensoes ?? '—',
-      String(l.pecas),
-      kgTxt(l.pesoBrutoPorVolume),
-      kgTxt(l.pesoBruto),
-    ]));
+      f.volumes > 1 ? `${f.pecas} cada` : String(f.pecas),
+      kgTxt(f.pesoBrutoPorVolume),
+      kgTxt(f.pesoBrutoPorVolume * f.volumes),
+    ])));
     doc.moveDown(0.3);
     doc.fillColor('#6a675e').font('Helvetica').fontSize(8).text(
-      'Peso por volume é a média: o último volume de cada embalagem pode ir mais leve. Estimativa pelo cadastro — o peso e a quantidade definitivos são os da nota fiscal.',
+      'Cada linha é um volume (ou volumes iguais); o último de cada embalagem leva as peças que sobram. Estimativa pelo cadastro — o peso e a quantidade definitivos são os da nota fiscal.',
       50, doc.y, { width: doc.page.width - 100 },
     );
 

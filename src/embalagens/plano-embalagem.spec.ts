@@ -20,6 +20,27 @@ describe('planoDeEmbalagem', () => {
     expect(p.pendencias).toEqual([]);
   });
 
+  it('separa o volume cheio do último (80 peças em fardo de 60 = 60 + 20), cada um com o seu peso', () => {
+    const p = planoDeEmbalagem([{ produtoId: 1, quantidade: 80 }], [prod(1, { pesoUnitario: 0.5 })], [FARDO], { pesoEmbalagemUnit: 0.05 });
+    expect(p.pesoBruto).toBe(44.4);              // 40 + 2 × 0,2 + 80 × 0,05
+    expect(p.linhas[0].faixas).toEqual([
+      { volumes: 1, pecas: 60, pesoBrutoPorVolume: 33.2 },   // 60 × 0,5 + 0,2 + 60 × 0,05
+      { volumes: 1, pecas: 20, pesoBrutoPorVolume: 11.2 },   // 20 × 0,5 + 0,2 + 20 × 0,05
+    ]);
+  });
+
+  it('volumes todos cheios ficam numa faixa só', () => {
+    const p = planoDeEmbalagem([{ produtoId: 1, quantidade: 120 }], [prod(1)], [FARDO], { pesoEmbalagemUnit: 0.05 });
+    expect(p.linhas[0].faixas).toEqual([{ volumes: 2, pecas: 60, pesoBrutoPorVolume: 14 }]);
+  });
+
+  it('o texto da cotação diz cada fardo com as suas peças e o seu peso', () => {
+    const plano = planoDeEmbalagem([{ produtoId: 1, quantidade: 140 }], [prod(1, { pesoUnitario: 0.5 })], [FARDO], { pesoEmbalagemUnit: 0.05 });
+    const txt = textoDaCotacao({ pedido: 'PV1', remetente: { nome: 'A', cidadeUf: null, cep: null }, destinatario: { nome: 'B', endereco: null, cidadeUf: null, cep: null }, valorMercadoria: 1, plano });
+    expect(txt).toContain('• 2 fardos Fardo Canelinha (60 x 26 x 50 cm) com 60 peças — 33,2 kg cada');
+    expect(txt).toContain('• 1 fardo Fardo Canelinha (60 x 26 x 50 cm) com 20 peças — 11,2 kg');
+  });
+
   it('arredonda o último volume para cima', () => {
     const p = planoDeEmbalagem([{ produtoId: 1, quantidade: 61 }], [prod(1)], [FARDO]);
     expect(p.volumes).toBe(2);
@@ -143,7 +164,7 @@ describe('texto da cotação', () => {
     expect(t).toContain('Remetente: HC QUALITY — Barueri/SP — CEP 06460-040');
     expect(t).toContain('Destinatário: CLIENTE X — Belo Horizonte/MG — CEP 30110-000');
     expect(t).toContain('Volumes: 2');
-    expect(t).toContain('2 fardos Fardo Canelinha (60 x 26 x 50 cm) — 14,0 kg cada (média), 28,0 kg no total');
+    expect(t).toContain('2 fardos Fardo Canelinha (60 x 26 x 50 cm) com 60 peças — 14,0 kg cada');
     expect(t).toContain('Peso bruto total: 28,0 kg · Cubagem: 0,156 m³');
     expect(t).toContain('Valor da mercadoria: R$ 4.500,00'); // espaço comum, não o nbsp do Intl
   });

@@ -67,9 +67,25 @@ export interface LinhaPlano {
   pecas: number;
   pesoLiquido: number;
   pesoBruto: number;
-  /** Média por volume (o último volume costuma ir mais vazio). */
+  /** Média por volume. Para dizer volume a volume, use `faixas`. */
   pesoBrutoPorVolume: number;
   cubagemM3: number | null;
+  /**
+   * Os volumes como saem de verdade: os cheios e o ÚLTIMO, com o que sobra.
+   * 80 peças em fardo de 60 = [1 × 60 peças, 1 × 20 peças], cada um com o seu
+   * peso — e não "2 fardos de 40 peças em média", que a transportadora pesa e
+   * não bate. A soma dos pesos fecha com `pesoBruto`.
+   */
+  faixas: FaixaVolume[];
+}
+
+export interface FaixaVolume {
+  /** Quantos volumes iguais a este. */
+  volumes: number;
+  /** Peças em CADA volume. */
+  pecas: number;
+  /** Peso bruto de CADA volume (kg). */
+  pesoBrutoPorVolume: number;
 }
 
 export type FaltaPlano = 'produto' | 'peso' | 'embalagem';
@@ -221,6 +237,7 @@ export function planoDeEmbalagem(
     if (m3 == null) cubagemConhecida = false; else cubagem += m3;
     volumes += n;
     pesoEmbalagens += vazio;
+    const faixas = faixasDoVolume(n, a.ocupacao, a.pecas, a.liquido, num(e.pesoVazio), embUnit, bruto);
     linhas.push({
       embalagemId: e.id,
       tipo: a.esc.tipo,
@@ -235,6 +252,7 @@ export function planoDeEmbalagem(
       pesoBruto: r3(bruto),
       pesoBrutoPorVolume: r3(bruto / n),
       cubagemM3: m3 == null ? null : r3(m3),
+      faixas,
     });
   }
   linhas.sort((x, y) => y.volumes - x.volumes || x.nome.localeCompare(y.nome));
@@ -254,6 +272,29 @@ export function planoDeEmbalagem(
     preferencia,
     podeEscolher,
   };
+}
+
+/**
+ * Separa os volumes de uma embalagem em CHEIOS + o ÚLTIMO (o resto). Peças por
+ * volume cheio = peças ÷ ocupação (com um produto só, é o encaixe dele: 60).
+ * O peso de cada volume = peças × peso médio da peça + embalagem vazia + o
+ * saquinho de cada peça; o último fica com a diferença, para a soma fechar com
+ * o peso bruto da linha ao centavo.
+ */
+function faixasDoVolume(n: number, ocupacao: number, pecas: number, liquido: number, vazio: number, embUnit: number, bruto: number): FaixaVolume[] {
+  const media = (): FaixaVolume[] => [{ volumes: n, pecas: r3(pecas / n), pesoBrutoPorVolume: r3(bruto / n) }];
+  if (n <= 1) return media();
+  const porCheio = Math.round(pecas / ocupacao);
+  const cheios = n - 1;
+  const resto = pecas - cheios * porCheio;
+  if (!(porCheio > 0) || resto <= 0 || resto > porCheio) return media();
+  const pesoPeca = pecas > 0 ? liquido / pecas : 0;
+  const pesoCheio = r3(porCheio * (pesoPeca + embUnit) + vazio);
+  if (resto === porCheio) return [{ volumes: n, pecas: porCheio, pesoBrutoPorVolume: pesoCheio }];
+  return [
+    { volumes: cheios, pecas: porCheio, pesoBrutoPorVolume: pesoCheio },
+    { volumes: 1, pecas: resto, pesoBrutoPorVolume: r3(bruto - cheios * pesoCheio) },
+  ];
 }
 
 const kg = (n: number): string => n.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
@@ -291,7 +332,11 @@ export function textoDaCotacao(c: PartesCotacao): string {
   L.push(`Valor da mercadoria: ${dinheiro}`);
   L.push(`Volumes: ${p.volumes}`);
   for (const l of p.linhas) {
-    L.push(`• ${linhaEmTexto(l)} — ${kg(l.pesoBrutoPorVolume)} kg cada (média), ${kg(l.pesoBruto)} kg no total`);
+    const med = l.dimensoes ? ` (${l.dimensoes} cm)` : '';
+    for (const f of l.faixas) {
+      const tipo = l.tipo === 'fardo' ? plural(f.volumes, 'fardo', 'fardos') : plural(f.volumes, 'caixa', 'caixas');
+      L.push(`• ${tipo} ${l.nome}${med} com ${plural(f.pecas, 'peça', 'peças')} — ${kg(f.pesoBrutoPorVolume)} kg${f.volumes > 1 ? ' cada' : ''}`);
+    }
   }
   L.push(`Peso bruto total: ${kg(p.pesoBruto)} kg${p.cubagemM3 != null ? ` · Cubagem: ${m3(p.cubagemM3)} m³` : ''}`);
   L.push('');
