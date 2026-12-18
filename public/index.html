@@ -4275,7 +4275,7 @@ async function formProduto(id, prefill){
   try{ window.__EMBLIST=await api('/embalagens'); }catch(e){ window.__EMBLIST=window.__EMBLIST||[]; }
   window.__pesoPorTam=(p.pesoPorTamanho&&typeof p.pesoPorTamanho==='object')?Object.assign({},p.pesoPorTamanho):{};
   window.__codPorTam=(p.codigosPorTamanho&&typeof p.codigosPorTamanho==='object')?Object.assign({},p.codigosPorTamanho):{};
-  let __tecMat=null, __tecCons='', __tecUn='m'; window.__tecPorTam={}; window.__tecAuto=false; window.__TECAD=[]; window.__TECAD_DEL=[];
+  let __tecMat=null, __tecCons='', __tecUn='m'; window.__tecPorTam={}; window.__tecAuto=false; window.__TECAD=[]; window.__TECAD_DEL=[]; window.__tecOrig=null;
   if(id){ try{ const cs=await api('/consumo?produtoId='+id); if(cs&&cs.length){
     const matDe=cid=>(window.__MATLIST||[]).find(m=>m.id===cid)||null;
     // Tecido PRINCIPAL = material (tecido/malha/matéria-prima) com maior consumo, EXCLUINDO
@@ -4289,7 +4289,8 @@ async function formProduto(id, prefill){
     const c=tecidos.find(x=>{ const m=matDe(x.materialId); return m && p.tecido && bnorm(m.descricao)===bnorm(p.tecido); })||tecidos[0]||null; // se a receita só tem aviamentos, não puxa nada (mantém o tecido já digitado)
     // Os demais tecidos da receita = secundário, terceiro, quarto… (cada um com o seu consumo por tamanho).
     window.__TECAD=tecidos.filter(x=>x!==c).map(x=>{ const m=matDe(x.materialId); return { id:x.id, materialId:x.materialId, texto:tecMatLabel(m), quantidade:Number(x.quantidade)||'', unidade:x.unidade||m.unidade||'m', porTamanho:(x.porTamanho&&typeof x.porTamanho==='object')?Object.assign({},x.porTamanho):{}, parte:x.parte||'', aberto:false }; });
-    if(c){ __tecMat=matDe(c.materialId); __tecCons=Number(c.quantidade)||''; __tecUn=c.unidade||'m'; window.__tecPorTam=(c.porTamanho&&typeof c.porTamanho==='object')?Object.assign({},c.porTamanho):{}; }
+    if(c){ __tecMat=matDe(c.materialId); __tecCons=Number(c.quantidade)||''; __tecUn=c.unidade||'m'; window.__tecPorTam=(c.porTamanho&&typeof c.porTamanho==='object')?Object.assign({},c.porTamanho):{};
+      window.__tecOrig={mat:Number(c.materialId), cons:Number(c.quantidade)||0, un:c.unidade||'m', pt:tecPtChave(c.porTamanho)}; }
   } }catch(_){} }
   const tecInit = __tecMat ? (__tecMat.descricao+(__tecMat.cor?' · 🎨 '+__tecMat.cor:'')+' · '+__tecMat.codigo) : (p.tecido||'');
   // __FOTO guarda o que será GRAVADO (data URI novo ou a referência `arq:` que
@@ -4473,6 +4474,8 @@ function tecTamToggle(){
     +'<div style="display:flex;flex-wrap:wrap;gap:8px">'+tecTamSizes().map(t=>`<div style="display:flex;flex-direction:column;align-items:center"><label class="fl" style="font-size:10px;letter-spacing:.5px">${esc(t)}</label><input class="inp tectam" data-tam="${esc(t)}" type="number" step="0.001" min="0" value="${pt[t]!=null?pt[t]:''}" oninput="APP.tecManual()" style="width:62px;text-align:center;padding:4px 3px;font-size:12px"></div>`).join('')+'</div>';
   box.style.display='';
 }
+// Chave estável do consumo por tamanho (só valores > 0, tamanho em maiúscula, ordenado) p/ saber se mudou.
+function tecPtChave(o){ return JSON.stringify(Object.entries(o&&typeof o==='object'?o:{}).map(([k,v])=>[String(k).toUpperCase(),Number(v)]).filter(([,v])=>v>0).sort((a,b)=>a[0]<b[0]?-1:a[0]>b[0]?1:0)); }
 function tecLerPorTam(){ const pt={};
   // Grade nunca aberta nesta edição = nada foi mexido: devolve o que já estava salvo.
   // (Antes voltava {} e o Salvar APAGAVA o consumo por tamanho do tecido principal.)
@@ -4762,7 +4765,15 @@ async function saveProduto(id){
   if(tecMat){
     // Se só preencheu por tamanho, usa o maior valor como consumo padrão (fallback).
     if(!(tecCons>0) && Object.keys(tecPT).length) tecCons=Math.max(...Object.values(tecPT));
-    if(tecCons>0){ body.tecidoMaterialId=tecMat; body.tecidoConsumo=tecCons; body.tecidoUnidade=val('f_tecun')||'m'; body.tecidoConsumoPorTamanho=tecPT; }
+    if(tecCons>0){
+      body.tecidoMaterialId=tecMat;
+      // Só regrava o consumo se ele foi MEXIDO nesta tela. Com a receita aberta ao
+      // lado, o valor daqui fica velho: salvar a ficha passava o 1,11 de quando ela
+      // abriu por cima do 0,92 que acabou de ser gravado na receita (PRD-CAM-0185).
+      const o=window.__tecOrig, un=val('f_tecun')||'m';
+      const mexeu=!o || o.mat!==tecMat || Number(o.cons)!==tecCons || (o.un||'m')!==un || o.pt!==tecPtChave(tecPT);
+      if(mexeu){ body.tecidoConsumo=tecCons; body.tecidoUnidade=un; body.tecidoConsumoPorTamanho=tecPT; }
+    }
   }
   // Tecidos adicionais (secundário, terceiro…): linhas a mais da receita. Só sai da
   // receita o que foi removido na tela — lista vazia não apaga nada no servidor.

@@ -433,7 +433,9 @@ export class ProdutosService {
     const existentes = await tx.consumo.findMany({ where: { produtoId }, select: { id: true, materialId: true } });
     const plano = planejarTecidosAdicionais({
       existentes,
-      principalMaterialId: dto.tecidoMaterialId && Number(dto.tecidoConsumo) > 0 ? dto.tecidoMaterialId : null,
+      // A tela manda só o material quando o consumo não foi mexido (não regrava a receita);
+      // ele continua sendo o principal para a checagem dos tecidos adicionais.
+      principalMaterialId: dto.tecidoMaterialId ?? null,
       tecidos,
       removidos,
     });
