@@ -3311,7 +3311,7 @@ async function saveExpParcial(pedidoId){
   const itens = Object.entries(byItem).map(([id,v])=>({pedidoItemId:Number(id), ...v}));
   if(!itens.length){ toast('Informe ao menos uma quantidade para expedir.','err'); return; }
   try{ const e=await api('/expedicoes/parcial/'+pedidoId,{method:'POST',body:{itens}});
-    closeModal(); toast('Expedição parcial '+e.numero+' criada. Emita a NF na tela de Expedição.','ok'); loadRoute();
+    closeModal(); toast('Expedição '+e.numero+' com o pedido completo ('+e.pecas+' peças). Bipe só o que vai agora — a NF sai só do bipado.','ok'); loadRoute();
   }catch(err){ toast(err.message,'err'); }
 }
 function toolbar(title, btn, action, extra){
@@ -9983,7 +9983,7 @@ async function opOferecerExpedicao(pedidoId){
   }
   const ok=await uiConfirm({tipo:'info', titulo:'Gerar a expedição deste pedido agora?', ok:'Gerar expedição', cancel:'Agora não',
     msg:'As peças foram reservadas, mas a EXPEDIÇÃO ainda não existe — é ela que aparece na tela de Expedição para conferir e despachar.\n\n'
-      +'Atenção: ela nasce com TODO o saldo que falta expedir do pedido. Se ainda houver OP em produção, o que não foi fabricado entra junto — nesse caso prefira "Agora não" e use a Expedição parcial depois.'});
+      +'Ela nasce com o pedido completo (tudo o que falta expedir). Quem expede bipa só o que está pronto — a NF sai só do bipado e o resto continua na expedição do pedido.'});
   if(!ok){ toast('Beleza. Quando quiser: Pedidos › o pedido › 🚚 Expedir tudo.','ok'); return; }
   try{ const e=await api('/expedicoes/do-pedido/'+pedidoId,{method:'POST'});
     toast('Expedição '+e.numero+' criada · '+e.pecas+' peças. Vá em Expedição para conferir.','ok');
@@ -10070,7 +10070,7 @@ async function opConcluirGerar(id, pares, qtdTotal, pedidoId, produtoId, gradePe
     if(destino==='expedicao' && pedidoId && Object.keys(gradeExp).length){
       try{
         const e=await api('/expedicoes/da-op/'+id,{method:'POST',body:{grade:gradeExp}});
-        toast('🚚 '+e.numero+' criada com '+e.pecas+' peça(s) · já está no Painel da Expedição.','ok');
+        toast('🚚 Peças na '+e.numero+' (pedido completo, '+e.pecas+' peça(s)) · já está no Painel da Expedição.','ok');
       }catch(err){ toast('Etiquetas geradas, mas a ordem de expedição não foi criada: '+(err.message||err),'err'); }
     }
     loadRoute();

@@ -12,6 +12,7 @@ import { ArquivosService } from '../arquivos/arquivos.service';
 import { CreateExpedicaoDto } from './dto/create-expedicao.dto';
 import { CreateExpedicaoAvulsaDto } from './dto/create-expedicao-avulsa.dto';
 import { montarOrdens, OrdemExpedicao } from './ordens-expedicao';
+import { garantirExpedicaoDoPedido } from './expedicao-unica';
 import { casarLinhaDaPeca } from './casar-linha';
 import { calcularFaltas, FaltaEstoque } from './falta-estoque';
 import { CANAL_MOTORISTA, EntregaMotorista, HORAS_PARA_TROCAR_FOTO, ehEntregaDoMotorista, montarEntregas, podeTrocarFoto } from './entregas-motorista';
@@ -28,13 +29,6 @@ type CaixaLinha = { descricao: string; cor?: string | null; tamanho?: string | n
 export const LIMITE_VOLUME: Record<string, number> = { caixa: 50, fardo: 100 };
 const normTipoVolume = (t?: string | null) => (String(t ?? '').toLowerCase() === 'fardo' ? 'fardo' : 'caixa');
 const limiteDoVolume = (tipo?: string | null) => LIMITE_VOLUME[normTipoVolume(tipo)];
-
-/** Item selecionado para uma expedição (parcial ou total), com grade opcional por tamanho. */
-type SelExped = {
-  item: { id: number; produtoId: number | null; descricao: string; cor?: string | null; quantidade: number; quantidadeExpedida: number; valorUnit: unknown; grade: unknown; gradeExpedida: unknown };
-  qtd: number;
-  gradeShip?: Record<string, number>;
-};
 
 @Injectable()
 export class ExpedicoesService {
@@ -731,112 +725,49 @@ export class ExpedicoesService {
     return pedido;
   }
 
-  /** Expedição TOTAL (do restante que ainda falta expedir — por tamanho quando há grade). */
+  /**
+   * A expedição do pedido: UMA aberta por pedido, com TUDO o que falta expedir
+   * (ver expedicao-unica.ts). Se já existe uma aberta, o saldo entra nela; senão
+   * nasce uma. O parcial se faz bipando — a NF sai só do bipado.
+   */
   async criarDoPedido(pedidoId: number, empresaId: number): Promise<Expedicao> {
-    const pedido = await this.pedidoParaExpedir(pedidoId, empresaId);
-    const sel: SelExped[] = [];
-    for (const it of pedido.itens) {
-      const grade = it.grade as Record<string, number> | null;
-      if (grade && Object.keys(grade).length) {
-        const jaG = (it.gradeExpedida as Record<string, number> | null) ?? {};
-        const resto: Record<string, number> = {};
-        for (const [t, q] of Object.entries(grade)) { const r = Number(q) - Number(jaG[t] ?? 0); if (r > 0) resto[t] = r; }
-        const qtd = Object.values(resto).reduce((s, q) => s + q, 0);
-        if (qtd > 0) sel.push({ item: it, qtd, gradeShip: resto });
-      } else {
-        const r = it.quantidade - (it.quantidadeExpedida ?? 0);
-        if (r > 0) sel.push({ item: it, qtd: r });
-      }
-    }
-    if (!sel.length) throw new ConflictException('Pedido já foi totalmente expedido.');
-    return this.criarExpedicao(pedido, sel, false);
+    await this.pedidoParaExpedir(pedidoId, empresaId);
+    const r = await garantirExpedicaoDoPedido(this.prisma, pedidoId);
+    if (!r.exp) throw new ConflictException('Pedido já foi totalmente expedido.');
+    return r.exp;
   }
 
-  /** Expedição PARCIAL: expede só o escolhido (por tamanho quando há grade); o residual fica em aberto. */
+  /**
+   * "Expedição parcial" não abre mais uma expedição só com o escolhido: o pedido
+   * ganha (ou atualiza) a expedição ÚNICA com o pedido completo, e o parcial é o
+   * que for bipado. Mantida a rota para telas antigas; a seleção só é validada.
+   */
   async criarParcial(pedidoId: number, dto: { itens: Array<{ pedidoItemId: number; quantidade?: number; grade?: Record<string, number> }> }, empresaId: number): Promise<Expedicao> {
     const pedido = await this.pedidoParaExpedir(pedidoId, empresaId);
-    const mapItem = new Map(pedido.itens.map((i) => [i.id, i]));
-    const sel: SelExped[] = [];
-    for (const s of dto.itens ?? []) {
-      const it = mapItem.get(s.pedidoItemId);
-      if (!it) throw new BadRequestException(`Item ${s.pedidoItemId} não pertence ao pedido ${pedido.numero}.`);
-      const grade = it.grade as Record<string, number> | null;
-      if (grade && Object.keys(grade).length && s.grade) {
-        const jaG = (it.gradeExpedida as Record<string, number> | null) ?? {};
-        const gradeShip: Record<string, number> = {};
-        for (const [t, qRaw] of Object.entries(s.grade)) {
-          const q = Math.floor(Number(qRaw) || 0);
-          if (q <= 0) continue;
-          const resid = Number(grade[t] ?? 0) - Number(jaG[t] ?? 0);
-          if (q > resid) throw new BadRequestException(`"${it.descricao}" TAM ${t}: máximo ${resid} (residual).`);
-          gradeShip[t] = q;
-        }
-        const qtd = Object.values(gradeShip).reduce((a, b) => a + b, 0);
-        if (qtd > 0) sel.push({ item: it, qtd, gradeShip });
-      } else {
-        const residual = it.quantidade - (it.quantidadeExpedida ?? 0);
-        const q = Math.floor(Number(s.quantidade) || 0);
-        if (q < 0 || q > residual) throw new BadRequestException(`Quantidade inválida para "${it.descricao}" (residual: ${residual}).`);
-        if (q > 0) sel.push({ item: it, qtd: q });
-      }
+    const ids = new Set(pedido.itens.map((i) => i.id));
+    for (const s of dto?.itens ?? []) {
+      if (!ids.has(s.pedidoItemId)) throw new BadRequestException(`Item ${s.pedidoItemId} não pertence ao pedido ${pedido.numero}.`);
     }
-    if (!sel.length) throw new BadRequestException('Informe ao menos uma quantidade para expedir.');
-    return this.criarExpedicao(pedido, sel, true);
+    return this.criarDoPedido(pedidoId, empresaId);
   }
 
   /**
    * Expedição das peças que a produção acabou de etiquetar com destino EXPEDIÇÃO.
    *
-   * Antes a tela só reservava as peças e, com a OP inteira fechada, ainda
-   * PERGUNTAVA se criava a expedição (do saldo todo do pedido). Resultado: a peça
-   * ia "para a expedição" e nunca aparecia no painel do Adriano. Agora a ordem
-   * nasce na hora, com exatamente o que foi etiquetado — parcial inclusive.
-   *
-   * A OP não guarda o item do pedido: o item é o do mesmo produto/cor em que
-   * TODOS os tamanhos ainda cabem no saldo a expedir (no PV227 há dois itens do
-   * mesmo jaleco branco, um PP–GG e outro G1–G3).
+   * A ordem aparece na hora no Painel da Expedição (antes a peça "ia para a
+   * expedição" e não aparecia). Desde 21/12/2026 ela é a expedição ÚNICA do
+   * pedido, com o pedido completo: cada OP abrindo a sua gerou cinco expedições
+   * de uma peça no PV237 e as etiquetas master se misturaram nos pacotes.
    */
   async criarDaOp(opId: number, gradeRaw: Record<string, unknown>, empresaId: number): Promise<Expedicao> {
-    const op = await this.prisma.oP.findUnique({ where: { id: opId }, select: { numero: true, pedidoId: true, produtoId: true, cor: true } });
+    const op = await this.prisma.oP.findUnique({ where: { id: opId }, select: { numero: true, pedidoId: true } });
     if (!op) throw new NotFoundException(`OP ${opId} não encontrada.`);
     if (!op.pedidoId) throw new BadRequestException(`A ${op.numero} não é de pedido: as peças ficam no estoque.`);
-    const grade: Record<string, number> = {};
-    for (const [t, q] of Object.entries(gradeRaw ?? {})) {
-      const n = Math.floor(Number(q) || 0);
-      if (n > 0) grade[String(t).trim().toUpperCase()] = (grade[String(t).trim().toUpperCase()] ?? 0) + n;
-    }
-    const total = Object.values(grade).reduce((s, q) => s + q, 0);
+    const total = Object.values(gradeRaw ?? {}).reduce((s: number, q) => s + Math.max(0, Math.floor(Number(q) || 0)), 0);
     if (!total) throw new BadRequestException('Informe as peças que vão para a expedição.');
-    const pedido = await this.pedidoParaExpedir(op.pedidoId, empresaId);
-    const norm = (s?: string | null) => String(s ?? '').trim().toUpperCase();
-    const semTamanho = Object.keys(grade).every((t) => !t);
-    const residual = (it: (typeof pedido.itens)[number]) => it.quantidade - (it.quantidadeExpedida ?? 0);
-    const gradeDo = (it: (typeof pedido.itens)[number]) => {
-      const g = it.grade as Record<string, number> | null;
-      return g && Object.keys(g).length ? g : null;
-    };
-    const cabe = (it: (typeof pedido.itens)[number]) => {
-      const g = gradeDo(it);
-      if (!g || semTamanho) return residual(it) >= total;
-      const ja = (it.gradeExpedida as Record<string, number> | null) ?? {};
-      const gU = Object.fromEntries(Object.entries(g).map(([t, q]) => [norm(t), Number(q)]));
-      const jaU = Object.fromEntries(Object.entries(ja).map(([t, q]) => [norm(t), Number(q)]));
-      return Object.entries(grade).every(([t, q]) => Number(gU[t] ?? 0) - Number(jaU[t] ?? 0) >= q);
-    };
-    const item = pedido.itens.find((it) => it.produtoId === op.produtoId && (!op.cor || !it.cor || norm(it.cor) === norm(op.cor)) && cabe(it));
-    if (!item) {
-      const lista = Object.entries(grade).map(([t, q]) => `${t || 'sem tam'}: ${q}`).join(', ');
-      throw new ConflictException(`O ${pedido.numero} não tem saldo a expedir para estas peças (${lista}) — pode já existir uma expedição com elas. Confira na Expedição.`);
-    }
-    // A grade da remessa usa os tamanhos como o PEDIDO escreve (a NF quebra por eles).
-    const g = gradeDo(item);
-    let gradeShip: Record<string, number> | undefined;
-    if (g && !semTamanho) {
-      const porNorm = new Map(Object.keys(g).map((t) => [norm(t), t]));
-      gradeShip = Object.fromEntries(Object.entries(grade).map(([t, q]) => [porNorm.get(t) ?? t, q]));
-    }
-    const sobra = pedido.itens.some((it) => residual(it) - (it.id === item.id ? total : 0) > 0);
-    return this.criarExpedicao(pedido, [{ item, qtd: total, gradeShip }], sobra);
+    // As peças entram na expedição ÚNICA do pedido (pedido completo); quem
+    // expede bipa o que está pronto. Antes cada OP abria uma expedição própria.
+    return this.criarDoPedido(op.pedidoId, empresaId);
   }
 
   /**
@@ -1092,55 +1023,6 @@ export class ExpedicoesService {
     const pecas = itens.reduce((s, i) => s + i.quantidade, 0);
     const valor = itens.reduce((s, i) => s + i.quantidade * i.valorUnit, 0);
     return { ok: true, pecas, valor: Number(valor.toFixed(2)), mensagem: `${exp.numero}: a nota vai levar ${pecas} peça(s) em ${itens.length} item(ns).` };
-  }
-
-  private async criarExpedicao(
-    pedido: { id: number; numero: string; clienteId: number; cliente: { logradouro: string | null; cidadeUf: string | null; municipio: string | null; uf: string | null; cep: string | null } },
-    sel: SelExped[],
-    parcial: boolean,
-  ): Promise<Expedicao> {
-    const itensSnap = sel.map(({ item, qtd, gradeShip }) => ({
-      pedidoItemId: item.id,
-      produtoId: item.produtoId,
-      descricao: item.descricao,
-      cor: item.cor ?? null, // cor escolhida no pedido (p/ montar caixas por cor)
-      quantidade: qtd,
-      valorUnit: Number(item.valorUnit),
-      grade: gradeShip ?? null, // grade DESTA remessa (por tamanho) → a NF quebra por tamanho
-    }));
-    const pecas = sel.reduce((s, x) => s + x.qtd, 0) || 1;
-    const c = pedido.cliente;
-    const cidadeUf = c.cidadeUf ?? (c.municipio && c.uf ? `${c.municipio}/${c.uf}` : undefined);
-    return this.prisma.$transaction(async (tx) => {
-      const numero = await this.gerarNumero(tx);
-      const exp = await tx.expedicao.create({
-        data: {
-          numero, pedidoId: pedido.id, clienteId: pedido.clienteId, pecas,
-          endereco: c.logradouro ?? undefined, cidadeUf, cep: c.cep ?? undefined,
-          volumes: 1, rastreio: this.gerarRastreio(), status: 'Separado',
-          parcial, itens: itensSnap as unknown as Prisma.InputJsonValue,
-        },
-      });
-      for (const { item, qtd, gradeShip } of sel) {
-        let novaGrade: Record<string, number> | undefined;
-        if (gradeShip) {
-          const jaG = (item.gradeExpedida as Record<string, number> | null) ?? {};
-          novaGrade = { ...jaG };
-          for (const [t, q] of Object.entries(gradeShip)) novaGrade[t] = Number(novaGrade[t] ?? 0) + Number(q);
-        }
-        await tx.pedidoItem.update({
-          where: { id: item.id },
-          data: { quantidadeExpedida: { increment: qtd }, ...(novaGrade ? { gradeExpedida: novaGrade as unknown as Prisma.InputJsonValue } : {}) },
-        });
-      }
-      const atual = await tx.pedidoItem.findMany({ where: { pedidoId: pedido.id }, select: { quantidade: true, quantidadeExpedida: true } });
-      const totalmente = atual.every((i) => (i.quantidadeExpedida ?? 0) >= i.quantidade);
-      await tx.pedido.update({
-        where: { id: pedido.id },
-        data: totalmente ? { etapa: 'expedicao', status: 'Expedição' } : { status: 'Expedição parcial' },
-      });
-      return exp;
-    }, { maxWait: 15_000, timeout: 30_000 });
   }
 
   // ===================== DUPLA CONFERÊNCIA + DESPACHO =====================

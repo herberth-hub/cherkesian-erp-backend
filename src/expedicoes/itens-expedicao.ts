@@ -1,4 +1,5 @@
 import { Prisma, PrismaClient } from '@prisma/client';
+import { garantirExpedicaoDoPedido } from './expedicao-unica';
 
 /**
  * O QUE UMA EXPEDIÇÃO REALMENTE LEVA.
@@ -426,12 +427,39 @@ export async function garantirItensDaExpedicao(
     await prisma.$transaction((tx) => reduzirAoConferido(tx, exp, r.itens, r.devolver ?? [], pedido.itens), { maxWait: 15_000, timeout: 30_000 });
     const devolvidas = (r.devolver ?? []).reduce((s, i) => s + i.quantidade, 0);
     await logRetrato(prisma, exp, r.itens, usuario, `${motivo}; conferência parcial: ${devolvidas} peça(s) não bipada(s) voltaram a "falta expedir"`);
+    await expedicaoDoRestante(prisma, exp, usuario);
     return { ...r, gravou: true };
   }
   if (r.origem !== 'conferido' || !pedido) return { ...r, gravou: false };
   await prisma.$transaction((tx) => gravarRetrato(tx, exp, r.itens, pedido.itens), { maxWait: 15_000, timeout: 30_000 });
   await logRetrato(prisma, exp, r.itens, usuario, motivo);
+  await expedicaoDoRestante(prisma, exp, usuario);
   return { ...r, gravou: true };
+}
+
+/**
+ * Esta expedição ficou só com o bipado: o resto do pedido vira (ou entra na)
+ * expedição aberta do pedido completo — o próximo parcial já nasce com o pedido
+ * inteiro na tela. Falhar aqui não pode derrubar a NF/cobrança: só registra.
+ */
+async function expedicaoDoRestante(prisma: PrismaClient, exp: ExpBase, usuario: string) {
+  if (!exp.pedidoId) return;
+  try {
+    const r = await garantirExpedicaoDoPedido(prisma, exp.pedidoId, exp.id);
+    if (r.exp && r.juntou > 0) {
+      await prisma.log.create({
+        data: {
+          usuario, acao: r.criou ? 'expedicao.restante.criada' : 'expedicao.restante.juntada',
+          detalhe: `${exp.numero} saiu parcial: ${r.juntou} peça(s) que faltam do pedido ${r.criou ? 'abriram a' : 'entraram na'} ${r.exp.numero}`.slice(0, 500),
+          entidade: 'Expedicao', entidadeId: String(r.exp.id),
+        },
+      }).catch(() => undefined);
+    }
+  } catch (e) {
+    await prisma.log.create({
+      data: { usuario, acao: 'expedicao.restante.falhou', detalhe: `${exp.numero}: ${(e as Error).message}`.slice(0, 500), entidade: 'Expedicao', entidadeId: String(exp.id) },
+    }).catch(() => undefined);
+  }
 }
 
 /** Texto único para quem tentou emitir/cobrar e esbarrou em pendência. */
