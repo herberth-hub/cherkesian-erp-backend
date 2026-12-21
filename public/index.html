@@ -14668,39 +14668,75 @@ async function estornarExp(id, numero){
 // Canhoto assinado: FOTO (motorista fotografa na entrega) ou PDF (a
 // transportadora devolve o comprovante digitalizado por e-mail). Sem `capture`
 // no input: forçar a câmera impediria escolher o PDF que chegou no celular.
-function canhotoExp(id, tem){
+/**
+ * Abre o seletor de arquivo e devolve o File escolhido.
+ *
+ * O <input> fica PRESO à página enquanto o seletor está aberto. Solto (só
+ * criado em memória), o celular podia descartá-lo enquanto a câmera/galeria
+ * estava na frente e o `change` nunca disparava: a pessoa escolhia a foto e
+ * "nada acontecia" — foi o caso do canhoto da NF 2917.
+ */
+function escolherArquivo(accept, capture){
+  return new Promise(resolve=>{
+    const inp=document.createElement('input'); inp.type='file'; inp.accept=accept;
+    if(capture) inp.setAttribute('capture',capture);
+    inp.style.cssText='position:fixed;left:-9999px;top:0;width:1px;height:1px;opacity:0';
+    document.body.appendChild(inp);
+    const fim=f=>{ try{ inp.remove(); }catch(_){} resolve(f||null); };
+    inp.addEventListener('change',()=>fim(inp.files&&inp.files[0]),{once:true});
+    inp.addEventListener('cancel',()=>fim(null),{once:true});
+    inp.click();
+  });
+}
+function lerComoDataUri(f){
+  return new Promise((ok,falha)=>{ const rd=new FileReader();
+    rd.onload=()=>ok(String(rd.result||'')); rd.onerror=()=>falha(new Error('Não consegui ler o arquivo.'));
+    rd.readAsDataURL(f); });
+}
+/**
+ * Foto do canhoto -> JPEG de até 1600 px (sobe rápido mesmo com sinal ruim).
+ * Tenta dois decodificadores (createImageBitmap e <img>). Se nenhum ler a foto
+ * — ex.: HEIC do iPhone aberto no Chrome do computador —, diz o motivo em vez
+ * de arquivar um arquivo que ninguém conseguiria abrir depois.
+ */
+async function fotoCanhotoParaEnvio(f){
+  const max=1600;
+  const desenhar=(src,w0,h0)=>{ let w=w0,h=h0;
+    if(w>max||h>max){ if(w>=h){h=Math.round(h*max/w);w=max;}else{w=Math.round(w*max/h);h=max;} }
+    const cv=document.createElement('canvas'); cv.width=w; cv.height=h; cv.getContext('2d').drawImage(src,0,0,w,h);
+    return cv.toDataURL('image/jpeg',0.82); };
+  if(window.createImageBitmap){
+    try{ const bmp=await createImageBitmap(f,{imageOrientation:'from-image'}); const d=desenhar(bmp,bmp.width,bmp.height); try{bmp.close();}catch(_){} if(d.length>1000) return d; }catch(_){}
+  }
+  const uri=await lerComoDataUri(f);
+  try{
+    const img=await new Promise((ok,falha)=>{ const i=new Image(); i.onload=()=>ok(i); i.onerror=()=>falha(); i.src=uri; });
+    const d=desenhar(img,img.naturalWidth||img.width,img.naturalHeight||img.height); if(d.length>1000) return d;
+  }catch(_){}
+  const ehHeic=/heic|heif/i.test(f.type||'')||/\.(heic|heif)$/i.test(f.name||'');
+  if(ehHeic) throw new Error('Foto em formato HEIC (iPhone) que este navegador não abre. Envie pelo próprio celular ou exporte a foto como JPG.');
+  throw new Error('Não consegui ler a foto. Tire de novo ou envie como JPG.');
+}
+async function canhotoExp(id, tem){
   if(tem) return verCanhoto(id);
-  const inp=document.createElement('input'); inp.type='file'; inp.accept='image/*,application/pdf';
-  inp.onchange=()=>{ const f=inp.files&&inp.files[0]; if(!f) return;
-    const rd=new FileReader();
+  const f=await escolherArquivo('image/*,application/pdf');
+  if(!f) return;
+  try{
+    let data;
     // PDF vai inteiro: não dá para redimensionar num canvas como foto, e
     // recomprimir um comprovante de entrega só pioraria a leitura.
     if(f.type==='application/pdf' || /\.pdf$/i.test(f.name||'')){
-      rd.onload=async()=>{
-        const data=String(rd.result||'');
-        if(!data.startsWith('data:application/pdf;base64,')) return toast('Arquivo não é um PDF válido.','err');
-        if(data.length>12000000) return toast('PDF muito grande (máx ~9 MB). Peça só a página do canhoto.','err');
-        try{ toast('Enviando canhoto…','ok'); await api('/expedicoes/'+id+'/canhoto',{method:'POST',body:{img:data}}); toast('Canhoto arquivado ✅','ok'); loadRoute(); }
-        catch(e){ toast('Falha: '+(e.message||e),'err'); }
-      };
-      rd.readAsDataURL(f);
-      return;
+      data=await lerComoDataUri(f);
+      // Alguns celulares não informam o tipo do PDF: o leitor rotula como octet-stream.
+      if(data.startsWith('data:application/octet-stream;base64,')) data='data:application/pdf;base64,'+data.slice(data.indexOf(',')+1);
+      if(!data.startsWith('data:application/pdf;base64,')) return toast('Arquivo não é um PDF válido.','err');
+      if(data.length>12000000) return toast('PDF muito grande (máx ~9 MB). Peça só a página do canhoto.','err');
+    } else {
+      data=await fotoCanhotoParaEnvio(f);
     }
-    rd.onload=()=>{ const img=new Image();
-      img.onload=async()=>{
-        const max=1600; let w=img.width,h=img.height;
-        if(w>max||h>max){ if(w>=h){h=Math.round(h*max/w);w=max;}else{w=Math.round(w*max/h);h=max;} }
-        const cv=document.createElement('canvas'); cv.width=w; cv.height=h; cv.getContext('2d').drawImage(img,0,0,w,h);
-        const data=cv.toDataURL('image/jpeg',0.82);
-        try{ toast('Enviando canhoto…','ok'); await api('/expedicoes/'+id+'/canhoto',{method:'POST',body:{img:data}}); toast('Canhoto arquivado ✅','ok'); loadRoute(); }
-        catch(e){ toast('Falha: '+(e.message||e),'err'); }
-      };
-      img.onerror=()=>toast('Arquivo não é uma imagem válida.','err');
-      img.src=rd.result;
-    };
-    rd.readAsDataURL(f);
-  };
-  inp.click();
+    await api('/expedicoes/'+id+'/canhoto',{method:'POST',body:{img:data},procLabel:'Enviando o canhoto…'});
+    toast('Canhoto arquivado ✅','ok'); loadRoute();
+  }catch(e){ toast('Canhoto não foi enviado: '+(e.message||e),'err'); }
 }
 /** data URI -> Blob. O navegador RECUSA renderizar PDF vindo de `data:` dentro
  *  de <embed>/<iframe> (política do Chrome): a janela abria preta e só o botão
@@ -14971,27 +15007,14 @@ async function viewEntregas(c){
 /** Foto do canhoto: `camera` abre direto a câmera traseira do celular; sem ela,
  *  o aparelho deixa escolher da galeria. A foto é reduzida antes de subir (1600 px)
  *  para não depender de sinal bom na rua. */
-function entFoto(id, camera){
-  const inp=document.createElement('input'); inp.type='file'; inp.accept='image/*';
-  if(camera) inp.setAttribute('capture','environment');
-  inp.onchange=()=>{ const f=inp.files&&inp.files[0]; if(!f) return;
-    const rd=new FileReader();
-    rd.onload=()=>{ const img=new Image();
-      img.onload=async()=>{
-        const max=1600; let w=img.width,h=img.height;
-        if(w>max||h>max){ if(w>=h){h=Math.round(h*max/w);w=max;}else{w=Math.round(w*max/h);h=max;} }
-        const cv=document.createElement('canvas'); cv.width=w; cv.height=h; cv.getContext('2d').drawImage(img,0,0,w,h);
-        const data=cv.toDataURL('image/jpeg',0.82);
-        try{ await api('/entregas/'+id+'/canhoto',{method:'POST',body:{img:data},procLabel:'Enviando o canhoto…'}); toast('Canhoto enviado ✅ Entrega finalizada.','ok'); loadRoute(); }
-        catch(e){ toast('Não enviou: '+(e.message||e)+' — tente de novo.','err'); }
-      };
-      img.onerror=()=>toast('Não consegui ler a foto. Tente tirar de novo.','err');
-      img.src=rd.result;
-    };
-    rd.onerror=()=>toast('Não consegui ler a foto. Tente tirar de novo.','err');
-    rd.readAsDataURL(f);
-  };
-  inp.click();
+async function entFoto(id, camera){
+  const f=await escolherArquivo('image/*', camera?'environment':'');
+  if(!f) return;
+  let data;
+  try{ data=await fotoCanhotoParaEnvio(f); }
+  catch(e){ return toast((e.message||'Não consegui ler a foto.')+' Tente tirar de novo.','err'); }
+  try{ await api('/entregas/'+id+'/canhoto',{method:'POST',body:{img:data},procLabel:'Enviando o canhoto…'}); toast('Canhoto enviado ✅ Entrega finalizada.','ok'); loadRoute(); }
+  catch(e){ toast('Não enviou: '+(e.message||e)+' — tente de novo.','err'); }
 }
 /** Mostra a foto enviada numa janela da própria tela (no celular, janela nova atrapalha). */
 async function entVer(id){
