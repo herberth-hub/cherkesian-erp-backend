@@ -2,6 +2,7 @@ import { BadRequestException, Injectable, Logger, NotFoundException } from '@nes
 import { ConfigService } from '@nestjs/config';
 import Anthropic from '@anthropic-ai/sdk';
 import { Prisma } from '@prisma/client';
+import { createHash, randomBytes, timingSafeEqual } from 'crypto';
 import { PrismaService } from '../prisma/prisma.service';
 import { proximoSequencial } from '../common/utils/codigo.util';
 
@@ -49,11 +50,15 @@ export class WhatsappService {
   }
 
   async salvarConfig(empresaId: number, dto: { provedor?: string; token?: string; phoneId?: string; verifyToken?: string; saudacao?: string; ativo?: boolean; soContrato?: boolean }) {
+    // A chave do webhook nunca fica vazia: sem ela o endereço público aceitaria
+    // mensagem "de cliente" de qualquer um. Se não vier, mantém a atual ou gera.
+    const atual = await this.prisma.whatsAppConfig.findUnique({ where: { empresaId }, select: { verifyToken: true } });
+    const chave = dto.verifyToken?.trim() || atual?.verifyToken || randomBytes(18).toString('base64url');
     const data: Prisma.WhatsAppConfigUncheckedCreateInput = {
       empresaId,
       provedor: dto.provedor || 'simulado',
       phoneId: dto.phoneId?.trim() || null,
-      verifyToken: dto.verifyToken?.trim() || null,
+      verifyToken: chave,
       saudacao: dto.saudacao?.trim() || null,
       ativo: dto.ativo ?? false,
       soContrato: dto.soContrato ?? true,
@@ -65,6 +70,17 @@ export class WhatsappService {
       update: { ...data, ...(dto.token?.trim() ? {} : { token: undefined }) },
     });
     return this.getConfig(empresaId);
+  }
+
+  /** O webhook público só vale com a chave da configuração (comparação em tempo constante). */
+  async webhookAutorizado(empresaId: number, chave: unknown): Promise<{ ok: boolean; instancia: string | null }> {
+    const c = await this.prisma.whatsAppConfig.findUnique({ where: { empresaId }, select: { verifyToken: true, phoneId: true } });
+    const esperada = c?.verifyToken ?? '';
+    const veio = typeof chave === 'string' ? chave : '';
+    if (!esperada || !veio) return { ok: false, instancia: c?.phoneId ?? null };
+    const a = createHash('sha256').update(esperada).digest();
+    const b = createHash('sha256').update(veio).digest();
+    return { ok: timingSafeEqual(a, b), instancia: c?.phoneId ?? null };
   }
 
   // ===== Conversas =====
@@ -110,7 +126,7 @@ export class WhatsappService {
 
   // ===== Núcleo: recebe uma mensagem e responde =====
   /** Ponto único de entrada (webhook e simulador chamam aqui). */
-  async receberMensagem(empresaId: number, telefone: string, texto: string, nome?: string) {
+  async receberMensagem(empresaId: number, telefone: string, texto: string, nome?: string, viaProvedor = false) {
     const tel = String(telefone || '').replace(/\D/g, '');
     if (!tel) throw new BadRequestException('Telefone inválido.');
     const conversa = await this.prisma.whatsAppConversa.upsert({
@@ -131,6 +147,13 @@ export class WhatsappService {
 
     // Conversa com humano no comando: robô não responde.
     if (conversa.estado === 'humano') return { estado: 'humano', resposta: null };
+
+    // Número real conectado com o robô comercial DESLIGADO: só registra (a
+    // conversa aparece no ERP) e não responde. O simulador continua funcionando.
+    if (viaProvedor) {
+      const cfg = await this.prisma.whatsAppConfig.findUnique({ where: { empresaId }, select: { ativo: true } });
+      if (!cfg?.ativo) return { estado: conversa.estado, resposta: null };
+    }
 
     const resposta = await this.pensar(empresaId, conversa.id);
     if (resposta) {

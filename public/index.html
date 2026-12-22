@@ -18933,14 +18933,17 @@ async function viewWhatsapp(c){
         </div>
         <div class="grid2">
           ${field('wa_token','Token de acesso','type="password" placeholder="'+(cfg.temToken?'•••••• (mantém o atual)':'token do provedor')+'"')}
-          ${field('wa_verify','Verify token (Meta)','value="'+esc(cfg.verifyToken||'')+'" placeholder="p/ validar o webhook"')}
+          ${field('wa_verify','Chave do webhook','value="'+esc(cfg.verifyToken||'')+'" placeholder="gerada sozinha ao salvar"')}
         </div>
         <div class="mrow"><label class="fl">Saudação (opcional)</label><input id="wa_saud" class="inp" value="${esc(cfg.saudacao||'')}" placeholder="ex.: Olá! Sou o assistente comercial da Cherkesian 👋"></div>
         <div style="display:flex;gap:16px;align-items:center;margin:6px 0 10px;flex-wrap:wrap">
           <label style="font-size:13px;display:flex;gap:6px;align-items:center"><input type="checkbox" id="wa_ativo"${cfg.ativo?' checked':''}> Robô ativo</label>
           <label style="font-size:13px;display:flex;gap:6px;align-items:center"><input type="checkbox" id="wa_contrato"${cfg.soContrato?' checked':''}> Só clientes com contrato</label>
         </div>
-        <div class="muted" style="font-size:11px;margin-bottom:8px">Webhook p/ o provedor: <span class="mono">${esc(location.origin)}/whatsapp/webhook</span></div>
+        <div class="muted" style="font-size:11px;margin-bottom:8px">${cfg.verifyToken
+          ? `Webhook p/ o provedor (Z-API: “Ao receber”; Meta: URL de callback) — Chave do webhook já incluída:<br><span class="mono" style="word-break:break-all;user-select:all">${esc(location.origin+API+'/whatsapp/webhook?k='+encodeURIComponent(cfg.verifyToken))}</span>`
+          : 'Salve a configuração para gerar a Chave do webhook e o endereço que vai no provedor.'}</div>
+        <div class="muted" style="font-size:11px;margin-bottom:8px">O robô comercial só responde clientes com “Robô ativo” marcado; desmarcado, as mensagens só ficam registradas aqui (os robôs da equipe continuam recebendo as respostas das conversas que abriram).</div>
         <button class="btn-primary" onclick="APP.waSalvar()">Salvar configuração</button>
       </div>
       <div class="panel" style="padding:16px">
