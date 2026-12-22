@@ -21,6 +21,8 @@ import { AuditoriaEquipeService } from './auditoria.service';
 import { perfilPodeAcessar, podeVerFinanceiro } from '../common/rbac/acesso.config';
 import { SecaoRelatorio, nomeArquivo, relatorioPdf } from './relatorio-pdf';
 import { EmailService } from '../email/email.service';
+import { DocumentosService } from '../documentos/documentos.service';
+import { NfeService } from '../nfe/nfe.service';
 import { LIMITE_ANEXOS_BYTES, MAX_DESTINATARIOS, corpoComAssinatura, destinatarios, nomeAnexo } from './email-saida';
 import { ACOES_ERP, COLEGAS, ORDEM_PERSONAS, PERSONAS, PersonaId, agoraSP, chamouTodos, cortarTexto, partirMensagem, personaChamada, personasChamadas, rotinasDaVez, semTextoQuebrado, textoTelegram } from './personas';
 import { TelegramBot, TgMessage, TgUpdate, segredoWebhook } from './telegram';
@@ -54,6 +56,41 @@ function comCacheNoFim(msgs: Anthropic.MessageParam[]): Anthropic.MessageParam[]
 }
 
 const MAX_VOLTAS = 10;
+
+/** Fecha o PDF do ERP (pdfkit) e devolve os bytes. */
+function pdfEmBuffer(doc: { on: (ev: string, fn: (...a: any[]) => void) => unknown; end: () => void }): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    const partes: Buffer[] = [];
+    doc.on('data', (b: Buffer) => partes.push(b));
+    doc.on('end', () => resolve(Buffer.concat(partes)));
+    doc.on('error', reject);
+    doc.end();
+  });
+}
+
+/** Documentos que a equipe manda SEMPRE no layout oficial do sistema. */
+export const TIPOS_DOC_ERP = ['proposta', 'pedido', 'op', 'ordem_compra', 'nf'] as const;
+export type TipoDocErp = (typeof TIPOS_DOC_ERP)[number];
+const NOME_DOC_ERP: Record<TipoDocErp, string> = {
+  proposta: 'Orçamento', pedido: 'Pedido de Venda', op: 'Ordem de Produção', ordem_compra: 'Ordem de Compra', nf: 'NF',
+};
+
+/** "pv 279"/"PV-279"/"279" → "PV279"; "op 304" → "OP-0304"; "oc 88" → "OC-0088"; NF "2917"/"NF 2917" → "2917". */
+export function normalizarNumeroDoc(tipo: string, bruto: string): string {
+  const s = bruto.toUpperCase().replace(/\s+/g, '');
+  const comPrefixo = (pre: string) => {
+    const m = new RegExp(`^(?:${pre}-?)?(\\d+)$`).exec(s);
+    return m ? `${pre}-${m[1].padStart(4, '0')}` : s;
+  };
+  if (tipo === 'op') return comPrefixo('OP');
+  if (tipo === 'ordem_compra') return comPrefixo('OC');
+  if (tipo === 'nf') {
+    const m = /^(?:NF-?E?-?|N[º°O]?)?(?:\d+\/)?0*(\d+)$/.exec(s);
+    return m ? m[1] : s;
+  }
+  const m = /^(?:PV-?)?(\d+(?:-\d+)?)$/.exec(s);
+  return m ? `PV${m[1]}` : s;
+}
 
 interface Contexto {
   persona: PersonaId;
@@ -140,6 +177,8 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
     @Optional() private readonly nfEntrada?: NfEntradaEquipeService,
     @Optional() private readonly mlVendedor?: MlVendedorService,
     @Optional() private readonly email?: EmailService,
+    @Optional() private readonly documentos?: DocumentosService,
+    @Optional() private readonly nfe?: NfeService,
   ) {
     for (const id of ORDEM_PERSONAS) {
       const tk = this.config.get<string>(PERSONAS[id].envToken);
@@ -1190,9 +1229,13 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
     const texto = String(input.texto ?? '').trim().slice(0, 10_000);
     if (!assunto || !texto) return { erro: 'Falta o assunto ou o texto do e-mail.', obs: naoFoi };
 
-    const pedidos = (input.anexos && typeof input.anexos === 'object' ? input.anexos : {}) as { do_pedido?: boolean; fotos_do_chat?: number; arquivo_do_chat?: string };
+    const pedidos = (input.anexos && typeof input.anexos === 'object' ? input.anexos : {}) as { do_pedido?: boolean; fotos_do_chat?: number; arquivo_do_chat?: string; documentos_erp?: Array<{ tipo?: string; numero?: string }> };
     const brutos: AnexoIn[] = [];
     const faltou: string[] = [];
+    for (const dq of (Array.isArray(pedidos.documentos_erp) ? pedidos.documentos_erp : []).slice(0, 6)) {
+      const r = await this.pdfDocumentoErp(ctx, String(dq?.tipo ?? ''), String(dq?.numero ?? ''));
+      if ('erro' in r) faltou.push(r.erro); else brutos.push({ nome: nomeArquivo(r.titulo), mediaType: 'application/pdf', data: r.pdf.toString('base64') });
+    }
     if (pedidos.do_pedido) {
       if (ctx.anexos?.length) brutos.push(...ctx.anexos); else faltou.push('nada veio junto com esta mensagem');
     }
@@ -1349,6 +1392,60 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
         },
       },
     ];
+  }
+
+  /** PDF OFICIAL do sistema (mesmo gerador do botão Imprimir do ERP / DANFE da Focus), com a permissão de quem pediu. */
+  private async pdfDocumentoErp(ctx: Contexto, tipoBruto: string, numero: string): Promise<{ pdf: Buffer; titulo: string } | { erro: string }> {
+    const tipo = tipoBruto as TipoDocErp;
+    if (!TIPOS_DOC_ERP.includes(tipo)) return { erro: `Tipo de documento inválido (${tipoBruto}). Use: ${TIPOS_DOC_ERP.join(', ')}.` };
+    if (!this.documentos) return { erro: 'Gerador de documentos indisponível.' };
+    const empresaId = ctx.user.empresaId;
+    const ref = await this.referenciaDocumento(empresaId, tipo, numero);
+    if ('erro' in ref) return ref;
+    try {
+      let pdf: Buffer;
+      if (tipo === 'nf') {
+        if (!this.nfe) return { erro: 'Serviço de NF indisponível.' };
+        if (!(['vendas', 'expedicao', 'receber'] as const).some((a) => perfilPodeAcessar(ctx.user.acesso, a))) return { erro: 'Este perfil não pode baixar a DANFE.' };
+        pdf = Buffer.from((await this.nfe.baixarArquivo(ref.id, empresaId, 'danfe')).content as Buffer);
+      } else {
+        const d = await this.documentos.criar(tipo === 'ordem_compra' ? 'pedido_compra' : tipo, ref.id, ctx.user);
+        pdf = await pdfEmBuffer((await this.documentos.gerarPdf(d.id, ctx.user)).doc);
+      }
+      return { pdf, titulo: `${NOME_DOC_ERP[tipo]} ${ref.numero}${ref.quem ? ' — ' + ref.quem : ''}` };
+    } catch (e) {
+      return { erro: `${NOME_DOC_ERP[tipo]} ${ref.numero}: ${(e as Error).message}` };
+    }
+  }
+
+  /** Acha o registro do documento pelo número que a pessoa falou (PV279, OP-0304, OC-0088, NF 2917). */
+  private async referenciaDocumento(empresaId: number, tipo: TipoDocErp, bruto: string): Promise<{ id: number; numero: string; quem?: string } | { erro: string }> {
+    const numero = normalizarNumeroDoc(tipo, bruto);
+    if (!numero) return { erro: 'Informe o número do documento.' };
+    if (tipo === 'proposta' || tipo === 'pedido') {
+      const p = await this.prisma.pedido.findFirst({ where: { empresaId, numero }, select: { id: true, numero: true, cliente: { select: { nome: true, fantasia: true } } } });
+      return p ? { id: p.id, numero: p.numero, quem: p.cliente?.fantasia || p.cliente?.nome } : { erro: `Pedido ${numero} não encontrado.` };
+    }
+    if (tipo === 'op') {
+      const op = await this.prisma.oP.findUnique({ where: { numero }, select: { id: true, numero: true, empresaId: true, pedido: { select: { empresaId: true, cliente: { select: { nome: true, fantasia: true } } } } } });
+      if (!op || (op.empresaId ?? op.pedido?.empresaId) !== empresaId) return { erro: `OP ${numero} não encontrada.` };
+      return { id: op.id, numero: op.numero, quem: op.pedido?.cliente?.fantasia || op.pedido?.cliente?.nome };
+    }
+    if (tipo === 'ordem_compra') {
+      const oc = await this.prisma.ordemCompra.findUnique({ where: { numero }, select: { id: true, numero: true, fornecedor: { select: { empresaId: true, nome: true, nomeFantasia: true } } } });
+      if (!oc || oc.fornecedor.empresaId !== empresaId) return { erro: `Ordem de compra ${numero} não encontrada.` };
+      return { id: oc.id, numero: oc.numero, quem: oc.fornecedor.nomeFantasia || oc.fornecedor.nome };
+    }
+    // NF: o número guardado é "série/000000" (ex.: 1/002917).
+    if (!/^\d+$/.test(numero)) return { erro: `Número de NF inválido: ${bruto}.` };
+    const notas = await this.prisma.notaFiscal.findMany({
+      where: { empresaId, OR: [{ numero }, { numero: { endsWith: '/' + numero.padStart(6, '0') } }] },
+      select: { id: true, numero: true, status: true }, orderBy: { id: 'desc' },
+    });
+    const validas = notas.filter((n) => n.status === 'autorizada' || n.status === 'cancelada');
+    if (!validas.length) return { erro: notas.length ? `A NF ${numero} não está autorizada (situação: ${notas[0].status}); a DANFE oficial só existe depois da SEFAZ.` : `NF ${numero} não encontrada.` };
+    if (validas.length > 1) return { erro: `Há ${validas.length} notas com o número ${numero} (${validas.map((n) => n.numero).join(', ')}). Pergunte qual série.` };
+    return { id: validas[0].id, numero: validas[0].numero.replace(/^\d+\//, '').replace(/^0+/, '') + (validas[0].status === 'cancelada' ? ' (CANCELADA)' : '') };
   }
 
   private ferramentasDaEquipe(ctx: Contexto): Ferramenta[] {
@@ -1692,11 +1789,36 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
         },
       );
     }
+    if (this.documentos) lista.push({
+      areas: ['vendas', 'producao', 'compras', 'expedicao', 'receber'] as Ferramenta['areas'],
+      def: {
+        name: 'enviar_documento_erp',
+        description: 'Manda no chat o PDF OFICIAL do sistema — o MESMO layout do botão Imprimir do ERP (logo, dados da empresa, condições). ' +
+          'proposta = orçamento/proposta comercial (PV…); pedido = pedido de venda (PV…); op = ordem de produção (OP-…); ' +
+          'ordem_compra = ordem/pedido de compra ao fornecedor (OC-…); nf = DANFE oficial da nota fiscal autorizada (nº da NF, ex.: 2917). ' +
+          'SEMPRE use esta para qualquer um desses documentos: NUNCA monte proposta, pedido, OP, OC ou NF com enviar_pdf. Depois diga em uma frase o que mandou.',
+        input_schema: { type: 'object', properties: {
+          tipo: { type: 'string', enum: [...TIPOS_DOC_ERP] },
+          numero: { type: 'string', description: 'Ex.: PV279, OP-0304, OC-0088 ou 2917 (NF).' },
+        }, required: ['tipo', 'numero'] },
+      },
+      run: async (_e, input) => {
+        const f = this.falaPor(ctx.persona);
+        if (!f) return { erro: 'Sem robô para mandar o arquivo.' };
+        const r = await this.pdfDocumentoErp(ctx, String(input.tipo ?? ''), String(input.numero ?? ''));
+        if ('erro' in r) return { erro: r.erro, obs: 'NÃO foi enviado. Diga o motivo a quem pediu.' };
+        const { pdf, titulo } = r;
+        await f.bot.enviarArquivo(ctx.chatId, pdf, nomeArquivo(titulo), 'application/pdf', `${f.prefixo}📄 ${titulo}`.slice(0, 1024));
+        ctx.registro.push(`📄 PDF oficial enviado: ${titulo}`);
+        return { ok: true, enviado: nomeArquivo(titulo), obs: 'O PDF oficial do sistema já está no chat. Diga em uma frase o que mandou.' };
+      },
+    });
     lista.push({
       areas: sempre,
       def: {
         name: 'enviar_pdf',
-        description: 'Manda AQUI no chat um relatório em PDF (arquivo). Use quando pedirem "manda em PDF", "me manda o relatório", "quero imprimir". ' +
+        description: 'Manda AQUI no chat um RELATÓRIO em PDF (arquivo) montado por você. Use quando pedirem "manda em PDF", "me manda o relatório", "quero imprimir" um levantamento. ' +
+          'PROIBIDO para orçamento, proposta, pedido de venda, OP, ordem de compra ou nota fiscal: esses vão SEMPRE pelo enviar_documento_erp (layout oficial do sistema). ' +
           'PRIMEIRO consulte os dados com as outras ferramentas; o PDF só leva o que você consultou agora — nunca invente número. Prefira tabelas (uma linha por pedido/OP/item) e um resumo curto em texto. ' +
           'No grupo valem as mesmas regras do chat: nada de valores a receber/pagar, comissões, salários, custos ou dados bancários (para isso, responder_no_privado). Depois de mandar, diga em uma frase o que foi.',
         input_schema: { type: 'object', properties: {
@@ -1786,7 +1908,7 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
         description: 'Manda um E-MAIL de verdade, pela conta de e-mail da empresa (a mesma do ERP), para alguém de fora (transportadora, cliente, fornecedor, oficina). Use quando quem está falando pedir para mandar/enviar e-mail. ' +
           'Endereço: use o que a pessoa disse; se não disse, procure no ERP (cliente, transportadora, fornecedor) e CONFIRME com quem pediu antes de mandar. ' +
           `Escreva o e-mail completo e educado (saudação, o pedido em poucas linhas, agradecimento); a assinatura "${PERSONAS[ctx.persona].apelido} · assistente virtual da HC Quality" entra sozinha. ` +
-          'Anexos: o que veio com este pedido (do_pedido), a(s) última(s) foto(s) mandada(s) neste chat (fotos_do_chat — use 1 para "essa foto" mandada antes) ou o último PDF/PowerPoint mandado no chat (arquivo_do_chat). ' +
+          'Anexos: o que veio com este pedido (do_pedido), a(s) última(s) foto(s) mandada(s) neste chat (fotos_do_chat — use 1 para "essa foto" mandada antes) ou o último PDF/PowerPoint mandado no chat (arquivo_do_chat). Proposta, pedido, OP, ordem de compra e NF vão SEMPRE como documentos_erp (PDF oficial do sistema). ' +
           'Pode levar preço, proposta ou cotação que quem pediu mandou enviar; nunca coloque por conta própria contas a receber/pagar, salários, comissões ou dados bancários. Depois de mandar, diga para quem foi e o assunto.',
         input_schema: { type: 'object', properties: {
           para: { type: 'string', description: `E-mail(s) de quem recebe, separados por vírgula (até ${MAX_DESTINATARIOS}).` },
@@ -1797,6 +1919,10 @@ export class EquipeService implements OnModuleInit, OnModuleDestroy {
             do_pedido: { type: 'boolean', description: 'Anexar as fotos/arquivos que vieram junto com ESTA mensagem.' },
             fotos_do_chat: { type: 'integer', description: 'Anexar as últimas N fotos mandadas neste chat (até 6, das últimas 48 h).' },
             arquivo_do_chat: { type: 'string', description: 'Anexar o PDF/PowerPoint mandado no chat: parte do nome do arquivo, ou "ultimo".' },
+            documentos_erp: { type: 'array', description: 'Anexar o PDF OFICIAL do sistema (proposta, pedido de venda, OP, ordem de compra, DANFE da NF). É ASSIM que proposta/pedido/OP/OC/NF vão por e-mail — nunca um PDF montado.', items: { type: 'object', properties: {
+              tipo: { type: 'string', enum: [...TIPOS_DOC_ERP] },
+              numero: { type: 'string', description: 'Ex.: PV279, OP-0304, OC-0088, 2917.' },
+            }, required: ['tipo', 'numero'] } },
           } },
         }, required: ['para', 'assunto', 'texto'] },
       },
