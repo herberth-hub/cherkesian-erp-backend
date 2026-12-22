@@ -6944,8 +6944,44 @@ async function pedEmailSel(){
 }
 async function pedidoExpedir(id){
   if(!(await uiConfirm({tipo:'info', titulo:'Gerar expedição direta?', msg:'Gera a expedição direto deste pedido, sem passar pela produção/OP. Depois é só emitir a NF na tela de Expedição.', ok:'Gerar expedição'}))) return;
-  try{ const e=await api('/expedicoes/do-pedido/'+id,{method:'POST'}); toast('Expedição '+e.numero+' gerada · '+e.pecas+' peças. Vá em Expedição para emitir a NF.','ok'); loadRoute(); }
+  try{ const e=await expedirDoPedido(id); if(!e) return; toast('Expedição '+e.numero+' gerada · '+e.pecas+' peças. Vá em Expedição para emitir a NF.','ok'); loadRoute(); }
   catch(err){ toast('Falha: '+(err.message||err),'err'); }
+}
+/**
+ * Gera a expedição do pedido. Item de PRODUÇÃO sem OP (e sem peça pronta) só
+ * vai com a SENHA DE LIBERAÇÃO — desde 22/12/2026, depois do PV205 sair sem OP.
+ * Devolve null se a pessoa desistir.
+ */
+async function expedirDoPedido(pedidoId){
+  try{ return await api('/expedicoes/do-pedido/'+pedidoId,{method:'POST'}); }
+  catch(err){
+    if(!(err && err.data && err.data.codigo==='EXPEDICAO_SEM_OP')) throw err;
+    const itens=(err.data.itens||[]).map(i=>'<li><b>'+esc(i.codigo||'')+'</b> '+esc(i.descricao||'')+' — '+esc(String(i.falta))+' pç</li>').join('');
+    setTimeout(()=>{ const i=document.getElementById('exp_senha_lib'); if(i) i.focus(); },150);
+    const ok=await uiDialog({tipo:'warn', titulo:'Item de produção sem OP', ok:'Liberar expedição', cancel:'Cancelar', wide:true,
+      html:'Estes itens não têm OP nem peça pronta em estoque:<ul style="margin:6px 0 10px 18px;padding:0">'+itens+'</ul>'
+        +'O certo é gerar a OP pelo pedido. Para expedir mesmo assim, digite a <b>senha de liberação</b> — fica registrado quem liberou.'
+        +'<input id="exp_senha_lib" type="password" class="inp" autocomplete="off" style="margin-top:10px;width:100%">'});
+    const senha=((document.getElementById('exp_senha_lib')||{}).value||'').trim();
+    if(!ok) return null;
+    if(!senha){ toast('Digite a senha de liberação.','err'); return null; }
+    return await api('/expedicoes/do-pedido/'+pedidoId,{method:'POST', body:{senhaLiberacao:senha}});
+  }
+}
+/** ADMIN: cadastra/troca a senha que libera expedir item de produção sem OP. */
+async function expSenhaLiberacao(){
+  let st={}; try{ st=await api('/expedicoes/senha-liberacao'); }catch(e){}
+  setTimeout(()=>{ const i=document.getElementById('exp_senha_nova'); if(i) i.focus(); },150);
+  const ok=await uiDialog({tipo:'info', titulo:'Senha de liberação da expedição', ok:'Salvar senha',
+    html:'Libera expedir item de <b>produção sem OP</b>. Quem gera a expedição digita a senha; cada liberação fica no log com o nome de quem liberou. O sistema guarda só a senha criptografada.<br><br>'
+      +(st.cadastrada?'<b style="color:#1e7a44">Já existe senha cadastrada</b> — salvar troca pela nova.':'<b style="color:#c14a34">Ainda não há senha</b> — enquanto isso, item sem OP não expede.')
+      +'<input id="exp_senha_nova" type="password" class="inp" autocomplete="new-password" placeholder="nova senha (4 a 32 caracteres)" style="margin-top:10px;width:100%">'
+      +'<input id="exp_senha_conf" type="password" class="inp" autocomplete="new-password" placeholder="repita a senha" style="margin-top:6px;width:100%">'});
+  const a=(document.getElementById('exp_senha_nova')||{}).value||'', b=(document.getElementById('exp_senha_conf')||{}).value||'';
+  if(!ok) return;
+  if(a!==b){ toast('As duas senhas não conferem.','err'); return; }
+  try{ await api('/expedicoes/senha-liberacao',{method:'PUT', body:{senha:a}}); toast('Senha de liberação salva.','ok'); }
+  catch(e){ toast(e.message||String(e),'err'); }
 }
 // Observações do pedido — edita em qualquer etapa, sem tocar em item/preço.
 async function pedObs(id){
@@ -9985,7 +10021,7 @@ async function opOferecerExpedicao(pedidoId){
     msg:'As peças foram reservadas, mas a EXPEDIÇÃO ainda não existe — é ela que aparece na tela de Expedição para conferir e despachar.\n\n'
       +'Ela nasce com o pedido completo (tudo o que falta expedir). Quem expede bipa só o que está pronto — a NF sai só do bipado e o resto continua na expedição do pedido.'});
   if(!ok){ toast('Beleza. Quando quiser: Pedidos › o pedido › 🚚 Expedir tudo.','ok'); return; }
-  try{ const e=await api('/expedicoes/do-pedido/'+pedidoId,{method:'POST'});
+  try{ const e=await expedirDoPedido(pedidoId); if(!e) return;
     toast('Expedição '+e.numero+' criada · '+e.pecas+' peças. Vá em Expedição para conferir.','ok');
   }catch(err){ toast('Falha ao criar a expedição: '+(err.message||err),'err'); }
 }
@@ -14789,7 +14825,7 @@ function renderExpedicoes(){
   const nDone=all.filter(e=>e.conferenciaStatus==='despachado').length;
   const toggle=`<button class="btn-sm" onclick="APP.expToggleDone()" title="Alternar entre a expedir e concluídas">${done?('📋 A expedir ('+nPend+')'):('✅ Concluídas ('+nDone+')')}</button>`;
   const criar=canAccess('clientes')&&canAccess('vendas'); // 'Nova expedição' lê clientes e pedidos
-  c.innerHTML = toolbar('Expedições'+(done?' · concluídas':' · a expedir'), criar?'Nova expedição':'', 'APP.formExpedicao()', toggle+' <button class="btn-sm" onclick="APP.politicaExpedicao()" title="Regras de embalagem e produtos fora do padrão">📦 Política de expedição</button> '+relBtn('expedicoes'))
+  c.innerHTML = toolbar('Expedições'+(done?' · concluídas':' · a expedir'), criar?'Nova expedição':'', 'APP.formExpedicao()', toggle+' <button class="btn-sm" onclick="APP.politicaExpedicao()" title="Regras de embalagem e produtos fora do padrão">📦 Política de expedição</button> '+(S.user&&S.user.acesso==='total'?'<button class="btn-sm" onclick="APP.expSenhaLiberacao()" title="Senha que libera expedir item de produção sem OP">🔒 Senha de liberação</button> ':'')+relBtn('expedicoes'))
     + `<div style="margin:0 0 12px"><input id="exp_q" class="inp" placeholder="🔍 Buscar por nº da expedição, pedido (PV), cliente ou NF-e…" value="${esc(window.__EXPQ||'')}" oninput="APP.expBuscar()" style="max-width:520px"></div>`
     + `<div id="exp_tbl"></div>`;
   renderExpTable();
@@ -20748,7 +20784,7 @@ window.APP = { eqCodigo, eqConfigurar, eqSalvarToken, eqSalvarChaveVoz, eqSalvar
   formMedida, saveMedida, removeMedida, loadCusto, calcPreco,
   formAviamento, saveAviamento, matAtivo, aviRender, matRender, gerarDoc,
   notifCiente, notifCienteTodas, notifImprimir,
-  emitirNfe, emitirNfePrompt, emitirNfeConfirmar, formDefinirExpItens, deiTotal, saveDefinirExpItens, formFaturamento, fatCalc, emitirFaturamentoConfirmar, emitirRemessaFuturaPrompt, emitirRemessaFuturaConfirmar, etiquetaExpedicao, etiquetaExpedicaoPrompt, etiquetasUnitariasExp, pedidoEtiquetasPeca, estornarExp, canhotoExp, verCanhoto, abrirScanner, fecharScanner, formConferencia, conferirBip, devolverBip, confToggleDevolver, confSetCaixa, confSetTipo, confNovaCaixa, faturarConferido, despacharConferidoSemNf, formEditarExpItens, saveEditarExpItens, zerarConferencia, zerarCaixaConf, despacharExp, despacharDireto, expToggleDone, renderExpedicoes, expBuscar, renderExpTable, formEmailDoc, formEmailOc, sendEmailDoc,
+  emitirNfe, emitirNfePrompt, emitirNfeConfirmar, formDefinirExpItens, deiTotal, saveDefinirExpItens, formFaturamento, fatCalc, emitirFaturamentoConfirmar, emitirRemessaFuturaPrompt, emitirRemessaFuturaConfirmar, etiquetaExpedicao, etiquetaExpedicaoPrompt, etiquetasUnitariasExp, pedidoEtiquetasPeca, estornarExp, canhotoExp, verCanhoto, abrirScanner, fecharScanner, formConferencia, conferirBip, devolverBip, confToggleDevolver, confSetCaixa, confSetTipo, confNovaCaixa, faturarConferido, despacharConferidoSemNf, formEditarExpItens, saveEditarExpItens, zerarConferencia, zerarCaixaConf, despacharExp, despacharDireto, expToggleDone, expSenhaLiberacao, renderExpedicoes, expBuscar, renderExpTable, formEmailDoc, formEmailOc, sendEmailDoc,
   formCaixas, cxSetCombo, cxSetQtd, cxSetPeso, cxSetTipo, cxAddLinha, cxDelLinha, cxAddBox, cxDelBox, saveCaixas, imprimirEtiquetasCaixas,
   formNfeAvulsa, nfAdd, nfDel, nfProd, nfCalc, nfPedSel, nfRemessaToggle, nfBonifToggle, nfAvulsoToggle, nfFornHint, saveNfeAvulsa, consultarNfe,
   cancelarNfe, cancelarEnvioNfe, reenviarNfe, nfCopiar, nfChaveCopiar, cobrancaDaNotaPrompt, cobrancaDaNota, expCobrancaForm, expCobrancaSalvar, expRastreioForm, expRastreioSalvar, expRastreioCel, devVendaForm, devVendaRascunho, devVendaEmitir, cartaCorrecaoNfe, baixarCartaCorrecao, cartaPdfNaJanela, enviarNfeEmail, enviarNfeEmailConfirmar, excluirNfe, baixarNfeArquivo, previaNfe, nfFiltrar, nfMesFiltrar, nfFaturamentoMeses, nfEhFaturamento, nfPedidosVendaFutura, nfChaveMes, nfMesLabel, sincronizarCfop,

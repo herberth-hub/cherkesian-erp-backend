@@ -29,14 +29,15 @@ export class EmpresaService {
     return { ...r, para: dest };
   }
 
-  async get(empresaId: number): Promise<Empresa> {
-    const empresa = await this.prisma.empresa.findUnique({ where: { id: empresaId } });
+  // O hash da senha de liberação da expedição nunca sai pela API.
+  async get(empresaId: number): Promise<Omit<Empresa, 'senhaLiberaExpedicao'>> {
+    const empresa = await this.prisma.empresa.findUnique({ where: { id: empresaId }, omit: { senhaLiberaExpedicao: true } });
     if (!empresa) throw new NotFoundException('Empresa não encontrada.');
     return empresa;
   }
 
-  update(empresaId: number, dto: UpdateEmpresaDto): Promise<Empresa> {
-    return this.prisma.empresa.update({ where: { id: empresaId }, data: dto });
+  update(empresaId: number, dto: UpdateEmpresaDto): Promise<Omit<Empresa, 'senhaLiberaExpedicao'>> {
+    return this.prisma.empresa.update({ where: { id: empresaId }, data: dto, omit: { senhaLiberaExpedicao: true } });
   }
 
   /**
@@ -46,7 +47,7 @@ export class EmpresaService {
   async prontidaoFiscal(empresaId: number) {
     const empresa = await this.get(empresaId);
     const pendencias: string[] = [];
-    const obrig: Array<[keyof Empresa, string]> = [
+    const obrig: Array<[keyof typeof empresa, string]> = [
       ['cnpj', 'CNPJ'],
       ['inscricaoEstadual', 'Inscrição Estadual'],
       ['logradouro', 'Logradouro'],

@@ -100,6 +100,9 @@ model Empresa {
   pctAtivo  Boolean @default(false) // Modo PCT (Plano de Controle de Teste) ligado
   pctTestes Json?   // registros de teste do PCT: [{id,ts,funcionalidade,status,obs,usuario}]
   sgqManual Json?   // Manual da Qualidade (SGQ): visão/missão/valores/política + cláusulas ISO 9001
+  /// Senha que libera EXPEDIR item de produção SEM OP (hash bcrypt, nunca a senha).
+  /// Cadastrada pelo admin em Expedição › 🔒 Senha de liberação. Nasceu do PV205.
+  senhaLiberaExpedicao String?
   criadoEm  DateTime @default(now())
   usuarios  Usuario[]
   clientes  Cliente[]

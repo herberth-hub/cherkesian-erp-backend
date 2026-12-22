@@ -1,9 +1,11 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
+import * as bcrypt from 'bcryptjs';
 import { Expedicao, Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { garantirItensDaExpedicao, gravarRetrato, logRetrato, mensagemPendencias, residualDoItem, resolverItensDaExpedicao, ItemExpedicao } from './itens-expedicao';
@@ -24,6 +26,10 @@ import { planoCobranca } from '../common/utils/vencimentos.util';
 const bwipjs = require('bwip-js') as { toBuffer: (opts: Record<string, unknown>) => Promise<Buffer> };
 
 type CaixaLinha = { descricao: string; cor?: string | null; tamanho?: string | null; qtd: number };
+
+/** Quem pede a expedição pela tela — e a senha, quando o item não tem OP. */
+export type LiberacaoSemOp = { usuario: string; senha?: string; ip?: string };
+export type PendenciaSemOp = { pedidoItemId: number; codigo: string | null; descricao: string; falta: number };
 
 // Limite de peças por VOLUME MASTER: fardo = 100, caixa = 50.
 export const LIMITE_VOLUME: Record<string, number> = { caixa: 50, fardo: 100 };
@@ -730,8 +736,11 @@ export class ExpedicoesService {
    * (ver expedicao-unica.ts). Se já existe uma aberta, o saldo entra nela; senão
    * nasce uma. O parcial se faz bipando — a NF sai só do bipado.
    */
-  async criarDoPedido(pedidoId: number, empresaId: number): Promise<Expedicao> {
+  async criarDoPedido(pedidoId: number, empresaId: number, liberacao?: LiberacaoSemOp): Promise<Expedicao> {
     await this.pedidoParaExpedir(pedidoId, empresaId);
+    // Quem chama pela tela passa `liberacao` → vale a trava de "sem OP". A rota
+    // da OP (criarDaOp) não passa: ali a peça acabou de sair da produção.
+    if (liberacao) await this.exigirOpOuSenha(pedidoId, empresaId, liberacao);
     const r = await garantirExpedicaoDoPedido(this.prisma, pedidoId);
     if (!r.exp) throw new ConflictException('Pedido já foi totalmente expedido.');
     return r.exp;
@@ -742,13 +751,116 @@ export class ExpedicoesService {
    * ganha (ou atualiza) a expedição ÚNICA com o pedido completo, e o parcial é o
    * que for bipado. Mantida a rota para telas antigas; a seleção só é validada.
    */
-  async criarParcial(pedidoId: number, dto: { itens: Array<{ pedidoItemId: number; quantidade?: number; grade?: Record<string, number> }> }, empresaId: number): Promise<Expedicao> {
+  async criarParcial(pedidoId: number, dto: { itens: Array<{ pedidoItemId: number; quantidade?: number; grade?: Record<string, number> }> }, empresaId: number, liberacao?: LiberacaoSemOp): Promise<Expedicao> {
     const pedido = await this.pedidoParaExpedir(pedidoId, empresaId);
     const ids = new Set(pedido.itens.map((i) => i.id));
     for (const s of dto?.itens ?? []) {
       if (!ids.has(s.pedidoItemId)) throw new BadRequestException(`Item ${s.pedidoItemId} não pertence ao pedido ${pedido.numero}.`);
     }
-    return this.criarDoPedido(pedidoId, empresaId);
+    return this.criarDoPedido(pedidoId, empresaId, liberacao);
+  }
+
+  /**
+   * Itens de PRODUÇÃO com saldo a expedir que não têm OP nem peça pronta.
+   *
+   * Nasceu do PV205 (Santa Rita, 18/12/2026): o "Gerar OP" recusou por falta de
+   * piloto, e 18 s depois o pedido foi expedido direto — 63 jalecos saíram sem
+   * OP, sem baixa de tecido e sem custo de produção. Revenda continua livre.
+   * Cobre o item: OP do pedido (ou do pai/irmãos, no desmembrado) para o
+   * produto, ou peça em estoque livre / reservada para o pedido.
+   */
+  async pendenciasSemOp(pedidoId: number): Promise<PendenciaSemOp[]> {
+    const pedido = await this.prisma.pedido.findUnique({ where: { id: pedidoId }, include: { itens: true } });
+    if (!pedido) return [];
+    const saldo = pedido.itens
+      .map((i) => ({ i, falta: Math.max(0, i.quantidade - (i.quantidadeExpedida ?? 0)) }))
+      .filter((x) => x.falta > 0);
+    if (!saldo.length) return [];
+    const prodIds = [...new Set(saldo.map((x) => x.i.produtoId).filter((x): x is number => x != null))];
+    const prods = prodIds.length
+      ? await this.prisma.produto.findMany({ where: { id: { in: prodIds } }, select: { id: true, codigo: true, tipo: true, componentes: true } })
+      : [];
+    const prodDe = new Map(prods.map((p) => [p.id, p]));
+    // Desmembrado (PV205-1) herda as OPs do pai e dos irmãos.
+    const raiz = pedido.pedidoPaiId ?? pedido.id;
+    const familia = await this.prisma.pedido.findMany({ where: { OR: [{ id: raiz }, { pedidoPaiId: raiz }] }, select: { id: true } });
+    const famIds = [...new Set([pedido.id, ...familia.map((f) => f.id)])];
+    const ops = await this.prisma.oP.findMany({ where: { pedidoId: { in: famIds }, status: { not: 'cancelado' } }, select: { produtoId: true } });
+    const comOp = new Set(ops.map((o) => o.produtoId ?? -1));
+
+    const pend: PendenciaSemOp[] = [];
+    for (const { i, falta } of saldo) {
+      const p = i.produtoId != null ? prodDe.get(i.produtoId) : undefined;
+      if (p?.tipo === 'revenda') continue;
+      const comps = ((p?.componentes as Array<{ produtoId: number }> | null) ?? []).filter((c) => c && c.produtoId);
+      const alvos = comps.length ? comps.map((c) => c.produtoId) : [i.produtoId ?? -1];
+      if (alvos.some((id) => comOp.has(id))) continue;
+      if (i.produtoId != null && !comps.length) {
+        const pecas = await this.prisma.unidadeEstoque.count({
+          where: {
+            empresaId: pedido.empresaId,
+            produtoId: i.produtoId,
+            OR: [
+              { status: 'em_estoque', pedidoId: null },
+              { status: { in: ['em_estoque', 'reservado'] }, pedidoId: { in: famIds } },
+            ],
+          },
+        });
+        if (pecas >= falta) continue;
+      }
+      pend.push({ pedidoItemId: i.id, codigo: p?.codigo ?? null, descricao: i.descricao, falta });
+    }
+    return pend;
+  }
+
+  /** Tentativas erradas por usuário: a senha é curta, então errou 5 vezes, espera 15 min. */
+  private readonly errosSenha = new Map<string, { n: number; ate: number }>();
+
+  private async exigirOpOuSenha(pedidoId: number, empresaId: number, lib: LiberacaoSemOp): Promise<void> {
+    const pend = await this.pendenciasSemOp(pedidoId);
+    if (!pend.length) return;
+    const lista = pend.map((p) => `${p.codigo ?? p.descricao} (${p.falta} pç)`).join(', ');
+    if (!lib.senha) {
+      throw new ConflictException({
+        statusCode: 409,
+        codigo: 'EXPEDICAO_SEM_OP',
+        itens: pend,
+        message: `Sem OP para: ${lista}. Item de produção só vai para a expedição com OP — ou com a senha de liberação.`,
+      });
+    }
+    const chave = `${empresaId}:${lib.usuario}`;
+    const bloq = this.errosSenha.get(chave);
+    if (bloq && bloq.n >= 5 && bloq.ate > Date.now()) {
+      throw new ForbiddenException('Muitas tentativas erradas. Aguarde 15 minutos ou peça ao administrador.');
+    }
+    const emp = await this.prisma.empresa.findUnique({ where: { id: empresaId }, select: { senhaLiberaExpedicao: true } });
+    if (!emp?.senhaLiberaExpedicao) {
+      throw new ForbiddenException('A senha de liberação ainda não foi cadastrada. O administrador cadastra em Expedição › 🔒 Senha de liberação.');
+    }
+    if (!(await bcrypt.compare(String(lib.senha), emp.senhaLiberaExpedicao))) {
+      const n = (bloq && bloq.ate > Date.now() ? bloq.n : 0) + 1;
+      this.errosSenha.set(chave, { n, ate: Date.now() + 15 * 60_000 });
+      await this.prisma.log.create({ data: { usuario: lib.usuario, acao: 'Senha de liberação ERRADA (expedição sem OP)', entidade: 'pedido', entidadeId: String(pedidoId), detalhe: `Tentativa ${n} — itens: ${lista}.`, ip: lib.ip } });
+      throw new ForbiddenException('Senha de liberação incorreta.');
+    }
+    this.errosSenha.delete(chave);
+    await this.prisma.log.create({ data: { usuario: lib.usuario, acao: 'Expedição liberada SEM OP (senha)', entidade: 'pedido', entidadeId: String(pedidoId), detalhe: `Expediu sem OP: ${lista}.`, ip: lib.ip } });
+  }
+
+  /** Senha de liberação já cadastrada? (nunca devolve a senha) */
+  async senhaLiberacaoStatus(empresaId: number) {
+    const emp = await this.prisma.empresa.findUnique({ where: { id: empresaId }, select: { senhaLiberaExpedicao: true } });
+    return { cadastrada: !!emp?.senhaLiberaExpedicao };
+  }
+
+  /** ADMIN: cadastra/troca a senha de liberação. Guarda só o hash. */
+  async definirSenhaLiberacao(empresaId: number, senha: string, usuario: string) {
+    const s = String(senha ?? '').trim();
+    if (s.length < 4 || s.length > 32) throw new BadRequestException('A senha de liberação precisa ter de 4 a 32 caracteres.');
+    await this.prisma.empresa.update({ where: { id: empresaId }, data: { senhaLiberaExpedicao: await bcrypt.hash(s, 10) } });
+    this.errosSenha.clear();
+    await this.prisma.log.create({ data: { usuario, acao: 'Senha de liberação da expedição sem OP cadastrada/trocada', entidade: 'empresa', entidadeId: String(empresaId) } });
+    return { ok: true };
   }
 
   /**

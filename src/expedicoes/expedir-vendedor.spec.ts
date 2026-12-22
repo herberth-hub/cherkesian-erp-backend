@@ -25,18 +25,20 @@ function controller() {
 }
 
 describe('gerar expedição pelo pedido', () => {
+  const REQ = { ip: '127.0.0.1' } as never;
+
   it('vendedor: 403 na total e na parcial, sem tocar no serviço', () => {
     const { ctl, chamadas } = controller();
-    expect(() => ctl.criarDoPedido(50, SABRINA)).toThrow(ForbiddenException);
-    expect(() => ctl.criarParcial(50, { itens: [{ pedidoItemId: 1, quantidade: 1 }] }, SABRINA)).toThrow(ForbiddenException);
+    expect(() => ctl.criarDoPedido(50, undefined, SABRINA, REQ)).toThrow(ForbiddenException);
+    expect(() => ctl.criarParcial(50, { itens: [{ pedidoItemId: 1, quantidade: 1 }] }, SABRINA, REQ)).toThrow(ForbiddenException);
     expect(chamadas).toEqual([]);
   });
 
   it('comercial e expedição continuam gerando', async () => {
     for (const user of [COMERCIAL, EXPEDICAO]) {
       const { ctl, chamadas } = controller();
-      await ctl.criarDoPedido(50, user);
-      await ctl.criarParcial(50, { itens: [] }, user);
+      await ctl.criarDoPedido(50, undefined, user, REQ);
+      await ctl.criarParcial(50, { itens: [] }, user, REQ);
       expect(chamadas).toEqual(['total', 'parcial']);
     }
   });

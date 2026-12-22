@@ -1,4 +1,5 @@
-import { BadRequestException, Body, Controller, ForbiddenException, Get, HttpCode, HttpStatus, Param, ParseIntPipe, Post } from '@nestjs/common';
+import { BadRequestException, Body, Controller, ForbiddenException, Get, HttpCode, HttpStatus, Param, ParseIntPipe, Post, Put, Req } from '@nestjs/common';
+import { Request } from 'express';
 import { ExpedicoesService } from './expedicoes.service';
 import { CreateExpedicaoDto } from './dto/create-expedicao.dto';
 import { CreateExpedicaoAvulsaDto, MOTIVOS_AVULSA } from './dto/create-expedicao-avulsa.dto';
@@ -55,9 +56,15 @@ export class ExpedicoesController {
   @Areas('vendas', 'expedicao')
   @Post('do-pedido/:pedidoId')
   @HttpCode(HttpStatus.CREATED)
-  criarDoPedido(@Param('pedidoId', ParseIntPipe) pedidoId: number, @CurrentUser() user: AuthUser) {
+  criarDoPedido(
+    @Param('pedidoId', ParseIntPipe) pedidoId: number,
+    @Body() body: { senhaLiberacao?: string } | undefined,
+    @CurrentUser() user: AuthUser,
+    @Req() req: Request,
+  ) {
     negarAoVendedor(user, 'gerar expedição');
-    return this.expedicoesService.criarDoPedido(pedidoId, user.empresaId);
+    // Item de PRODUÇÃO sem OP só expede com a senha de liberação (desde 22/12/2026).
+    return this.expedicoesService.criarDoPedido(pedidoId, user.empresaId, { usuario: user.usuario, senha: body?.senhaLiberacao, ip: req.ip });
   }
 
   @Areas('vendas', 'expedicao')
@@ -65,11 +72,25 @@ export class ExpedicoesController {
   @HttpCode(HttpStatus.CREATED)
   criarParcial(
     @Param('pedidoId', ParseIntPipe) pedidoId: number,
-    @Body() dto: { itens: Array<{ pedidoItemId: number; quantidade?: number; grade?: Record<string, number> }> },
+    @Body() dto: { itens: Array<{ pedidoItemId: number; quantidade?: number; grade?: Record<string, number> }>; senhaLiberacao?: string },
     @CurrentUser() user: AuthUser,
+    @Req() req: Request,
   ) {
     negarAoVendedor(user, 'gerar expedição');
-    return this.expedicoesService.criarParcial(pedidoId, dto, user.empresaId);
+    return this.expedicoesService.criarParcial(pedidoId, dto, user.empresaId, { usuario: user.usuario, senha: dto?.senhaLiberacao, ip: req.ip });
+  }
+
+  /** A senha de liberação (expedir item de produção sem OP) já foi cadastrada? */
+  @Get('senha-liberacao')
+  senhaLiberacao(@CurrentUser() user: AuthUser) {
+    return this.expedicoesService.senhaLiberacaoStatus(user.empresaId);
+  }
+
+  /** ADMIN: cadastra/troca a senha de liberação. O banco guarda só o hash. */
+  @Put('senha-liberacao')
+  definirSenhaLiberacao(@Body('senha') senha: string, @CurrentUser() user: AuthUser) {
+    if (user.acesso !== 'total') throw new ForbiddenException('Só o administrador cadastra a senha de liberação.');
+    return this.expedicoesService.definirSenhaLiberacao(user.empresaId, senha, user.usuario);
   }
 
   /**
