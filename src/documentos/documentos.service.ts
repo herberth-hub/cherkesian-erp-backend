@@ -80,6 +80,9 @@ const TIPOS: Record<string, { titulo: string; prefixo: string; area: Area | Area
   piloto_ficha: { titulo: 'Ficha Técnica · Peça Piloto', prefixo: 'FTP', area: ['producao', 'vendas'] },
   // Demonstrativo de cobrança do cliente (títulos em aberto) — referenciaId = clienteId.
   cobranca: { titulo: 'Demonstrativo de Cobrança', prefixo: 'COB', area: 'receber' },
+  // Recibo/extrato dos títulos SELECIONADOS do cliente: o que ele já pagou e o
+  // que ainda está em aberto — referenciaId = clienteId, ids = os títulos.
+  recibo_cliente: { titulo: 'Recibo e Extrato de Títulos', prefixo: 'RCB', area: 'receber' },
 };
 
 /**
@@ -467,6 +470,8 @@ export class DocumentosService {
         return this.pdfFichaProducao(referenciaId, empresaId, numero);
       case 'cobranca':
         return this.pdfCobranca(referenciaId, empresaId, numero, DocumentosService.idsDoFiltro(filtro));
+      case 'recibo_cliente':
+        return this.pdfReciboCliente(referenciaId, empresaId, numero, DocumentosService.idsDoFiltro(filtro));
       case 'etiqueta':
         return this.pdfEtiqueta(referenciaId, empresaId, numero);
       case 'piloto':
@@ -3007,6 +3012,150 @@ export class DocumentosService {
       secao(doc, 'Pagamento');
       textoBloco(doc, linhaPix);
     }
+
+    rodapeGrupo(doc);
+    return doc;
+  }
+
+  /**
+   * Recibo e extrato dos títulos SELECIONADOS do cliente. É o papel que o
+   * financeiro manda para o cliente fechar a conta: o que ele já pagou (com o
+   * dia em que o dinheiro entrou) e o que ainda consta em aberto.
+   *
+   * Título pago em parte aparece nos dois blocos: nos pagos pelo que entrou,
+   * nos abertos pelo saldo. A declaração de recebimento cobre SÓ o que entrou —
+   * o recibo não dá quitação do que ainda está em aberto.
+   */
+  private async pdfReciboCliente(clienteId: number, empresaId: number, numero: string, ids: number[] = []): Promise<Pdf> {
+    const cliente = await this.prisma.cliente.findUnique({ where: { id: clienteId } });
+    if (!cliente || cliente.empresaId !== empresaId) {
+      throw new NotFoundException(`Cliente ${clienteId} não encontrado.`);
+    }
+    if (!ids.length) throw new BadRequestException('Selecione os títulos que vão no recibo.');
+    const titulos = await this.prisma.contaReceber.findMany({
+      where: { empresaId, clienteId, id: { in: ids } },
+      orderBy: { vencimento: 'asc' },
+      include: { filial: { select: { nome: true, cnpj: true } } },
+    });
+    const fora = ids.filter((id) => !titulos.some((t) => t.id === id));
+    if (fora.length) {
+      throw new BadRequestException(`Título(s) ${fora.join(', ')} não pertencem a ${cliente.nome}.`);
+    }
+    const nfIds = [...new Set(titulos.map((t) => t.notaFiscalId).filter((x): x is number => x != null))];
+    const nfs = nfIds.length
+      ? await this.prisma.notaFiscal.findMany({ where: { id: { in: nfIds } }, select: { id: true, numero: true } })
+      : [];
+    const nfMap = new Map(nfs.map((n) => [n.id, n.numero]));
+    const nfDe = (t: { notaFiscalId: number | null; documento: string | null }) =>
+      (t.notaFiscalId ? nfMap.get(t.notaFiscalId) : null) ?? t.documento ?? '—';
+
+    const pagos = titulos.filter((t) => Number(t.pago) > 0.005);
+    const abertos = titulos.filter((t) => Number(t.valor) - Number(t.pago) > 0.005);
+
+    const doc = novoDocumento('Recibo e Extrato de Títulos', numero);
+    // Quem recebeu: a empresa dos títulos, quando todos são da mesma. Título sem
+    // empresa (importado) não ganha uma inventada — o bloco simplesmente não sai.
+    const filiais = [...new Map(titulos.filter((t) => t.filial).map((t) => [t.filial!.nome, t.filial!])).values()];
+    if (filiais.length === 1) {
+      secao(doc, 'Recebedor');
+      camposDuplos(doc, [
+        ['Empresa', filiais[0].nome],
+        ['CNPJ', formatarCnpj(filiais[0].cnpj)],
+      ]);
+    }
+    secao(doc, 'Cliente');
+    camposDuplos(doc, [
+      ['Razão social / nome', cliente.nome],
+      ['CNPJ/CPF', formatarCnpj(cliente.cnpjCpf)],
+      ['Cidade/UF', cliente.cidadeUf ?? '—'],
+      ['Contato', cliente.contato ?? cliente.telefone ?? '—'],
+    ]);
+
+    // ---- Já pagos ----
+    const comJuros = pagos.some((t) => Number(t.juros) > 0.005);
+    let totalRecebido = 0;
+    const linhasPagos = pagos.map((t) => {
+      const recebido = Number(t.pago) + Number(t.juros);
+      totalRecebido += recebido;
+      const base = [nfDe(t), dataBR(t.vencimento), money(t.valor), t.pagoEm ? dataBR(t.pagoEm) : '—'];
+      return comJuros ? [...base, money(t.juros), money(recebido)] : [...base, money(recebido)];
+    });
+    secao(doc, 'Títulos pagos', 28 + Math.max(1, pagos.length) * 22);
+    if (linhasPagos.length) {
+      tabela(
+        doc,
+        comJuros
+          ? [
+              { titulo: 'NF / Doc.', largura: 90 },
+              { titulo: 'Vencimento', largura: 75 },
+              { titulo: 'Valor', largura: 80, alinhamento: 'right' },
+              { titulo: 'Pago em', largura: 75 },
+              { titulo: 'Juros/multa', largura: 70, alinhamento: 'right' },
+              { titulo: 'Recebido', largura: 105, alinhamento: 'right' },
+            ]
+          : [
+              { titulo: 'NF / Doc.', largura: 110 },
+              { titulo: 'Vencimento', largura: 95 },
+              { titulo: 'Valor', largura: 95, alinhamento: 'right' },
+              { titulo: 'Pago em', largura: 95 },
+              { titulo: 'Recebido', largura: 100, alinhamento: 'right' },
+            ],
+        linhasPagos,
+      );
+      totalDestaque(doc, 'Total recebido', money(totalRecebido));
+    } else {
+      textoBloco(doc, 'Nenhum dos títulos selecionados tem pagamento registrado.');
+    }
+
+    // ---- Em aberto ----
+    const hoje0 = new Date();
+    hoje0.setHours(0, 0, 0, 0);
+    let totalAberto = 0;
+    let totalVencido = 0;
+    const linhasAbertos = abertos.map((t) => {
+      const saldo = Number(t.valor) - Number(t.pago);
+      totalAberto += saldo;
+      const vencido = new Date(t.vencimento).getTime() < hoje0.getTime();
+      if (vencido) totalVencido += saldo;
+      return [nfDe(t), dataBR(t.vencimento) + (vencido ? ' (vencido)' : ''), money(t.valor), money(t.pago), money(saldo)];
+    });
+    secao(doc, 'Títulos em aberto', 28 + Math.max(1, abertos.length) * 22);
+    if (linhasAbertos.length) {
+      tabela(
+        doc,
+        [
+          { titulo: 'NF / Doc.', largura: 110 },
+          { titulo: 'Vencimento', largura: 130 },
+          { titulo: 'Valor', largura: 95, alinhamento: 'right' },
+          { titulo: 'Recebido', largura: 90, alinhamento: 'right' },
+          { titulo: 'Saldo', largura: 70, alinhamento: 'right' },
+        ],
+        linhasAbertos,
+      );
+      totalDestaque(doc, 'Total em aberto', money(totalAberto));
+      if (totalVencido > 0) totalDestaque(doc, 'Total vencido', money(totalVencido));
+    } else {
+      textoBloco(doc, 'Nenhum título em aberto entre os selecionados.');
+    }
+
+    if (pagos.length) {
+      secao(doc, 'Declaração');
+      textoBloco(
+        doc,
+        `Declaramos ter recebido de ${cliente.nome} (${formatarCnpj(cliente.cnpjCpf)}) a importância de ` +
+          `${money(totalRecebido)}, referente aos títulos relacionados em "Títulos pagos", dando quitação dos valores ali recebidos.` +
+          (abertos.length ? ' Os títulos relacionados em "Títulos em aberto" continuam devidos.' : ''),
+      );
+    }
+    if (abertos.length) {
+      const filialId = abertos.find((t) => t.filialId)?.filialId ?? null;
+      const linhaPix = await this.linhaPagamento(empresaId, filialId);
+      if (linhaPix) {
+        secao(doc, 'Pagamento do saldo em aberto');
+        textoBloco(doc, linhaPix);
+      }
+    }
+    if (pagos.length) assinaturas(doc, filiais.length === 1 ? filiais[0].nome + ' — Financeiro' : 'GRUPO CHERKESIAN — Financeiro', 'Data: ____/____/________');
 
     rodapeGrupo(doc);
     return doc;

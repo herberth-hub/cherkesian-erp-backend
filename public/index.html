@@ -7500,7 +7500,7 @@ function receberFiltrar(){
   window.__RECSEL = new Set(); // reseta seleção ao refiltar
   const bulkBar = `<div id="receber_bulk" style="display:none;justify-content:space-between;align-items:center;gap:10px;background:#eef6ee;border:1px solid #bfe0c4;border-radius:8px;padding:8px 12px;margin-bottom:10px;flex-wrap:wrap">
     <div><b id="receber_seln">0</b> selecionado(s) — <span id="receber_selv">R$ 0,00</span></div>
-    <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn-sm" onclick="APP.receberToggleAll(false)">Limpar seleção</button><button class="btn-sm" style="background:#3a8f4f;color:#fff;border-color:#3a8f4f" onclick="APP.receberReceberSel()">✓ Receber selecionados</button><button class="btn-sm" style="background:#1F4E79;color:#fff;border-color:#1F4E79" title="Registra os títulos no banco (boleto) e gera o arquivo .REM para subir no internet banking" onclick="APP.bancosRemessaSel()">📤 Gerar remessa (boleto)</button><button class="btn-sm" style="background:#c14a34;color:#fff;border-color:#c14a34" onclick="APP.receberExcluirSel()">🗑 Excluir selecionados</button></div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn-sm" onclick="APP.receberToggleAll(false)">Limpar seleção</button><button class="btn-sm" style="background:#3a8f4f;color:#fff;border-color:#3a8f4f" onclick="APP.receberReceberSel()">✓ Receber selecionados</button><button class="btn-sm" style="background:#8a6a00;color:#fff;border-color:#8a6a00" title="PDF para mandar ao cliente: o que ele já pagou (com a data) e o que ainda está em aberto, dos títulos selecionados" onclick="APP.receberReciboSel()">🧾 Recibo / extrato</button><button class="btn-sm" style="background:#1F4E79;color:#fff;border-color:#1F4E79" title="Registra os títulos no banco (boleto) e gera o arquivo .REM para subir no internet banking" onclick="APP.bancosRemessaSel()">📤 Gerar remessa (boleto)</button><button class="btn-sm" style="background:#c14a34;color:#fff;border-color:#c14a34" onclick="APP.receberExcluirSel()">🗑 Excluir selecionados</button></div>
   </div>`;
   window.__RCBOL = window.__RCBOL || {};
   setTimeout(()=>bancosCarregarBoletos(fil.map(t=>t.id)), 0);
@@ -7657,6 +7657,14 @@ async function receberExcluirSel(){
   if(!(await uiConfirm({tipo:'danger', titulo:'Excluir '+ids.length+' título(s) a receber?', ok:'Excluir '+ids.length, cancel:'Cancelar', msg:'Esta ação apaga os títulos selecionados e não pode ser desfeita.'}))) return;
   try{ const r=await api('/financeiro/receber/excluir-lote',{method:'POST',body:{ids}}); toast((r.removidos||ids.length)+' título(s) excluído(s).','ok'); loadRoute(); }
   catch(e){ toast(e.message||'Falha ao excluir.','err'); }
+}
+/** Recibo/extrato dos títulos selecionados: pagos + em aberto. Um cliente por recibo. */
+function receberReciboSel(){
+  const chks=[...document.querySelectorAll('.rc_chk')].filter(c=>c.checked);
+  if(!chks.length){ toast('Selecione ao menos um título.','err'); return; }
+  const clientes=[...new Set(chks.map(c=>Number(c.getAttribute('data-cliente'))))];
+  if(clientes.length>1){ toast('O recibo é de um cliente só — os títulos selecionados são de '+clientes.length+' clientes.','err'); return; }
+  gerarDoc('recibo_cliente', clientes[0], chks.map(c=>Number(c.value)));
 }
 async function receberReceberSel(){
   const chks=[...document.querySelectorAll('.rc_chk')].filter(c=>c.checked);
@@ -16226,7 +16234,7 @@ function atalhosHtml(){
 }
 
 // ---------- Documentos (PDF em papel timbrado) ----------
-const DOC_NOMES = { cotacao_frete:'Cotação de Frete', politica_expedicao:'Política de Expedição', pedido:'Pedido', pedido_relatorio:'Relatório do Pedido', proposta:'Proposta', op:'Ordem de Produção', op_pedido:'Ordem de Produção do Pedido', romaneio:'Ordem de Serviço · Romaneio', declaracao_conteudo:'Declaração de Conteúdo', ficha_tecnica:'Ficha Técnica · Cliente', ficha_producao:'Ficha de Produção', plano_corte:'Plano de Corte', etiqueta:'Etiqueta', medidas:'Ficha de Medidas', piloto:'Ficha de Peça Piloto', piloto_ficha:'Ficha Técnica · Piloto', cobranca:'Demonstrativo de Cobrança', nota_entrada:'Entrada de Mercadoria' };
+const DOC_NOMES = { cotacao_frete:'Cotação de Frete', politica_expedicao:'Política de Expedição', pedido:'Pedido', pedido_relatorio:'Relatório do Pedido', proposta:'Proposta', op:'Ordem de Produção', op_pedido:'Ordem de Produção do Pedido', romaneio:'Ordem de Serviço · Romaneio', declaracao_conteudo:'Declaração de Conteúdo', ficha_tecnica:'Ficha Técnica · Cliente', ficha_producao:'Ficha de Produção', plano_corte:'Plano de Corte', etiqueta:'Etiqueta', medidas:'Ficha de Medidas', piloto:'Ficha de Peça Piloto', piloto_ficha:'Ficha Técnica · Piloto', cobranca:'Demonstrativo de Cobrança', recibo_cliente:'Recibo e Extrato de Títulos', nota_entrada:'Entrada de Mercadoria' };
 const TIPOCONTA = { corrente:'Conta corrente', poupanca:'Poupança', pagamentos:'Conta pagamentos' };
 // ----- Ordem de Serviço (OS) para oficina: recorte por produto/tamanho -----
 async function formOS(pedidoId){
@@ -20790,7 +20798,7 @@ window.APP = { eqCodigo, eqConfigurar, eqSalvarToken, eqSalvarChaveVoz, eqSalvar
   renderPedidos, pedMontar, pedLimparFiltros, pedToggleView, pedToggleFeitos, pedEncerrado, formPedido, pedidoCopiar, pedPrefillCliente, pedCliPick, pedCliDD, pedCliDDHide, pedCliDDPick, calcVenc, pedComis, pedOcSel, pedOcDel, pedOcAbrir, pedEntregaToggle, pedEntregaCep, pedEntregaPadraoIdent, pedEntregaLimpar, pedEntregaSalvarPadrao, addItem, rmItem, itemGradeInp, itemSync, itemCor, itemCorPick, itemProd, itemDD, itemDDHide, itemDDPick, itemQty, savePedido, aprovarPedido, pedAcoesMenu, pedAcoesRun, pedAcoesFechar, pedObs, pedObsSalvar, pedidoExpedir, retificarPedido, pedBonificar, pedParciais, pedResidual, imprimirResidual, formExpParcial, saveExpParcial, expUsarEstoque, expUsarResidual, expZerar, expListaSeparacao, pedidoRomaneioSeparacao, excluirPedido, cancelarPedido, pedToggleAll, pedSelInfo, pedCancelarSel, pedExcluirSel, pedBaixarSel, pedEmailSel, gerarOp, avisoSemReceita, avisoProntaEntrega, prodFiltrar, prodView, prodGrupo, prodGaleria, prodTabela, prodMargem, prodMargemSelo, prodFotoBox, prodFotosObservar, prodPainel, prodPainelFechar, prodMais, prodDuplicar, menuFlutuante, corHex,
   pcorAbrir, pcorAdicionar, pcorRemover, pcorMockupSel, pcorMockupDel, mockupIA, miaFiltrar, miaProd, miaRefs, miaRefDel, miaGerar, miaSalvar, miaBaixar, itemOutraCor, pedTotais, pedPendencias,
   prodAba, prodMargemLive,
-  formReceber, saveReceber, formPagar, savePagar, baixar, baixaTotal, confirmBaixar, copiarPix, copiarPixForn, pagarFiltrar, pagarPreset, pagarEmp, pagarSelCount, pagarToggleAll, pagarExcluirSel, pagarPagarSel, receberFiltrar, receberPreset, receberEmp, receberSelCount, receberToggleAll, receberExcluirSel, receberReceberSel, imprimirCobranca, viewCobranca, cobrancaToggleAll, cobrancaSalvarConfig, cobrancaPreview, cobrancaEnviarSel, cobrancaEnviar, formRecorrentes, saveRecorrente, recorToggle, recorDel,
+  formReceber, saveReceber, formPagar, savePagar, baixar, baixaTotal, confirmBaixar, copiarPix, copiarPixForn, pagarFiltrar, pagarPreset, pagarEmp, pagarSelCount, pagarToggleAll, pagarExcluirSel, pagarPagarSel, receberFiltrar, receberPreset, receberEmp, receberSelCount, receberToggleAll, receberExcluirSel, receberReceberSel, imprimirCobranca, receberReciboSel, viewCobranca, cobrancaToggleAll, cobrancaSalvarConfig, cobrancaPreview, cobrancaEnviarSel, cobrancaEnviar, formRecorrentes, saveRecorrente, recorToggle, recorDel,
   formReceberEdit, saveReceberEdit, rcParcGerar, rcParcSync, rcParcDel, parcelarReceber, formPagarEdit, savePagarEdit, delRec, pgParcGerar, pgParcGerarNovo, pgParcSync, pgParcDel, parcelarPagar, verBoleto,
   tecAdRender, tecAdAdd, tecAdDel, tecAdSet, tecAdTam, tecAdTamToggle, tecAdDD, tecAdDDHide, tecAdPick,
   encRender, encAdd, encDel, encSet,
