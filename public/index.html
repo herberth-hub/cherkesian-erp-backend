@@ -5257,13 +5257,16 @@ function recFechamentoCusto(custoMat, custoAplic, nPend, aplicSemPreco){
    *
    * O rateio divide a despesa igual entre todas as peças — a calça de R$ 150 e
    * a faixa de cabeça de R$ 13,50 recebem o mesmo valor, o que encarece a
-   * simples e barateia a complexa. A % sobre o preço acompanha o tamanho da
-   * peça, que é como se pensa isso no dia a dia ("minha fábrica come 15% do que
-   * eu vendo"). Nenhum dos dois é certo sozinho, então a tela mostra os dois:
-   * o escolhido manda na conta, o outro fica ao lado como referência.
+   * simples e barateia a complexa. A % acompanha o tamanho da peça.
+   * Desde 22/12/2026 (decisão do Herberth) a % incide sobre o CUSTO DIRETO
+   * (material + aplicações + facção), não sobre o preço de venda: assim o
+   * custo industrial não sobe só porque o preço subiu. Nenhum dos dois é certo
+   * sozinho, então a tela mostra os dois: o escolhido manda na conta, o outro
+   * fica ao lado como referência.
    */
   const pctManual=(R.indPct!==undefined)?R.indPct:((ind&&ind.percentualManual!=null)?Number(ind.percentualManual):null);
-  const indPorPeca = (pctManual!=null) ? (precoTab*pctManual/100) : sugerido;
+  const custoDireto = custoMat + custoAplic + faccao;
+  const indPorPeca = (pctManual!=null) ? (custoDireto*pctManual/100) : sugerido;
   const producao = custoMat + custoAplic + faccao + (indPorPeca||0);
 
   const fil=(R.aliquotas||[]).find(f=>f.id===R.filialSel)||(R.aliquotas||[])[0]||null;
@@ -5304,7 +5307,7 @@ function recFechamentoCusto(custoMat, custoAplic, nPend, aplicSemPreco){
         <label style="font-size:10.5px;margin-left:4px;cursor:pointer" title="Usar uma % sua em vez do rateio calculado">
           <input type="checkbox" ${pctManual!=null?'checked':''} onchange="APP.recIndPctLigar(this.checked)" style="vertical-align:-1px"> minha %</label>
         ${pctManual!=null?`<input class="inp" type="number" step="0.5" min="0" max="100" onwheel="this.blur()" value="${esc(String(pctManual))}" onchange="APP.recIndPct(this.value)" style="width:62px;text-align:right;padding:2px 5px;font-size:11px">%
-          <span class="muted" style="font-size:10.5px">sobre ${money(precoTab)}</span>`:''}
+          <span class="muted" style="font-size:10.5px">sobre o custo direto ${money(custoDireto)}</span>`:''}
         <a href="javascript:void(0)" onclick="APP.recIndustrialDetalhe()" style="font-size:10.5px;color:#8a6d1b;margin-left:4px">(${R.verIndustrial?'esconder':'ver composição'})</a></span>
       <span style="font-size:12.5px;font-weight:600;white-space:nowrap">${indPorPeca==null?'—':money(indPorPeca)}</span>
     </div>
@@ -5371,7 +5374,7 @@ async function recIndPctSalvar(pct){
     await api('/produtos/custo-industrial',{method:'PATCH',body:{percentual:pct},silent:true});
     if(R.industrial) R.industrial.percentualManual=pct;
     R.indPct=undefined; // volta a ler do servidor, que agora e a fonte
-    toast(pct==null?'Voltou a usar o rateio calculado.':'Custo industrial: '+String(pct).replace('.',',')+'% do preço.','ok');
+    toast(pct==null?'Voltou a usar o rateio calculado.':'Custo industrial: '+String(pct).replace('.',',')+'% do custo direto.','ok');
     renderReceita(R);
   }catch(e){ toast(e.message,'err'); R.indPct=undefined; renderReceita(R); }
 }
