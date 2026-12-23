@@ -657,7 +657,12 @@ export class DocumentosService {
       // sem ela, o padrão de 15 dias. Antes era fixo e contradizia a observação.
       ['Validade da proposta', tipo === 'proposta' ? `${/VALIDADE DA PROPOSTA:\s*(\d+)\s*DIAS/i.exec(pedido.obsComercial ?? '')?.[1] ?? 15} dias` : '—'],
     ]);
-    if (tipo === 'proposta') {
+    // Aviso de peça-piloto: vale para modelo NOVO. Quando o cliente já aprovou o
+    // modelo (recompra, pedido emergencial de peça conhecida), a frase atrasaria a
+    // produção à toa — escrever "modelo aprovado" na observação (interna ou
+    // comercial) tira o aviso da proposta.
+    const modeloAprovado = /modelo\s+(j[áa]\s+)?aprovado/i.test(`${pedido.obs ?? ''}\n${pedido.obsComercial ?? ''}`);
+    if (tipo === 'proposta' && !modeloAprovado) {
       textoBloco(doc, 'Peça desenvolvida pela primeira vez: produção liberada após aprovação da peça-piloto.');
     }
 
