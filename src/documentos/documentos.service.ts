@@ -2897,12 +2897,17 @@ export class DocumentosService {
         ],
         bom.map((b) => [
           b.material?.codigo ?? '—',
-          b.material?.descricao ?? (b.familia ? b.familia + ' (família — cor do pedido)' : '—'),
+          (b.parte ? b.parte + ' · ' : '') + (b.material?.descricao ?? (b.familia ? b.familia + ' (família — cor do pedido)' : '—')),
           b.unidade,
           b.quantidade.toFixed(4),
         ]),
       );
+      this.consumoPorTamanhoNaFicha(doc, produto.grade, bom);
     }
+
+    // Encaixe do Audaces: largura, tamanhos e aproveitamento — o corte precisa
+    // ver isto na ficha que fica na fábrica, não só na OP.
+    this.secaoEncaixe(doc, produto.encaixes);
 
     if (produto.fotoModelagem) {
       secao(doc, 'Modelagem (Audaces)');
@@ -3003,6 +3008,50 @@ export class DocumentosService {
   }
 
   /** Colunas de tamanho da tabela: a grade do produto, ou a união das chaves das medidas. */
+  /**
+   * CONSUMO POR TAMANHO na ficha de produção. A tabela de materiais mostra a
+   * quantidade-base (a do M); quem corta precisa da quantidade de CADA tamanho,
+   * que é o que a OP usa. Tamanhos nas linhas, materiais nas colunas (no máximo
+   * 4 por tabela, para os números caberem). Só entra material com consumo por
+   * tamanho cadastrado — os demais são iguais em toda a grade.
+   */
+  private consumoPorTamanhoNaFicha(
+    doc: Pdf,
+    grade: string | null,
+    bom: Array<{ parte?: string | null; unidade: string; quantidade: unknown; porTamanho: unknown; material?: { codigo: string } | null }>,
+  ): void {
+    const comTam = bom.filter((b) => b.porTamanho && typeof b.porTamanho === 'object' && Object.keys(b.porTamanho as object).length);
+    if (!comTam.length) return;
+    let tamanhos = this.tamanhosDaFicha(grade, []);
+    const chaves = new Set(comTam.flatMap((b) => Object.keys(b.porTamanho as object)));
+    tamanhos = tamanhos.filter((t) => chaves.has(t));
+    if (!tamanhos.length) tamanhos = [...chaves];
+    const fmt = (v: number, un: string) => (un === 'un' ? String(Math.round(v)) : v.toFixed(3).replace('.', ','));
+    for (let i = 0; i < comTam.length; i += 4) {
+      const grupo = comTam.slice(i, i + 4);
+      const larg = Math.floor(435 / grupo.length);
+      secao(doc, i ? 'Consumo por tamanho (cont.)' : 'Consumo por tamanho', 28 + tamanhos.length * 22);
+      tabela(
+        doc,
+        [
+          { titulo: 'Tamanho', largura: 60 },
+          ...grupo.map((b) => ({
+            titulo: `${b.parte ? b.parte + ' · ' : ''}${b.material?.codigo ?? '—'} (${b.unidade})`,
+            largura: larg,
+            alinhamento: 'right' as const,
+          })),
+        ],
+        tamanhos.map((t) => [
+          t,
+          ...grupo.map((b) => {
+            const pt = b.porTamanho as Record<string, number>;
+            return fmt(Number(pt[t] ?? b.quantidade), b.unidade);
+          }),
+        ]),
+      );
+    }
+  }
+
   private tamanhosDaFicha(grade: string | null, medidas: Array<{ valores: unknown }>): string[] {
     if (grade?.trim()) {
       const cols = this.expandirGrade(grade);
