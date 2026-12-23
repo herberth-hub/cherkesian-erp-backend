@@ -7658,13 +7658,24 @@ async function receberExcluirSel(){
   try{ const r=await api('/financeiro/receber/excluir-lote',{method:'POST',body:{ids}}); toast((r.removidos||ids.length)+' título(s) excluído(s).','ok'); loadRoute(); }
   catch(e){ toast(e.message||'Falha ao excluir.','err'); }
 }
-/** Recibo/extrato dos títulos selecionados: pagos + em aberto. Um cliente por recibo. */
+/**
+ * Recibo/extrato dos títulos selecionados: pagos + em aberto. Um cliente por
+ * recibo — mas unidades do MESMO CNPJ raiz (matriz 0001 + filial 0042, em
+ * cadastros separados) entram juntas, porque o cliente acerta tudo num papel só.
+ */
 function receberReciboSel(){
   const chks=[...document.querySelectorAll('.rc_chk')].filter(c=>c.checked);
   if(!chks.length){ toast('Selecione ao menos um título.','err'); return; }
   const clientes=[...new Set(chks.map(c=>Number(c.getAttribute('data-cliente'))))];
-  if(clientes.length>1){ toast('O recibo é de um cliente só — os títulos selecionados são de '+clientes.length+' clientes.','err'); return; }
-  gerarDoc('recibo_cliente', clientes[0], chks.map(c=>Number(c.value)));
+  if(clientes.length>1){
+    const raiz=id=>{ const d=String((window.__RECCNPJ||{})[id]||'').replace(/\D/g,''); return d.length===14?d.slice(0,8):null; };
+    const raizes=new Set(clientes.map(raiz));
+    if(raizes.size!==1 || raizes.has(null)){ toast('O recibo é de um cliente só — os títulos selecionados são de '+clientes.length+' clientes diferentes.','err'); return; }
+  }
+  // Referência = o cadastro com mais títulos na seleção (a matriz, em geral).
+  const cont={}; chks.forEach(c=>{ const k=c.getAttribute('data-cliente'); cont[k]=(cont[k]||0)+1; });
+  const ref=Number(Object.keys(cont).sort((a,b)=>cont[b]-cont[a])[0]);
+  gerarDoc('recibo_cliente', ref, chks.map(c=>Number(c.value)));
 }
 async function receberReceberSel(){
   const chks=[...document.querySelectorAll('.rc_chk')].filter(c=>c.checked);

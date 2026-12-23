@@ -3025,6 +3025,12 @@ export class DocumentosService {
    * Título pago em parte aparece nos dois blocos: nos pagos pelo que entrou,
    * nos abertos pelo saldo. A declaração de recebimento cobre SÓ o que entrou —
    * o recibo não dá quitação do que ainda está em aberto.
+   *
+   * Unidades do mesmo cliente: a GR tem a matriz (0001) e a filial de Contagem
+   * (0042) em cadastros separados, e o cliente acerta tudo num papel só. Entram
+   * no mesmo recibo os títulos de cadastros com a MESMA raiz de CNPJ (8
+   * primeiros dígitos); cada NF leva a unidade entre parênteses. Raiz
+   * diferente, ou cadastro sem CNPJ, continua recusado.
    */
   private async pdfReciboCliente(clienteId: number, empresaId: number, numero: string, ids: number[] = []): Promise<Pdf> {
     const cliente = await this.prisma.cliente.findUnique({ where: { id: clienteId } });
@@ -3033,21 +3039,44 @@ export class DocumentosService {
     }
     if (!ids.length) throw new BadRequestException('Selecione os títulos que vão no recibo.');
     const titulos = await this.prisma.contaReceber.findMany({
-      where: { empresaId, clienteId, id: { in: ids } },
+      where: { empresaId, id: { in: ids } },
       orderBy: { vencimento: 'asc' },
       include: { filial: { select: { nome: true, cnpj: true } } },
     });
     const fora = ids.filter((id) => !titulos.some((t) => t.id === id));
-    if (fora.length) {
-      throw new BadRequestException(`Título(s) ${fora.join(', ')} não pertencem a ${cliente.nome}.`);
+    if (fora.length) throw new NotFoundException(`Título(s) ${fora.join(', ')} não encontrado(s).`);
+
+    const digitos = (v?: string | null) => String(v ?? '').replace(/\D/g, '');
+    const raizDe = (v?: string | null) => (digitos(v).length === 14 ? digitos(v).slice(0, 8) : null);
+    const raiz = raizDe(cliente.cnpjCpf);
+    const outrosIds = [...new Set(titulos.map((t) => t.clienteId).filter((id) => id !== clienteId))];
+    const outros = outrosIds.length
+      ? await this.prisma.cliente.findMany({ where: { id: { in: outrosIds }, empresaId } })
+      : [];
+    const unidades = new Map<number, NonNullable<typeof cliente>>([[cliente.id, cliente], ...outros.map((c) => [c.id, c] as [number, typeof c])]);
+    const alheios = titulos.filter((t) => {
+      const c = unidades.get(t.clienteId);
+      return !c || (t.clienteId !== clienteId && (!raiz || raizDe(c.cnpjCpf) !== raiz));
+    });
+    if (alheios.length) {
+      throw new BadRequestException(
+        `Título(s) ${alheios.map((t) => t.id).join(', ')} não são de ${cliente.nome} (nem de outra unidade com o mesmo CNPJ raiz).`,
+      );
     }
+    const usados = [...new Set(titulos.map((t) => t.clienteId))].map((id) => unidades.get(id)!);
+    const variasUnidades = usados.length > 1;
+    // "0042" = a ordem do CNPJ (o trecho depois da barra), que distingue a unidade.
+    const ordemDe = (c: { cnpjCpf: string | null }) => digitos(c.cnpjCpf).slice(8, 12);
+
     const nfIds = [...new Set(titulos.map((t) => t.notaFiscalId).filter((x): x is number => x != null))];
     const nfs = nfIds.length
       ? await this.prisma.notaFiscal.findMany({ where: { id: { in: nfIds } }, select: { id: true, numero: true } })
       : [];
     const nfMap = new Map(nfs.map((n) => [n.id, n.numero]));
-    const nfDe = (t: { notaFiscalId: number | null; documento: string | null }) =>
-      (t.notaFiscalId ? nfMap.get(t.notaFiscalId) : null) ?? t.documento ?? '—';
+    const nfDe = (t: { notaFiscalId: number | null; documento: string | null; clienteId: number }) => {
+      const nf = (t.notaFiscalId ? nfMap.get(t.notaFiscalId) : null) ?? t.documento ?? '—';
+      return variasUnidades ? `${nf} (${ordemDe(unidades.get(t.clienteId)!)})` : nf;
+    };
 
     const pagos = titulos.filter((t) => Number(t.pago) > 0.005);
     const abertos = titulos.filter((t) => Number(t.valor) - Number(t.pago) > 0.005);
@@ -3063,11 +3092,16 @@ export class DocumentosService {
         ['CNPJ', formatarCnpj(filiais[0].cnpj)],
       ]);
     }
+    const docCliente = variasUnidades
+      ? usados.map((c) => formatarCnpj(c.cnpjCpf)).join(' · ')
+      : formatarCnpj(cliente.cnpjCpf);
     secao(doc, 'Cliente');
     camposDuplos(doc, [
       ['Razão social / nome', cliente.nome],
-      ['CNPJ/CPF', formatarCnpj(cliente.cnpjCpf)],
-      ['Cidade/UF', cliente.cidadeUf ?? '—'],
+      [variasUnidades ? 'CNPJs' : 'CNPJ/CPF', docCliente],
+      variasUnidades
+        ? ['Unidades', usados.map((c) => `${ordemDe(c)} = ${c.cidadeUf ?? '—'}`).join(' · ')]
+        : ['Cidade/UF', cliente.cidadeUf ?? '—'],
       ['Contato', cliente.contato ?? cliente.telefone ?? '—'],
     ]);
 
@@ -3132,8 +3166,10 @@ export class DocumentosService {
         ],
         linhasAbertos,
       );
-      totalDestaque(doc, 'Total em aberto', money(totalAberto));
-      if (totalVencido > 0) totalDestaque(doc, 'Total vencido', money(totalVencido));
+      // Tudo vencido: um quadro só, sem repetir o mesmo valor em "Total vencido".
+      const todoVencido = totalVencido > 0 && Math.abs(totalVencido - totalAberto) < 0.005;
+      totalDestaque(doc, todoVencido ? 'Total em aberto (vencido)' : 'Total em aberto', money(totalAberto));
+      if (totalVencido > 0 && !todoVencido) totalDestaque(doc, 'Dos quais vencido', money(totalVencido));
     } else {
       textoBloco(doc, 'Nenhum título em aberto entre os selecionados.');
     }
@@ -3142,7 +3178,7 @@ export class DocumentosService {
       secao(doc, 'Declaração');
       textoBloco(
         doc,
-        `Declaramos ter recebido de ${cliente.nome} (${formatarCnpj(cliente.cnpjCpf)}) a importância de ` +
+        `Declaramos ter recebido de ${cliente.nome} (${docCliente}) a importância de ` +
           `${money(totalRecebido)}, referente aos títulos relacionados em "Títulos pagos", dando quitação dos valores ali recebidos.` +
           (abertos.length ? ' Os títulos relacionados em "Títulos em aberto" continuam devidos.' : ''),
       );
