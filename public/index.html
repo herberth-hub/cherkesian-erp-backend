@@ -5139,7 +5139,8 @@ function renderReceita(Rx){
     const avisoTxt = L.aviso||L.suspeito;
     const avisoRow = `<tr id="avi_${cs.id}" style="${avisoTxt?'':'display:none'}"><td colspan="7" style="background:#fff7ed;border-top:1px solid #f3dcc0;padding:6px 10px;font-size:11.5px;color:#8a5a1b">${avisoTxt?'⚠ '+esc(avisoTxt):''}</td></tr>`;
     return `<tr>
-        <td style="padding:6px 8px;border-top:1px solid #eee"><span class="mono gold">${esc(recMatName(cs.materialId).split(' · ')[0])}</span> ${esc((recMatName(cs.materialId).split(' · ')[1])||'')}</td>
+        <td style="padding:6px 8px;border-top:1px solid #eee"><span class="mono gold">${esc(recMatName(cs.materialId).split(' · ')[0])}</span> ${esc((recMatName(cs.materialId).split(' · ')[1])||'')}
+          <div style="font-size:10.5px;margin-top:2px">${cs.substitutoId?`<span style="color:#8a5a1b" title="Usado só quando faltar o principal na hora de gerar a OP">🛟 Emergencial: ${esc(recMatName(cs.substitutoId))}</span> <a href="#" onclick="APP.recEmergencial(${cs.id});return false">trocar</a>`:`<a href="#" class="muted" onclick="APP.recEmergencial(${cs.id});return false" title="Material de reserva, usado só quando faltar o principal">+ emergencial</a>`}</div></td>
         <td style="padding:4px 8px;border-top:1px solid #eee;text-align:right"><input class="inp" id="qt_${cs.id}" type="number" step="0.0001" min="0" onwheel="this.blur()" oninput="APP.recPrevia(${cs.id})" value="${esc(String(cs.quantidade))}" style="width:88px;text-align:right;padding:5px 6px;font-size:12px"></td>
         <td style="padding:4px 8px;border-top:1px solid #eee"><input class="inp" id="un_${cs.id}" oninput="APP.recPrevia(${cs.id})" value="${esc(cs.unidade)}" style="width:56px;padding:5px 6px;font-size:12px"></td>
         ${verR$?`<td style="padding:4px 8px;border-top:1px solid #eee;text-align:right">
@@ -5447,6 +5448,23 @@ async function recAddMaterial(){
   const m=(R.materiais||[]).find(x=>x.codigo.toUpperCase()===cod) || (R.materiais||[]).find(x=>(x.codigo+' · '+x.descricao).toUpperCase()===txt.toUpperCase());
   if(!m){ toast('Material não encontrado. Selecione da lista.','err'); return; }
   try{ await api('/consumo',{method:'POST',body:{produtoId:R.id, materialId:m.id, quantidade:qt, unidade:un}}); toast('Material vinculado.','ok'); formReceita(R.id); }
+  catch(e){ toast(e.message,'err'); }
+}
+// Material EMERGENCIAL da linha: a OP usa (e baixa) ele só quando faltar o principal.
+async function recEmergencial(cid){
+  const R=window.__REC; const cs=(R.consumos||[]).find(x=>x.id===cid); if(!cs) return;
+  const atual=cs.substitutoId?recMatName(cs.substitutoId).split(' · ')[0]:'';
+  const txt=prompt('Material EMERGENCIAL para '+recMatName(cs.materialId)+'\n\nDigite o CÓDIGO do material de reserva (ex.: MP-TEC-0307). Ele só entra na OP quando faltar o principal.\nDeixe vazio para remover.', atual);
+  if(txt===null) return;
+  const cod=txt.split(' · ')[0].trim().toUpperCase();
+  let sid=null;
+  if(cod){
+    const m=(R.materiais||[]).find(x=>String(x.codigo).toUpperCase()===cod);
+    if(!m){ toast('Material '+cod+' não encontrado.','err'); return; }
+    if(m.id===cs.materialId){ toast('O emergencial tem de ser outro material.','err'); return; }
+    sid=m.id;
+  }
+  try{ await api('/consumo/'+cid,{method:'PATCH',body:{substitutoId:sid}}); cs.substitutoId=sid; toast(sid?'Emergencial salvo.':'Emergencial removido.','ok'); renderReceita(R); }
   catch(e){ toast(e.message,'err'); }
 }
 async function recSalvarLinha(cid){
@@ -7074,6 +7092,8 @@ async function avisoProntaEntrega(r, pedidoId){
 async function gerarOp(id, parcial){
   try{
     const r = await api('/pedidos/'+id+'/gerar-op'+(parcial?'?parcial=1':''),{method:'POST'});
+    if(r && r.emergencial && r.emergencial.length) await uiAlert({tipo:'info', titulo:'🛟 Material emergencial usado', ok:'Entendi',
+      msg:'Faltou o material principal da ficha e o ERP usou o emergencial cadastrado no produto:\n\n'+r.emergencial.map(t=>'• '+t).join('\n')+'\n\nO romaneio da OP e a baixa de estoque saem com o emergencial.'});
     if(r.status==='op_gerada'){
       const nums=(r.ops||[]).map(o=>o.numero).join(', ');
       const baixou=(r.consumo||[]).length;
@@ -21069,7 +21089,7 @@ window.APP = { eqCodigo, eqConfigurar, eqSalvarToken, eqSalvarChaveVoz, eqSalvar
   mkPalette, mkPickBase, mkAddCamada, mkDown, mkCtrl, mkSize, mkCor, mkFrente, mkTras, mkDel, mkLogoUpload, mkNovo, mkLoad, mkSave, mkImprimir,
   viewSGQ, sgqVideo, sgqConcluir, sgqDesmarcar, sgqDelDoc, sgqFormDoc, sgqSaveDoc, sgqFormManual, sgqSaveManual, sgqImprimir,
   closeModal, _winMin, _winClose, _winRestore, _winMax, viewRepresentantes, repMover, formCliente, saveCliente, cliFiltrar, cliUniAdd, cliUniDel, buscarCnpjCliente, nfeCompletarCliente, buscarCnpjUnidade, buscarCepUnidade, buscarCnpjFilial, buscarCepFilial, buscarCepCliente, buscarCnpjForn, buscarCepForn, buscarCepDestAvulso, maskDoc, clienteResumo, formAcessoPortal, apSugereLogin, apVoltar, renderCliPortal, saveAcessoPortal, formCreditoConfig, renderCreditoConfig, creditoCfgToggle, saveCreditoConfig, creditoTestar, consultarCredito, liberarCredito, cadProdDeLivre, formProduto, saveProduto, prodTipoToggle, formProdutoRevenda, saveProdutoRevenda, tecPick, tecDD, tecDDHide, tecDDPick, tecTamToggle, pesoTamToggle, codTamToggle, formEmbalagens, embSalvar, embDel,
-  formReceita, recToggle, recAddMaterial, recSalvarLinha, recSalvarCusto, recPrevia, recSalvarFaccao, recFilialSel, recAliq, recMargemAlvo, recIndustrialDetalhe, recIndPctLigar, recIndPct, recSalvarPorTamanho, recLimparPorTamanho, recRemover, recCompAdd, recCompQtd, recCompDel, recSalvarComponentes, recAplicAdd, recAplicSet, recAplicDel, recAplicSalvar,
+  formReceita, recToggle, recAddMaterial, recSalvarLinha, recEmergencial, recSalvarCusto, recPrevia, recSalvarFaccao, recFilialSel, recAliq, recMargemAlvo, recIndustrialDetalhe, recIndPctLigar, recIndPct, recSalvarPorTamanho, recLimparPorTamanho, recRemover, recCompAdd, recCompQtd, recCompDel, recSalvarComponentes, recAplicAdd, recAplicSet, recAplicDel, recAplicSalvar,
   formMaterial, saveMaterial, renderMatCores, addCorArtigo, formFornecedor, saveFornecedor, fornRender, fornFiltrar, fornecedorResumo, fornServRender, fornServAba, fornServForm, fornServCancelar, fornServDD, fornServDDHide, fornServPick, fornServSalvar, fornServDel, recUsarServicos, fornAbrirMaterial, fornNovoMaterial, fornAbrirProduto, fornNovoProduto, cliNovoProduto, verCatalogoForn, uploadCatalogoForn, uploadCatalogoFornGo, fornecedorCredito, saveFornCredito, fornecedorSituacaoReceita,
   renderPedidos, pedMontar, pedLimparFiltros, pedToggleView, pedToggleFeitos, pedEncerrado, formPedido, pedidoCopiar, pedPrefillCliente, pedCliPick, pedCliDD, pedCliDDHide, pedCliDDPick, calcVenc, pedComis, pedOcSel, pedOcDel, pedOcAbrir, pedEntregaToggle, pedEntregaCep, pedEntregaPadraoIdent, pedEntregaLimpar, pedEntregaSalvarPadrao, addItem, rmItem, itemGradeInp, itemSync, itemCor, itemCorPick, itemProd, itemDD, itemDDHide, itemDDPick, itemQty, savePedido, aprovarPedido, pedAcoesMenu, pedAcoesRun, pedAcoesFechar, pedObs, pedObsSalvar, pedidoExpedir, retificarPedido, pedBonificar, pedParciais, pedResidual, imprimirResidual, formExpParcial, saveExpParcial, expUsarEstoque, expUsarResidual, expZerar, expListaSeparacao, pedidoRomaneioSeparacao, excluirPedido, cancelarPedido, pedToggleAll, pedSelInfo, pedCancelarSel, pedExcluirSel, pedBaixarSel, pedEmailSel, gerarOp, avisoSemReceita, avisoProntaEntrega, prodFiltrar, prodView, prodGrupo, prodGaleria, prodTabela, prodMargem, prodMargemSelo, prodFotoBox, prodFotosObservar, prodPainel, prodPainelFechar, prodMais, prodDuplicar, menuFlutuante, corHex,
   pcorAbrir, pcorAdicionar, pcorRemover, pcorMockupSel, pcorMockupDel, mockupIA, miaFiltrar, miaProd, miaRefs, miaRefDel, miaGerar, miaSalvar, miaBaixar, itemOutraCor, pedTotais, pedPendencias,

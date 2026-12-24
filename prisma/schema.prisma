@@ -853,6 +853,9 @@ model Consumo { // BOM — receita por peça
   parte      String?
   quantidade Decimal  @db.Decimal(12,4)  // consumo padrão (fallback quando não há por tamanho)
   porTamanho Json?    // consumo por tamanho { "PP":1.73, "P":1.80, ... } na mesma unidade
+  // Material EMERGENCIAL desta linha (ex.: Oxford no lugar da Alfaiataria, com
+  // autorização do cliente). Só entra na OP quando falta o principal e ele cobre.
+  substitutoId Int?
   unidade    String
 }
 

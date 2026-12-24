@@ -994,11 +994,14 @@ export class PedidosService {
     // Isso passava calado — foi assim que o PV126 (Vivara) cortou 1.000 peças sem
     // dar baixa em 1.250 m de ALFAIATARIA TWILL. Agora o aviso sobe junto com as OPs.
     const semReceita: string[] = [];
+    // Material principal → emergencial cadastrado na ficha (Consumo.substitutoId).
+    const substitutoDe = new Map<number, number>();
     let totalPecas = 0;
     for (const u of unidades) {
       totalPecas += u.quantidade;
       if (!u.produtoId) continue;
       const receita = await this.prisma.consumo.findMany({ where: { produtoId: u.produtoId } });
+      for (const r of receita) if (r.materialId && r.substitutoId && r.substitutoId !== r.materialId) substitutoDe.set(r.materialId, r.substitutoId);
       if (!receita.length) {
         const pr = await this.prisma.produto.findUnique({ where: { id: u.produtoId }, select: { codigo: true, descricao: true } });
         const rotulo = pr ? `${pr.codigo} · ${pr.descricao}` : `produto ${u.produtoId}`;
@@ -1030,6 +1033,37 @@ export class PedidosService {
     const materiais = await this.prisma.material.findMany({
       where: { id: { in: [...necessarioPorMaterial.keys()] } },
     });
+
+    // MATERIAL EMERGENCIAL. A ficha pode trazer, para uma linha, um material de
+    // reserva (Oxford no lugar da Alfaiataria Twill, autorizado pelo cliente).
+    // Faltando o principal e o reserva cobrindo TUDO o que essas linhas pedem, a OP
+    // sai com o reserva no romaneio e baixa dele; o aviso sobe junto. Cobrindo só
+    // em parte, nada é trocado: segue a regra normal (OC do principal).
+    const trocasEmergenciais: string[] = [];
+    if (substitutoDe.size) {
+      // O reserva só entra na lista de materiais da OP se for USADO: material na
+      // lista sem consumo calculado quebraria a conferência de saldo logo abaixo.
+      const faltam = [...new Set(substitutoDe.values())].filter((sid) => !materiais.some((m) => m.id === sid));
+      const reservas = new Map(
+        (faltam.length ? await this.prisma.material.findMany({ where: { id: { in: faltam } } }) : []).map((m) => [m.id, m]),
+      );
+      for (const [primId, subId] of substitutoDe) {
+        const prim = materiais.find((m) => m.id === primId);
+        const sub = materiais.find((m) => m.id === subId) ?? reservas.get(subId);
+        const nec = necessarioPorMaterial.get(primId);
+        if (!prim || !sub || !nec || !prim.saldo.lessThan(nec)) continue;
+        const jaUsaSub = necessarioPorMaterial.get(subId) ?? new Prisma.Decimal(0);
+        if (sub.saldo.lessThan(jaUsaSub.plus(nec))) continue;
+        for (const linhas of bomPorItem.values()) for (const b of linhas) if (b.materialId === primId) b.materialId = subId;
+        necessarioPorMaterial.delete(primId);
+        necessarioPorMaterial.set(subId, jaUsaSub.plus(nec));
+        if (!materiais.some((m) => m.id === subId)) materiais.push(sub);
+        materiais.splice(materiais.findIndex((m) => m.id === primId), 1);
+        trocasEmergenciais.push(
+          `${sub.codigo} · ${sub.descricao} no lugar de ${prim.codigo} · ${prim.descricao} (faltavam ${nec.minus(prim.saldo).toFixed(3)} ${prim.unidade})`,
+        );
+      }
+    }
     const faltantes: {
       material: (typeof materiais)[number];
       necessario: Prisma.Decimal;
@@ -1159,6 +1193,7 @@ export class PedidosService {
           await this.notificarOpsGeradas(empresaId, pedido, res.ops);
           return {
             status: 'op_parcial' as const,
+            emergencial: trocasEmergenciais,
             pedido: { numero: pedido.numero, etapa: 'producao' },
             produzir: totalParcial,
             cobertura: Math.round(ratio * 100),
@@ -1271,6 +1306,7 @@ export class PedidosService {
           : '';
       return {
         status: 'bloqueado_material' as const,
+        emergencial: trocasEmergenciais,
         pedido: { numero: pedido.numero, etapa: 'compra' },
         ocsNovas: novas.length,
         ocsExistentes: ocsAbertas.length,
@@ -1378,6 +1414,7 @@ export class PedidosService {
 
     return {
       status: 'op_gerada' as const,
+      emergencial: trocasEmergenciais,
       pedido: { numero: pedido.numero, etapa: 'producao' },
       ops: resultado.map((o) => ({ id: o.id, numero: o.numero, status: o.status, quantidade: o.quantidade })),
       op: resultado[0] ? { numero: resultado[0].numero, status: resultado[0].status, quantidade: resultado[0].quantidade } : null,

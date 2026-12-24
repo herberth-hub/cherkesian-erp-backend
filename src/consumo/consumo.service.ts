@@ -76,9 +76,15 @@ export class ConsumoService {
         : Object.keys(dto.porTamanho).length
           ? dto.porTamanho
           : null;
+    if (dto.substitutoId != null) {
+      if (dto.substitutoId === consumo.materialId) throw new BadRequestException('O material emergencial tem de ser outro, não o próprio principal.');
+      const sub = await this.prisma.material.findFirst({ where: { id: dto.substitutoId, empresaId }, select: { id: true } });
+      if (!sub) throw new NotFoundException('Material emergencial não encontrado.');
+    }
     return this.prisma.consumo.update({
       where: { id },
       data: {
+        ...(dto.substitutoId !== undefined ? { substitutoId: dto.substitutoId } : {}),
         quantidade: dto.quantidade,
         unidade: dto.unidade,
         porTamanho: porTamanho === null ? Prisma.DbNull : porTamanho,

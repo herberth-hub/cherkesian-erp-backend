@@ -1,4 +1,5 @@
 import {
+  IsInt,
   IsNotEmpty,
   IsNumber,
   IsObject,
@@ -23,4 +24,7 @@ export class UpdateConsumoDto {
 
   /** Consumo por tamanho: { "PP": 1.73, ... }. Enviar {} limpa. */
   @IsOptional() @IsObject() porTamanho?: Record<string, number>;
+
+  /** Material EMERGENCIAL desta linha (usado só quando falta o principal). null remove. */
+  @IsOptional() @IsInt() @IsPositive() substitutoId?: number | null;
 }

@@ -409,7 +409,14 @@ export class ProdutosService {
           quantidade: new Prisma.Decimal(Number(l.quantidade).toFixed(4)),
           unidade: (l.unidade || 'm').slice(0, 8),
           porTamanho: limpaPorTam(l.porTamanho) as Prisma.InputJsonValue,
+          substitutoId: null as number | null,
         }));
+      // O material EMERGENCIAL não vem desta tela: regravar a receita não pode apagá-lo.
+      const reservas = new Map(
+        (await tx.consumo.findMany({ where: { produtoId, substitutoId: { not: null } }, select: { materialId: true, substitutoId: true } }))
+          .map((c) => [c.materialId, c.substitutoId]),
+      );
+      for (const l of linhas) if (l.materialId && reservas.get(l.materialId)) l.substitutoId = reservas.get(l.materialId) ?? null;
       await tx.consumo.deleteMany({ where: { produtoId } });
       if (linhas.length) await tx.consumo.createMany({ data: linhas });
       return;
