@@ -23,6 +23,7 @@ import { AnomaliasModule } from './anomalias/anomalias.module';
 import { KitsModule } from './kits/kits.module';
 import { BiModule } from './bi/bi.module';
 import { EstoqueModule } from './estoque/estoque.module';
+import { GaveteiroModule } from './gaveteiro/gaveteiro.module';
 import { ExpedicoesModule } from './expedicoes/expedicoes.module';
 import { FinanceiroModule } from './financeiro/financeiro.module';
 import { MedidasModule } from './medidas/medidas.module';
@@ -102,6 +103,7 @@ import { AuditInterceptor } from './common/interceptors/audit.interceptor';
     KitsModule,
     BiModule,
     EstoqueModule,
+    GaveteiroModule,
     ExpedicoesModule,
     FinanceiroModule,
     MedidasModule,

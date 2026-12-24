@@ -2215,3 +2215,75 @@ model EquipeEmailAcao {
 
   @@index([empresaId, estado])
 }
+
+// ===== GAVETEIRO COM TRAVA (23/12/2026) =====
+// Armário de aviamentos com gavetas trancadas. Uma gaveta só abre com o QR de
+// USO ÚNICO impresso no romaneio de retirada: o leitor do armário manda o código
+// ao ERP, o ERP confere e responde qual gaveta abrir. O banco guarda só o HASH
+// do código e da chave do armário — nem o papel nem o banco abrem a gaveta sozinhos.
+model Armario {
+  id            Int       @id @default(autoincrement())
+  empresaId     Int
+  nome          String
+  local         String?
+  // sha256 da chave do dispositivo. A chave aparece UMA vez, ao ser gerada.
+  chaveHash     String?   @unique
+  chavePrefixo  String?   // começo da chave, p/ reconhecer qual está instalada
+  ativo         Boolean   @default(true)
+  ultimoContato DateTime?
+  criadoEm      DateTime  @default(now())
+  gavetas       Gaveta[]
+
+  @@index([empresaId])
+}
+
+model Gaveta {
+  id         Int     @id @default(autoincrement())
+  armarioId  Int
+  numero     Int     // posição física = relé da placa (1..N)
+  materialId Int?    // aviamento guardado nela
+  descricao  String?
+  ativo      Boolean @default(true)
+  armario    Armario @relation(fields: [armarioId], references: [id])
+
+  @@unique([armarioId, numero])
+}
+
+model RetiradaGaveta {
+  id            Int       @id @default(autoincrement())
+  empresaId     Int
+  numero        String    // RTG-0001
+  gavetaId      Int
+  materialId    Int?
+  quantidade    Decimal   @db.Decimal(12, 3)
+  unidade       String    @default("un")
+  destino       String?   // OP, pedido ou motivo da retirada
+  baixar        Boolean   @default(true) // dá a saída no estoque quando a gaveta abre
+  status        String    @default("pendente") // pendente | aberta | cancelada
+  codigoHash    String    @unique // sha256 do código do QR
+  expiraEm      DateTime
+  abertaEm      DateTime?
+  movimentoId   Int?
+  solicitadoPor String?
+  canceladoPor  String?
+  obs           String?
+  criadoEm      DateTime  @default(now())
+
+  @@unique([empresaId, numero])
+  @@index([empresaId, status])
+}
+
+model EventoGaveta {
+  id         Int      @id @default(autoincrement())
+  empresaId  Int
+  armarioId  Int
+  gavetaId   Int?
+  retiradaId Int?
+  tipo       String   // abertura | recusa | fechada | aberta_demais
+  motivo     String?
+  ip         String?
+  criadoEm   DateTime @default(now())
+
+  @@index([empresaId, criadoEm])
+  @@index([armarioId, criadoEm])
+}

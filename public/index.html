@@ -12144,8 +12144,272 @@ async function viewEstoque(c){
     + [['⚠ Enviar p/ quarentena','APP.formQuarentena()'],['🔎 Consultar etiqueta','APP.formConsultaEtiqueta()'],['📦 Consultar caixa','APP.consultarCaixa()'],['🏷 Etiquetas das caixas','APP.etiquetasCaixasMaster()'],['🧵 Retalhos','APP.verRetalhos()'],['📊 Movimentações','APP.verMovimentos()']]
         .map(([t,a])=>`<div onclick="APP.estMaisFecha();${a}" style="padding:7px 10px;cursor:pointer;font-size:12.5px;border-radius:7px" onmouseover="this.style.background='#faf8f0'" onmouseout="this.style.background=''">${t}</div>`).join('')
     + `</span></span>`)
+    + estAbasHtml()
     + `<div id="estbox"></div>`;
-  estRender();
+  if(window.__EST.aba==='gav') gavAbrir(); else estRender();
+}
+// ===== GAVETEIRO COM TRAVA (aba do Estoque, 23/12/2026) =====
+// Armário de aviamentos com gavetas trancadas. A retirada sai num romaneio com
+// QR de USO ÚNICO; o leitor do armário manda o código ao ERP, que responde qual
+// gaveta abrir. Sem o armário físico, "Ler código" faz o mesmo pelo ERP.
+function estAbasHtml(){
+  const a=(window.__EST&&window.__EST.aba)||'armazem';
+  const b=(id,txt)=>`<button class="btn-sm" onclick="APP.estAba('${id}')" style="border-radius:999px;padding:6px 15px;${a===id?'background:#1f1f1f;color:#fff;border-color:#1f1f1f;font-weight:700':''}">${txt}</button>`;
+  return `<div id="est_abas" style="display:flex;gap:6px;margin:0 0 10px">${b('armazem','📦 Armazém')}${b('gav','🔐 Gaveteiro')}</div>`;
+}
+function estAba(a){
+  window.__EST.aba=a;
+  const t=$('est_abas'); if(t) t.outerHTML=estAbasHtml();
+  if(a==='gav') gavAbrir(); else estRender();
+}
+const gavDH = d => d ? new Date(d).toLocaleString('pt-BR',{dateStyle:'short',timeStyle:'short'}) : '—';
+const gavQtd = n => Number(n||0).toLocaleString('pt-BR',{maximumFractionDigits:3});
+function gavContato(d){
+  if(!d) return '<span style="color:#9a6a00">nunca conectou</span>';
+  const min=Math.round((Date.now()-new Date(d).getTime())/60000);
+  const txt = min<1?'agora': min<60? 'há '+min+' min' : min<1440? 'há '+Math.round(min/60)+' h' : gavDH(d);
+  return `<span style="color:${min<=10?'#1e7a44':'#9a6a00'}">último contato ${txt}</span>`;
+}
+async function gavAbrir(){
+  const box=$('estbox'); if(!box) return;
+  box.innerHTML='<div class="muted" style="padding:14px">Carregando o gaveteiro…</div>';
+  try{ window.__GAV = await api('/gaveteiro'); }
+  catch(e){ box.innerHTML=`<div class="empty">Não foi possível abrir o gaveteiro: ${esc(e.message)}</div>`; return; }
+  gavRender();
+}
+function gavRender(){
+  const box=$('estbox'); if(!box) return;
+  if((window.__EST&&window.__EST.aba)!=='gav') return;
+  const d=window.__GAV||{armarios:[],retiradas:[],eventos:[]};
+  const admin = S.user && S.user.acesso==='total';
+  const acoes = `<div style="display:flex;gap:6px;flex-wrap:wrap;margin:0 0 12px">
+      <button class="btn-primary" onclick="APP.gavFormRetirada()">＋ Nova retirada (romaneio)</button>
+      <button class="btn-sm" onclick="APP.gavFormLer()">🔎 Ler código (sem armário)</button>
+      <button class="btn-sm" onclick="APP.gavFormArmario()">＋ Armário</button>
+      <button class="btn-sm" onclick="APP.gavAbrir()">↻ Atualizar</button></div>`;
+  if(!d.armarios.length){
+    box.innerHTML = acoes + `<div class="panel" style="padding:18px;line-height:1.55">
+      <div style="font-weight:800;font-size:15px;margin-bottom:6px">Nenhum armário cadastrado</div>
+      <div class="muted" style="font-size:12.5px">Cadastre o armário com o número de gavetas. Em cada gaveta você indica o aviamento que fica nela.
+      A retirada sai num romaneio com um <b>QR de uso único</b>: bipado no leitor do armário, abre só aquela gaveta, uma vez, e dá a baixa no estoque.
+      Enquanto o armário físico não está montado, o botão <b>Ler código</b> faz a mesma coisa pelo ERP.</div>
+      <div style="margin-top:12px"><button class="btn-primary" onclick="APP.gavFormArmario()">＋ Cadastrar armário</button></div></div>`;
+    return;
+  }
+  const armHtml = d.armarios.map(a=>{
+    const chave = a.temChave ? `<span title="chave gravada na placa">🔑 chave ${esc(a.chavePrefixo||'')}…</span>` : '<span style="color:#9a6a00">🔑 sem chave (placa não liga)</span>';
+    const gav = a.gavetas.map(g=>{
+      const m=g.material;
+      return `<div style="border:1px solid ${g.ativo?'#e7e4dd':'#eee'};border-radius:10px;padding:9px 10px;background:${g.ativo?'#fff':'#f6f6f6'};opacity:${g.ativo?1:.6};display:flex;flex-direction:column;gap:4px;min-height:96px">
+        <div style="display:flex;justify-content:space-between;align-items:center"><b style="font-size:13px">Gaveta ${g.numero}</b>
+          <span onclick="APP.gavFormGaveta(${g.id})" title="Editar gaveta" style="cursor:pointer;font-size:12px;color:#8a6d1e">✎</span></div>
+        ${m?`<div style="font-size:11.5px;line-height:1.3"><span class="mono" style="font-size:10.5px;color:#8a6d1e">${esc(m.codigo)}</span><br>${esc(m.descricao)}</div>
+             <div style="font-size:11.5px;font-weight:700">${gavQtd(m.saldo)} ${esc(m.unidade||'')}</div>`
+           :`<div class="muted" style="font-size:11.5px">${g.descricao?esc(g.descricao):'sem aviamento cadastrado'}</div>`}
+        ${g.descricao&&m?`<div class="muted" style="font-size:10.5px">${esc(g.descricao)}</div>`:''}
+        ${g.ativo?`<button class="btn-sm" style="margin-top:auto;font-size:11.5px;padding:4px 8px" onclick="APP.gavFormRetirada(${g.id})">Retirar</button>`:'<div class="muted" style="font-size:10.5px;margin-top:auto">desativada</div>'}
+      </div>`;
+    }).join('');
+    return `<div class="panel" style="padding:12px 14px;margin-bottom:12px">
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;flex-wrap:wrap;margin-bottom:10px">
+        <div><div style="font-weight:800;font-size:15px">🔐 ${esc(a.nome)} ${a.ativo?'':'<span style="color:#c14a34;font-size:12px">(desativado)</span>'}</div>
+          <div class="muted" style="font-size:11.5px">${a.local?esc(a.local)+' · ':''}${a.gavetas.length} gaveta(s) · ${chave} · ${gavContato(a.ultimoContato)}</div></div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap">
+          <button class="btn-sm" onclick="APP.gavFormLer(${a.id})">🔎 Ler código</button>
+          <button class="btn-sm" onclick="APP.gavFormArmario(${a.id})">✎ Editar</button>
+          ${admin?`<button class="btn-sm" onclick="APP.gavGerarChave(${a.id})">🔑 ${a.temChave?'Trocar chave':'Gerar chave'}</button>`:''}</div></div>
+      <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px">${gav}</div></div>`;
+  }).join('');
+  const cor={pendente:['#fff7e0','#8a6d1e'],aberta:['#e9f6ee','#1e7a44'],cancelada:['#f3f3f3','#777'],vencida:['#fdeceb','#c14a34']};
+  const rotulo={pendente:'aguardando bipe',aberta:'retirada',cancelada:'cancelada',vencida:'QR vencido'};
+  const ret = (d.retiradas||[]).map(r=>{
+    const [bg,fg]=cor[r.status]||['#f3f3f3','#555'];
+    const pode = r.status==='pendente'||r.status==='vencida';
+    return [`<b class="mono">${esc(r.numero)}</b><div class="muted" style="font-size:10.5px">${gavDH(r.criadoEm)}${r.solicitadoPor?' · '+esc(r.solicitadoPor):''}</div>`,
+      r.gaveta?`${esc(r.gaveta.armario)} · <b>G${r.gaveta.numero}</b>`:'—',
+      r.material?`<span class="mono" style="font-size:10.5px">${esc(r.material.codigo)}</span> ${esc(r.material.descricao)}`:'<span class="muted">sem aviamento</span>',
+      `<b>${gavQtd(r.quantidade)}</b> ${esc(r.unidade||'')}${r.baixar?'':'<div class="muted" style="font-size:10px">sem baixa</div>'}`,
+      r.destino?esc(r.destino):'<span class="muted">—</span>',
+      `<span style="background:${bg};color:${fg};border-radius:999px;padding:2px 9px;font-size:11px;font-weight:700;white-space:nowrap">${rotulo[r.status]||esc(r.status)}</span>
+       <div class="muted" style="font-size:10px">${r.status==='aberta'?'aberta '+gavDH(r.abertaEm):r.status==='pendente'?'vale até '+gavDH(r.expiraEm):r.canceladoPor?'por '+esc(r.canceladoPor):''}</div>
+       ${r.obs?`<div style="font-size:10px;color:#c14a34">${esc(r.obs)}</div>`:''}`,
+      pode?`<button class="btn-sm" style="font-size:11px;padding:3px 8px" onclick="APP.gavReimprimir(${r.id})">🖨 Novo QR</button> <button class="btn-sm" style="font-size:11px;padding:3px 8px" onclick="APP.gavCancelar(${r.id},'${esc(r.numero)}')">Cancelar</button>`:''];
+  });
+  const ev = (d.eventos||[]).map(e=>{
+    const ic = e.tipo==='abertura'?'✅':e.tipo==='recusa'?'⛔':e.tipo==='aberta_demais'?'⚠️':e.tipo==='fechada'?'🔒':'•';
+    return `<div style="font-size:11.5px;padding:4px 0;border-bottom:1px solid #f2efe6">${ic} <b>${esc(e.tipo)}</b> · ${esc(e.armario||'')}${e.gaveta?' · G'+e.gaveta:''} · <span class="muted">${gavDH(e.criadoEm)}</span>${e.motivo?` — ${esc(e.motivo)}`:''}</div>`;
+  }).join('');
+  box.innerHTML = acoes + armHtml
+    + `<div class="panel" style="padding:12px 14px;margin-bottom:12px"><div style="font-weight:800;margin-bottom:8px">Retiradas</div>${panelTable(['Nº','Gaveta','Aviamento','Qtd','Destino','Situação',''], ret, 'Nenhuma retirada ainda.')}</div>`
+    + `<div class="panel" style="padding:12px 14px"><div style="font-weight:800;margin-bottom:6px">Histórico do armário</div>${ev||'<div class="muted" style="font-size:12px">Sem eventos ainda.</div>'}</div>`;
+}
+function gavFormArmario(id){
+  const a = id ? (window.__GAV.armarios||[]).find(x=>x.id===id) : null;
+  openModal(`<h3>${a?'Editar armário':'Novo armário'}</h3>
+    <div class="mrow"><label class="fl">Nome *</label><input id="gv_nome" class="inp" maxlength="60" value="${a?esc(a.nome):''}" placeholder="ex.: Gaveteiro de aviamentos 1"></div>
+    <div class="mrow"><label class="fl">Onde fica</label><input id="gv_local" class="inp" maxlength="80" value="${a&&a.local?esc(a.local):''}" placeholder="ex.: almoxarifado, ao lado da coluna B"></div>
+    <div class="mrow"><label class="fl">Número de gavetas * <span class="muted" style="font-weight:400">(= relés da placa)</span></label><input id="gv_n" class="inp" type="number" min="${a?a.gavetas.length:1}" max="48" value="${a?a.gavetas.length:8}"></div>
+    ${a?`<div class="mrow"><label style="font-size:12.5px"><input type="checkbox" id="gv_ativo" ${a.ativo?'checked':''}> Armário ativo</label></div>
+    <div class="muted" style="font-size:11.5px;margin-top:-4px">Dá para aumentar o número de gavetas. Para tirar uma de uso, desative a gaveta — ela guarda o histórico.</div>`:''}
+    <div class="mactions"><button class="btn-sm" onclick="APP.closeModal()">Cancelar</button>
+      <button class="btn-primary" onclick="APP.gavSalvarArmario(${a?a.id:0})">Salvar</button></div>`);
+}
+async function gavSalvarArmario(id){
+  const nome=val('gv_nome'), n=parseInt(val('gv_n'),10);
+  if(!nome){ toast('Informe o nome do armário.','err'); return; }
+  if(!(n>=1&&n<=48)){ toast('Número de gavetas entre 1 e 48.','err'); return; }
+  const body={nome, local:val('gv_local'), gavetas:n};
+  try{
+    if(id){ body.ativo=!!($('gv_ativo')&&$('gv_ativo').checked); await api('/gaveteiro/armarios/'+id,{method:'PATCH',body}); }
+    else await api('/gaveteiro/armarios',{method:'POST',body});
+    closeModal(); toast('Armário salvo.','ok'); gavAbrir();
+  }catch(e){ toast(e.message,'err'); }
+}
+async function gavGerarChave(id){
+  const a=(window.__GAV.armarios||[]).find(x=>x.id===id); if(!a) return;
+  if(a.temChave && !confirm('Trocar a chave desliga o armário até a nova chave ser gravada na placa. Continuar?')) return;
+  try{
+    const r=await api('/gaveteiro/armarios/'+id+'/chave',{method:'POST',body:{}});
+    openModal(`<h3>🔑 Chave do armário "${esc(a.nome)}"</h3>
+      <div style="font-size:12.5px;margin-bottom:8px">Esta chave vai gravada na placa do armário. <b>Ela não aparece de novo</b>: o ERP guarda só uma impressão dela. Não mande por WhatsApp nem imprima no romaneio.</div>
+      <div class="mono" id="gv_chave" style="font-size:13px;padding:10px;background:#faf6ea;border:1px solid #e3d6a8;border-radius:8px;word-break:break-all;user-select:all">${esc(r.chave)}</div>
+      <div class="mactions"><button class="btn-sm" onclick="navigator.clipboard&&navigator.clipboard.writeText($('gv_chave').textContent).then(()=>toast('Copiada.','ok'))">Copiar</button>
+        <button class="btn-primary" onclick="APP.closeModal();APP.gavAbrir()">Já anotei</button></div>`);
+  }catch(e){ toast(e.message,'err'); }
+}
+function gavFormGaveta(id){
+  let g=null, arm=null;
+  for(const a of (window.__GAV.armarios||[])){ const x=a.gavetas.find(y=>y.id===id); if(x){ g=x; arm=a; } }
+  if(!g) return;
+  const mats=(window.__MATS_EST||[]);
+  const opts=mats.map(m=>`<option value="${esc(m.codigo)}">${esc(m.codigo)} — ${esc(m.descricao||'')}</option>`).join('');
+  openModal(`<h3>${esc(arm.nome)} · Gaveta ${g.numero}</h3>
+    <div class="mrow"><label class="fl">Aviamento guardado nesta gaveta</label>
+      <input id="gv_mat" class="inp" list="gv_matlist" autocomplete="off" value="${g.material?esc(g.material.codigo):''}" placeholder="digite o código ou o nome (ex.: AVI-ELA-0002)"><datalist id="gv_matlist">${opts}</datalist>
+      <div class="muted" style="font-size:11px;margin-top:3px">Deixe em branco para desvincular. É deste aviamento que a retirada dá a baixa.</div></div>
+    <div class="mrow"><label class="fl">Observação da gaveta</label><input id="gv_desc" class="inp" maxlength="80" value="${g.descricao?esc(g.descricao):''}" placeholder="ex.: botões 18 mm preto"></div>
+    <div class="mrow"><label style="font-size:12.5px"><input type="checkbox" id="gv_gativo" ${g.ativo?'checked':''}> Gaveta em uso</label></div>
+    <div class="mactions"><button class="btn-sm" onclick="APP.closeModal()">Cancelar</button>
+      <button class="btn-primary" onclick="APP.gavSalvarGaveta(${g.id})">Salvar</button></div>`);
+}
+async function gavSalvarGaveta(id){
+  const cod=(val('gv_mat')||'').split(' — ')[0].trim();
+  let materialId=null;
+  if(cod){
+    const m=(window.__MATS_EST||[]).find(x=>bnorm(x.codigo)===bnorm(cod));
+    if(!m){ toast('Aviamento "'+cod+'" não encontrado. Escolha da lista.','err'); return; }
+    materialId=m.id;
+  }
+  try{
+    await api('/gaveteiro/gavetas/'+id,{method:'PATCH',body:{materialId, descricao:val('gv_desc')||null, ativo:!!$('gv_gativo').checked}});
+    closeModal(); toast('Gaveta salva.','ok'); gavAbrir();
+  }catch(e){ toast(e.message,'err'); }
+}
+function gavFormRetirada(gavetaId){
+  const arms=(window.__GAV.armarios||[]).filter(a=>a.ativo);
+  const opts=arms.map(a=>`<optgroup label="${esc(a.nome)}">${a.gavetas.filter(g=>g.ativo).map(g=>`<option value="${g.id}" ${g.id===gavetaId?'selected':''}>Gaveta ${g.numero} — ${g.material?esc(g.material.codigo+' · '+g.material.descricao):(g.descricao?esc(g.descricao):'sem aviamento')}</option>`).join('')}</optgroup>`).join('');
+  if(!opts){ toast('Cadastre um armário ativo primeiro.','err'); return; }
+  openModal(`<h3>Nova retirada do gaveteiro</h3>
+    <div class="muted" style="font-size:12px;margin:-4px 0 9px">O romaneio sai com um <b>QR de uso único</b>. Bipado no armário, abre só esta gaveta, uma vez.</div>
+    <div class="mrow"><label class="fl">Gaveta *</label><select id="gv_gav" class="inp" onchange="APP.gavRetMat()">${opts}</select></div>
+    <div id="gv_matinfo" style="margin:-4px 0 8px;font-size:12px;padding:7px 10px;background:#eef6ff;border:1px solid #bcd8f5;border-radius:8px"></div>
+    <div class="grid3">
+      <div><label class="fl">Quantidade *</label><div style="display:flex;gap:6px;align-items:center"><input id="gv_qtd" class="inp" type="number" min="0" step="0.001" style="flex:1"><span id="gv_un" class="muted" style="font-weight:700"></span></div></div>
+      <div style="grid-column:span 2"><label class="fl">Para quê (OP, pedido, motivo)</label><input id="gv_dest" class="inp" maxlength="120" placeholder="ex.: OP-0310 · PV265 Maxi Service"></div>
+    </div>
+    <div class="grid3" style="margin-top:6px">
+      <div style="grid-column:span 2"><label style="font-size:12.5px"><input type="checkbox" id="gv_baixar" checked> Dar baixa no estoque quando a gaveta abrir</label></div>
+      <div><label class="fl">QR vale por (horas)</label><input id="gv_horas" class="inp" type="number" min="1" max="72" value="${(window.__GAV&&window.__GAV.horasPadrao)||8}"></div>
+    </div>
+    <div class="mactions"><button class="btn-sm" onclick="APP.closeModal()">Cancelar</button>
+      <button class="btn-primary" onclick="APP.gavSalvarRetirada()">Gerar romaneio</button></div>`);
+  gavRetMat();
+  setTimeout(()=>{ const i=$('gv_qtd'); if(i) i.focus(); }, 60);
+}
+function gavRetMat(){
+  const id=parseInt(val('gv_gav'),10); let g=null;
+  for(const a of (window.__GAV.armarios||[])){ const x=a.gavetas.find(y=>y.id===id); if(x) g=x; }
+  const info=$('gv_matinfo'), un=$('gv_un'); if(!info) return;
+  if(g&&g.material){ info.innerHTML=`<b class="mono">${esc(g.material.codigo)}</b> ${esc(g.material.descricao)} · saldo no ERP <b>${gavQtd(g.material.saldo)} ${esc(g.material.unidade||'')}</b>`; if(un) un.textContent=g.material.unidade||''; }
+  else { info.innerHTML='Esta gaveta não tem aviamento cadastrado: a retirada sai <b>sem baixa</b> no estoque.'; if(un) un.textContent=''; const b=$('gv_baixar'); if(b) b.checked=false; }
+}
+async function gavSalvarRetirada(){
+  const gavetaId=parseInt(val('gv_gav'),10), quantidade=Number(String(val('gv_qtd')).replace(',','.'));
+  if(!(quantidade>0)){ toast('Informe a quantidade.','err'); return; }
+  const horas=parseInt(val('gv_horas'),10)||undefined;
+  try{
+    const r=await api('/gaveteiro/retiradas',{method:'POST',body:{gavetaId, quantidade, destino:val('gv_dest')||undefined, baixar:!!$('gv_baixar').checked, horas}});
+    closeModal(); gavImprimir(r); toast('Romaneio '+r.numero+' gerado.','ok'); gavAbrir();
+  }catch(e){ toast(e.message,'err'); }
+}
+async function gavReimprimir(id){
+  if(!confirm('Gerar um QR novo para esta retirada? O QR antigo deixa de abrir a gaveta.')) return;
+  try{ const r=await api('/gaveteiro/retiradas/'+id+'/reimprimir',{method:'POST',body:{}}); gavImprimir(r); gavAbrir(); }
+  catch(e){ toast(e.message,'err'); }
+}
+async function gavCancelar(id, numero){
+  if(!confirm('Cancelar a retirada '+numero+'? O QR dela para de abrir a gaveta.')) return;
+  try{ await api('/gaveteiro/retiradas/'+id+'/cancelar',{method:'POST',body:{}}); toast('Retirada cancelada.','ok'); gavAbrir(); }
+  catch(e){ toast(e.message,'err'); }
+}
+function gavImprimir(r){
+  const w=abrirJanelaDoc('Romaneio '+r.numero);
+  const lin=(k,v)=>`<tr><td class="k">${k}</td><td>${v}</td></tr>`;
+  w.document.write(`<html><head><title>Romaneio ${esc(r.numero)}</title><meta charset="utf-8"><style>
+    @page{size:A4;margin:12mm} *{box-sizing:border-box} body{font-family:Arial,Helvetica,sans-serif;color:#111;margin:0;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+    .box{border:2px solid #111;border-radius:10px;padding:14px 16px;max-width:180mm}
+    .top{display:flex;justify-content:space-between;align-items:flex-start;border-bottom:2px solid #111;padding-bottom:8px;margin-bottom:10px}
+    .marca{font-size:9pt;letter-spacing:3px;color:#8a6d1e;font-weight:700} .nome{font-size:18pt;font-weight:900}
+    .num{font-size:22pt;font-weight:900;text-align:right} .sub{font-size:9pt;color:#555;text-align:right}
+    .meio{display:flex;gap:14px;align-items:flex-start} table{border-collapse:collapse;flex:1;font-size:11pt}
+    td{padding:5px 6px;border-bottom:1px solid #ddd;vertical-align:top} td.k{color:#666;font-size:9pt;text-transform:uppercase;width:34mm}
+    .qr{text-align:center;width:62mm} .qr img{width:58mm;height:58mm} .cod{font-family:'Courier New',monospace;font-size:8pt;color:#555;word-break:break-all}
+    .aviso{margin-top:10px;font-size:9.5pt;background:#fff7e0;border:1px solid #e3d6a8;border-radius:8px;padding:7px 10px}
+    .ass{display:flex;gap:16mm;margin-top:18mm;font-size:9pt;color:#555} .ass div{flex:1;border-top:1px solid #111;padding-top:4px}
+    @media print{ .bar{display:none} } .bar{margin:0 0 8px} .bar button{padding:6px 12px;cursor:pointer}
+  </style></head><body>
+  <div class="bar"><button onclick="window.print()">🖨 Imprimir</button></div>
+  <div class="box">
+    <div class="top"><div><div class="marca">GRUPO</div><div class="nome">CHERKESIAN</div><div style="font-size:10pt;font-weight:700;margin-top:2px">ROMANEIO DE RETIRADA · GAVETEIRO</div></div>
+      <div><div class="num">${esc(r.numero)}</div><div class="sub">emitido ${gavDH(r.criadoEm)}${r.solicitadoPor?' · '+esc(r.solicitadoPor):''}</div></div></div>
+    <div class="meio"><table>
+      ${lin('Armário', esc(r.armario)+(r.local?' · '+esc(r.local):''))}
+      ${lin('Gaveta', '<b style="font-size:16pt">'+r.gaveta+'</b>'+(r.gavetaDescricao?' · '+esc(r.gavetaDescricao):''))}
+      ${lin('Aviamento', r.material?'<b>'+esc(r.material.codigo)+'</b> · '+esc(r.material.descricao):'—')}
+      ${lin('Quantidade', '<b style="font-size:15pt">'+gavQtd(r.quantidade)+' '+esc(r.unidade||'')+'</b>')}
+      ${lin('Para', r.destino?esc(r.destino):'—')}
+      ${lin('Baixa no estoque', r.baixar?'automática, quando a gaveta abrir':'não (retirada sem baixa)')}
+      ${lin('QR vale até', '<b>'+gavDH(r.expiraEm)+'</b>')}
+    </table>
+    <div class="qr"><img src="${r.qr}"><div style="font-size:9pt;font-weight:700;margin-top:3px">Bipe no leitor do armário</div><div class="cod">${esc(r.codigo)}</div></div></div>
+    <div class="aviso">Este QR abre <b>só a gaveta ${r.gaveta}</b>, <b>uma única vez</b>. Depois de usado, vencido ou cancelado, não abre mais nada — cópia ou foto deste papel também não.</div>
+    <div class="ass"><div>Retirado por</div><div>Conferido por</div><div>Data ___/___/______</div></div>
+  </div></body></html>`);
+  try{ w.document.close(); }catch(_){}
+}
+function gavFormLer(armarioId){
+  const arms=(window.__GAV.armarios||[]);
+  if(!arms.length){ toast('Cadastre um armário primeiro.','err'); return; }
+  const opts=arms.map(a=>`<option value="${a.id}" ${a.id===armarioId?'selected':''}>${esc(a.nome)}</option>`).join('');
+  openModal(`<h3>🔎 Ler código do romaneio</h3>
+    <div class="muted" style="font-size:12px;margin:-4px 0 9px">Faz pelo ERP o que o armário faria: confere o QR, queima o código, registra e dá a baixa. Use para testar antes de o armário estar montado, ou quando a gaveta for aberta na chave de emergência.</div>
+    <div class="mrow"><label class="fl">Armário</label><select id="gv_larm" class="inp">${opts}</select></div>
+    <div class="mrow"><label class="fl">Código (bipe o QR ou digite)</label><input id="gv_lcod" class="inp mono" autocomplete="off" placeholder="GV1-…" onkeydown="if(event.key==='Enter'){event.preventDefault();APP.gavLer();}"></div>
+    <div id="gv_lres"></div>
+    <div class="mactions"><button class="btn-sm" onclick="APP.closeModal();APP.gavAbrir()">Fechar</button>
+      <button class="btn-primary" onclick="APP.gavLer()">Validar</button></div>`);
+  setTimeout(()=>{ const i=$('gv_lcod'); if(i) i.focus(); }, 60);
+}
+async function gavLer(){
+  const codigo=val('gv_lcod'), id=parseInt(val('gv_larm'),10), res=$('gv_lres');
+  if(!codigo){ toast('Bipe ou digite o código.','err'); return; }
+  try{
+    const r=await api('/gaveteiro/armarios/'+id+'/simular',{method:'POST',body:{codigo}});
+    if(res) res.innerHTML = r.abrir
+      ? `<div style="margin:6px 0;padding:10px 12px;border-radius:9px;background:#e9f6ee;border:1px solid #b7dfc4;font-size:13px">✅ <b>Abrir a gaveta ${r.abrir}</b> · retirada ${esc(r.retirada)}${r.movimentoId?' · baixa feita (movimento '+r.movimentoId+')':''}${r.aviso?`<div style="color:#c14a34;margin-top:4px">${esc(r.aviso)}</div>`:''}</div>`
+      : `<div style="margin:6px 0;padding:10px 12px;border-radius:9px;background:#fdeceb;border:1px solid #f0c2bd;font-size:13px">⛔ Não abre: <b>${esc(r.recusado||'recusado')}</b></div>`;
+    const i=$('gv_lcod'); if(i){ i.value=''; i.focus(); }
+  }catch(e){ toast(e.message,'err'); }
 }
 function estMais(){ const m=$('est_mais'); if(m) m.style.display = m.style.display==='none'?'':'none'; }
 function estMaisFecha(){ const m=$('est_mais'); if(m) m.style.display='none'; }
@@ -12385,6 +12649,7 @@ function estRenderChips(){
 }
 function estRender(){
   const box=$('estbox'); if(!box) return;
+  if(window.__EST && window.__EST.aba==='gav') return;
   const E=window.__EST;
   const todas=(window.__UNIDS_ALL||[]).filter(u=>u.status!=='despachado');
   // Contagem vem do banco: as despachadas não estão carregadas aqui.
@@ -20825,7 +21090,7 @@ window.APP = { eqCodigo, eqConfigurar, eqSalvarToken, eqSalvarChaveVoz, eqSalvar
   formCompra, ocDescricaoHtml, ocEditarItens, ocItensSoma, ocItensSalvar, ocSelMudou, ocUnificar, ocProd, ocGradeSync, ocCalc, ocCalcInfo, ocBusca, ocBuscaHide, ocItemPick, ocItemLimpar, saveCompra, receberCompra, cancelarCompra, ocWhats, ocWhatsPlanoB, ocPdfFile, ocSituacao, formReposicao, repCalc, saveReposicao,
   formNotaEntrada, editNotaEntrada, neFiltrar, neLimpar, formDevolucao, devCalc, devRascunho, devEmitir, neAdd, neDel, neDD, neDDHide, neDDPick, neCpToggle, nePagoToggle, neCatToggle, neParcGerar, neParcSync, neParcDel, saveNotaEntrada, perguntarDestinoMP, gerarUnidadesMP, mpLoteAdd, mpLoteDel, mpContaEtq, emitirEtiquetasNF, buscarSefaz, importarSefaz, lerNfEntrada, biparChaveEntrada, puxarSefazChave, buscarCnpjEntrada, viewCtes,
   formMov, movAlvo, movItemDD, movItemHide, movItemPick, movBip, movAutoBip, saveMov, verMovimentos, movFiltro, movFiltroBusca, movRender, verLotes, formExpedicao, saveExpedicao,
-  formEntradaEstoque, enTipo, enItemFilter, enItemBlur, enItemPick, enDest, enPedidoAviso, enCol, enAndar, saveEntradaEstoque, verRetalhos, formEntradaEstoqueRetalho, reciclarRetalhos, delRetalho, etiquetaRetalho, imprimirEtqRetalho, formEnderecar, edCol, edAndar, enderecarBip, edDestino, edMarcarTodas, enderecarSelecionados, movPrever, formConsultaEtiqueta, consultarEtiqueta, consFechar, consReimprimir, consQuarentena, consResolver, consExcluir, consultarCaixa, verCaixa, etiquetasCaixasMaster, cxmCol, gerarCaixasMaster, reimprimirUnidade, reimprimirVisiveis, excluirUnidade, unSel, unSelAll, unBulkReimprimir, unBulkExcluir, renderUnidades, estSugestao, estMais, estMaisFecha, estSet, estToggleSemMetragem, estVisao, estLightbox, fotoQuebrada, estBusca, estBuscaNoBanco, estRecarregar, estBip, estLimparBip, estLimpar, estRender, estBuscaAplica, estRenderChips, estRenderLista, estChips, dwTodas, dwConta, dwExcluir, estDestinoTxt, estVincPill, estMultiAbrir, estMultiBip, estMultiRender, estMultiTirar, estMultiLimpar, estMultiMover, estMultiReimprimir, estMultiExcluir, segPill, estSegFiltro, estSegundaForm, estSegundaOutro, estSegundaSalvar, estSegundaVoltar, estSegundaEnviar, enSeg, enSegOutro, enSegDefeito, enCarregarDefeitos, dwMover, dmCx, dwMoverAcao, dwMoverConfirmar, comodatoPreencher, comodatoVenda, comodatoVendaRecalc, comodatoVendaConfirmar, estMultiComodatoVenda, estLocCampo, estEnderecosOpc, estMostrarMais, estDrawer, estDrawerMaterial, estDrawerFechar, unLimparSel, unBulkQuarentena, unBulkReimprimirCods, consultarCaixaCodigo, formExpAvulsa, avMotivo, avAddItem, avDelItem, avSync, avRender, avResumo, avBorda, avSalvar,  enviarQuarentena, resolverQuarentena, formQuarentena, saveQuarentena,
+  formEntradaEstoque, enTipo, enItemFilter, enItemBlur, enItemPick, enDest, enPedidoAviso, enCol, enAndar, saveEntradaEstoque, verRetalhos, formEntradaEstoqueRetalho, reciclarRetalhos, delRetalho, etiquetaRetalho, imprimirEtqRetalho, formEnderecar, edCol, edAndar, enderecarBip, edDestino, edMarcarTodas, enderecarSelecionados, movPrever, formConsultaEtiqueta, consultarEtiqueta, consFechar, consReimprimir, consQuarentena, consResolver, consExcluir, consultarCaixa, verCaixa, etiquetasCaixasMaster, cxmCol, gerarCaixasMaster, reimprimirUnidade, reimprimirVisiveis, excluirUnidade, unSel, unSelAll, unBulkReimprimir, unBulkExcluir, renderUnidades, estSugestao, estMais, estMaisFecha, estAba, gavAbrir, gavFormArmario, gavSalvarArmario, gavGerarChave, gavFormGaveta, gavSalvarGaveta, gavFormRetirada, gavRetMat, gavSalvarRetirada, gavReimprimir, gavCancelar, gavFormLer, gavLer, estSet, estToggleSemMetragem, estVisao, estLightbox, fotoQuebrada, estBusca, estBuscaNoBanco, estRecarregar, estBip, estLimparBip, estLimpar, estRender, estBuscaAplica, estRenderChips, estRenderLista, estChips, dwTodas, dwConta, dwExcluir, estDestinoTxt, estVincPill, estMultiAbrir, estMultiBip, estMultiRender, estMultiTirar, estMultiLimpar, estMultiMover, estMultiReimprimir, estMultiExcluir, segPill, estSegFiltro, estSegundaForm, estSegundaOutro, estSegundaSalvar, estSegundaVoltar, estSegundaEnviar, enSeg, enSegOutro, enSegDefeito, enCarregarDefeitos, dwMover, dmCx, dwMoverAcao, dwMoverConfirmar, comodatoPreencher, comodatoVenda, comodatoVendaRecalc, comodatoVendaConfirmar, estMultiComodatoVenda, estLocCampo, estEnderecosOpc, estMostrarMais, estDrawer, estDrawerMaterial, estDrawerFechar, unLimparSel, unBulkQuarentena, unBulkReimprimirCods, consultarCaixaCodigo, formExpAvulsa, avMotivo, avAddItem, avDelItem, avSync, avRender, avResumo, avBorda, avSalvar,  enviarQuarentena, resolverQuarentena, formQuarentena, saveQuarentena,
   formUsuario, saveUsuario, usuAcessoToggle, removeUsuario, desbloquearUsuario, enviarAcessoPortal, enviarAcessoPortalConfirmar,
   logsFiltrar, logsLimpar, logsPdf,
   viewRh, rhSetDiaVales, rhSetMesVales, rhAddRecesso, rhDelRecesso, rhFeriasControle, rhFeriasEditar, rhFeriasPeriodoSalvar, rhFeriasGozadas, rhFeriasPeriodoDel, formFuncionario, saveFuncionario, rhDelFunc, rhComprovantes, rhComprovanteAnexar, rhComprovanteVer, rhComprovanteDel, rhPonto, rhAddPonto, rhDelPonto, rhImportar, rhFileToTxt, rhImportarGo, rhFolha, rhFolhaCsv, rhFerias, rhAddFerias, rhDelFerias,
