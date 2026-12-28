@@ -49,4 +49,10 @@ export class CreateContaPagarDto {
   @IsString()
   @MaxLength(200)
   boletoNome?: string;
+
+  /** Observação interna (não vai para o cliente).  */
+  @IsOptional()
+  @IsString()
+  @MaxLength(2000)
+  obs?: string;
 }

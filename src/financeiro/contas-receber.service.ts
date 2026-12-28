@@ -148,6 +148,7 @@ export class ContasReceberService {
         empresaId,
         filialId,
         documento: dto.documento,
+        obs: dto.obs?.trim() || null,
         clienteId: dto.clienteId,
         pedidoId: dto.pedidoId,
         vencimento,
@@ -223,7 +224,20 @@ export class ContasReceberService {
     }
     const atualizado = await this.prisma.contaReceber.update({
       where: { id },
-      data: { vencimento, valor, status: calcularStatusTitulo(valor, t.pago, vencimento) },
+      data: {
+        vencimento,
+        valor,
+        status: calcularStatusTitulo(valor, t.pago, vencimento),
+        // undefined = não mexe; '' = apaga a observação.
+        ...(dto.obs !== undefined ? { obs: dto.obs.trim() || null } : {}),
+        ...(dto.antecipadoEm !== undefined
+          ? dto.antecipadoEm === null
+            ? { antecipadoEm: null, antecipacao: null, antecipacaoJuros: null }
+            : { antecipadoEm: new Date(dto.antecipadoEm) }
+          : {}),
+        ...(dto.antecipacao !== undefined ? { antecipacao: dto.antecipacao.trim() || null } : {}),
+        ...(dto.antecipacaoJuros !== undefined ? { antecipacaoJuros: new Prisma.Decimal(dto.antecipacaoJuros) } : {}),
+      },
     });
     return this.comStatus(atualizado);
   }

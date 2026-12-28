@@ -68,6 +68,7 @@ export class ContasPagarService {
         fornecedorId: dto.fornecedorId,
         categoria: dto.categoria,
         referencia: dto.referencia,
+        obs: dto.obs?.trim() || null,
         vencimento,
         valor,
         pago: 0,
@@ -177,6 +178,7 @@ export class ContasPagarService {
       data: {
         categoria: dto.categoria ?? t.categoria,
         referencia: dto.referencia ?? t.referencia,
+        ...(dto.obs !== undefined ? { obs: dto.obs.trim() || null } : {}),
         fornecedorId: dto.fornecedorId ?? t.fornecedorId,
         filialId: dto.filialId ?? t.filialId,
         vencimento,

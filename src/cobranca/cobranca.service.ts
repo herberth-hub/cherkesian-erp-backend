@@ -98,7 +98,9 @@ export class CobrancaService implements OnModuleInit {
     const cfg = await this.getConfig(empresaId);
     const hoje = new Date();
     const titulos = await this.prisma.contaReceber.findMany({
-      where: { empresaId, status: { not: 'pago' } },
+      // Descontada fica fora da régua: o e-mail mandaria pagar na conta da HC,
+      // e esse título se paga na escrow da instituição (ver antecipacao.util).
+      where: { empresaId, status: { not: 'pago' }, antecipadoEm: null },
       select: { id: true, clienteId: true, documento: true, vencimento: true, valor: true, pago: true, filialId: true, ultimaCobrancaEm: true },
     });
     const clientesIds = [...new Set(titulos.map((t) => t.clienteId))];

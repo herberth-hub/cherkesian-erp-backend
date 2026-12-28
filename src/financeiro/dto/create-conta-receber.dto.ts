@@ -32,4 +32,10 @@ export class CreateContaReceberDto {
   @IsNumber({ maxDecimalPlaces: 2 }, { message: 'valor deve ter no máximo 2 casas decimais.' })
   @IsPositive({ message: 'valor deve ser positivo.' })
   valor!: number;
+
+  /** Observação interna (não vai para o cliente).  */
+  @IsOptional()
+  @IsString()
+  @MaxLength(2000)
+  obs?: string;
 }

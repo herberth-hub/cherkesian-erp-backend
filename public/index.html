@@ -7510,12 +7510,16 @@ function receberFiltrar(){
     return true;
   });
   const fil=base.filter(t=>statusBate(t,st));
-  const porEmp={}; fil.filter(t=>t.status!=='pago').forEach(t=>{ const k=t.filial?t.filial.nome:'Sem empresa'; porEmp[k]=(porEmp[k]||0)+Number(t.saldo); });
+  // Duplicata descontada já virou caixa: não soma no "a receber" da empresa —
+  // vai num cartão à parte, para ninguém contar com esse dinheiro de novo.
+  const porEmp={}; fil.filter(t=>t.status!=='pago'&&!t.antecipadoEm).forEach(t=>{ const k=t.filial?t.filial.nome:'Sem empresa'; porEmp[k]=(porEmp[k]||0)+Number(t.saldo); });
+  const antAb=fil.filter(t=>t.status!=='pago'&&t.antecipadoEm), antTot=antAb.reduce((s,t)=>s+Number(t.saldo),0);
+  const antCard=antAb.length?`<div class="card" style="padding:10px 14px;border-color:#e6d59a;background:#fffbea" title="Duplicatas descontadas (antecipadas): o dinheiro já entrou, líquido, no dia da antecipação. O cliente paga direto à instituição (conta escrow). Ficam abertas só para acompanhar esse pagamento — não são dinheiro a receber."><div class="k" style="font-size:11px;color:#7a5b12">JÁ ANTECIPADO · NÃO ENTRA NO CAIXA</div><div style="font-size:18px;font-weight:800;color:#7a5b12">${money(antTot)}</div><div class="s" style="font-size:11px">${antAb.length} título(s) · pago(s) à instituição</div></div>`:'';
   const chips=Object.keys(porEmp).sort().map(k=>{const on=emp===k;return `<div class="card" style="padding:10px 14px;cursor:pointer;${on?'border-color:#3a8f4f;box-shadow:0 0 0 2px #c4e3ca':''}" title="Clique para filtrar por esta empresa" onclick="APP.receberEmp('${encodeURIComponent(k)}')"><div class="k" style="font-size:11px;color:var(--muted)">${esc(k)}${on?' ✕':''}</div><div style="font-size:18px;font-weight:800;color:#3a8f4f">${money(porEmp[k])}</div><div class="s" style="font-size:11px">a receber</div></div>`;}).join('');
   const ef=$('receber_empfiltro'); if(ef) ef.innerHTML = emp?`<div style="margin:-4px 0 12px;font-size:12px">Filtrando por empresa: <b>${esc(emp)}</b> <button class="btn-sm" style="padding:1px 8px" onclick="APP.receberEmp('${encodeURIComponent(emp)}')">✕ limpar</button></div>`:'';
   const totJuros=fil.reduce((s,t)=>s+Number(t.juros||0),0);
   const jurosCard=totJuros>0?`<div class="card" style="padding:10px 14px;border-color:#bfe0c4"><div class="k" style="font-size:11px;color:var(--muted)">JUROS/MULTA RECEBIDOS</div><div style="font-size:18px;font-weight:800;color:#3a8f4f">${money(totJuros)}</div><div class="s" style="font-size:11px">no filtro</div></div>`:'';
-  const kp=$('receber_kpis'); if(kp) kp.innerHTML=statusCards(base,st,'rc_status','APP.receberFiltrar()','Recebido')+jurosCard+chips;
+  const kp=$('receber_kpis'); if(kp) kp.innerHTML=statusCards(base,st,'rc_status','APP.receberFiltrar()','Recebido')+jurosCard+antCard+chips;
   const body=$('receber_body'); if(!body) return;
   window.__RECSEL = new Set(); // reseta seleção ao refiltar
   const bulkBar = `<div id="receber_bulk" style="display:none;justify-content:space-between;align-items:center;gap:10px;background:#eef6ee;border:1px solid #bfe0c4;border-radius:8px;padding:8px 12px;margin-bottom:10px;flex-wrap:wrap">
@@ -7530,7 +7534,7 @@ function receberFiltrar(){
       `<input type="checkbox" class="rc_chk" value="${t.id}" data-saldo="${t.saldo}" data-cliente="${t.clienteId}" onchange="APP.receberSelCount()">`,
       dfmt(t.vencimento),
       t.filial?`<span class="pill gray" style="cursor:pointer" title="Filtrar por ${esc(t.filial.nome)} · ${esc(t.filial.cnpj||'')}" onclick="APP.receberEmp('${encodeURIComponent(t.filial.nome)}')">${esc(t.filial.nome)}</span>`:'<span class="muted">—</span>',
-      esc(nome[t.clienteId]||('#'+t.clienteId)), (t.nfNumero?`<span class="mono" style="font-weight:700">${esc(t.nfNumero)}</span>`+(t.notaFiscalId?'':' <span class="muted" style="font-size:9px">(doc.)</span>'):'<span class="muted">—</span>'),
+      esc(nome[t.clienteId]||('#'+t.clienteId))+obsTituloTag(t.obs,t), (t.nfNumero?`<span class="mono" style="font-weight:700">${esc(t.nfNumero)}</span>`+(t.notaFiscalId?'':' <span class="muted" style="font-size:9px">(doc.)</span>'):'<span class="muted">—</span>'),
       money(t.valor), money(t.pago), `<b>${money(t.saldo)}</b>`,
       tituloPill(t.status)+(t.status==='pago'&&t.pagoEm?`<div style="font-size:10px;color:#4a7a54;margin-top:2px" title="Dia em que o dinheiro entrou — é por ele que a conciliação casa com o extrato">📅 ${dfmt(t.pagoEm)}</div>`:''),
       `<div style="display:flex;gap:6px;justify-content:flex-end;flex-wrap:wrap"><span id="rcbol_${t.id}">${bancosBoletoBtn(t.id)}</span>${t.status!=='pago'?`<button class="btn-sm" onclick="APP.baixar('receber',${t.id},'${t.saldo}')">Receber</button>`:''}<button class="btn-sm" title="Imprimir demonstrativo de cobrança: só os títulos SELECIONADOS deste cliente; sem seleção, todos os títulos em aberto dele" onclick="APP.imprimirCobranca(${t.clienteId})">🖨 Cobrança</button><button class="btn-sm" onclick="APP.formReceberEdit(${t.id})">Editar</button><button class="btn-sm" style="color:#c14a34" onclick="APP.delRec('/financeiro/receber',${t.id})">Excluir</button></div>`
@@ -8078,7 +8082,7 @@ function pagarFiltrar(){
       t.filial?`<span class="pill gray" style="cursor:pointer" title="Filtrar por ${esc(t.filial.nome)} · ${esc(t.filial.cnpj||'')}" onclick="APP.pagarEmp('${encodeURIComponent(t.filial.nome)}')">${esc(t.filial.nome)}</span>`:'<span class="muted">—</span>',
       esc(t.categoria),
       (t.fornecedorId ? esc(nome[t.fornecedorId]||('#'+t.fornecedorId)) + ((window.__FORNPIX[t.fornecedorId]&&window.__FORNPIX[t.fornecedorId].pix)?` <button class="btn-sm" title="Copiar chave PIX" style="padding:1px 7px;margin-left:3px" onclick="APP.copiarPixForn(${t.fornecedorId})">🔑</button>`:'') : '—'),
-      esc(t.referencia||'—'), money(t.valor), `<b>${money(t.saldo)}</b>`,
+      esc(t.referencia||'—')+obsTituloTag(t.obs), money(t.valor), `<b>${money(t.saldo)}</b>`,
       tituloPill(t.status)
         + (t.status==='pago'&&t.pagoEm?`<div style="font-size:10px;color:#4a7a54;margin-top:2px" title="Dia em que o dinheiro saiu — é por ele que a conciliação casa com o extrato">📅 ${dfmt(t.pagoEm)}</div>`:'')
         + (t.status==='pago'&&t.bancoPagto?`<div style="font-size:10px;color:#4a7a54;margin-top:2px">🏦 ${esc(t.bancoPagto)}</div>`:'')
@@ -8830,10 +8834,31 @@ async function verBoleto(id){
     }
   }catch(e){ toast('Erro ao abrir boleto.','err'); }
 }
+/**
+ * Observação interna do título, embaixo do cliente/referência na lista.
+ * Uma linha só; o texto inteiro aparece ao passar o mouse e na edição.
+ * Desconto de duplicata ganha selo próprio: quem olha a lista precisa saber
+ * que o cliente paga na escrow, não na nossa conta.
+ */
+function obsTituloTag(obs, t){
+  const o=String(obs||'').trim();
+  const ant=t&&t.antecipadoEm;
+  if(!o && !ant) return '';
+  const desc=ant||/DESCONTAD|ANTECIPAD|BORDER[ÔO]/i.test(o);
+  const linha=o?o.split('\n')[0]:'';
+  const selo=ant
+    ? `<span class="pill gold" style="font-size:9px;padding:1px 6px;margin-right:4px" title="Duplicata descontada em ${dfmt(t.antecipadoEm)}${t.antecipacao?' · '+esc(t.antecipacao):''}${t.antecipacaoJuros!=null?' · juros '+money(t.antecipacaoJuros):''}. O dinheiro já entrou; o cliente paga direto à instituição. Não conta no a receber.">antecipada${t.antecipacao?' · '+esc(String(t.antecipacao).split('·')[0].trim()):''}</span>`
+    : (desc?'<span class="pill gold" style="font-size:9px;padding:1px 6px;margin-right:4px">descontada</span>':'📝 ');
+  return `<div title="${esc(o)}" style="font-size:10.5px;margin-top:3px;max-width:340px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:${desc?'#7a5b12':'var(--muted)'}">${selo}${esc(linha)}</div>`;
+}
+function obsCampo(v){
+  return `<div class="mrow"><label class="fl">Observação interna <span class="muted" style="font-weight:400">(não vai para o cliente)</span></label><textarea id="f_obs" class="inp" rows="4" maxlength="2000" style="resize:vertical;font-size:12.5px">${esc(v||'')}</textarea></div>`;
+}
 function formReceberEdit(id){
   const t = (window.__RECS||[]).find(x=>x.id===id); if(!t){ toast('Título não encontrado.','err'); return; }
   openModal(`<h3>Editar título a receber</h3>
     <div class="grid2">${field('f_venc','Vencimento','type="date" value="'+String(t.vencimento).slice(0,10)+'"')}${field('f_valor','Valor','type="number" step="0.01" value="'+Number(t.valor)+'"')}</div>
+    ${obsCampo(t.obs)}
     <p class="muted" style="font-size:12px">Já recebido: ${money(t.pago)} — o valor não pode ser menor. Para receber, use o botão "Receber".</p>
     ${Number(t.pago)>0?'':`<div style="border-top:1px solid var(--line);margin:10px 0 6px;padding-top:10px">
       <label class="fl" style="font-weight:700">Parcelar este título (opcional)</label>
@@ -8929,6 +8954,7 @@ async function parcelarReceber(id){
 }
 async function saveReceberEdit(id){
   const body={}; const v=val('f_venc'); if(v) body.vencimento=v; const vl=val('f_valor'); if(vl) body.valor=Number(vl);
+  if($('f_obs')) body.obs=$('f_obs').value;
   try{ await api('/financeiro/receber/'+id,{method:'PATCH',body}); closeModal(); toast('Título atualizado.','ok'); loadRoute(); }
   catch(e){ toast(e.message,'err'); }
 }
@@ -8946,6 +8972,7 @@ async function formPagarEdit(id){
     <div class="mrow"><label class="fl">Fornecedor / Oficina / Facção <span class="muted" style="font-size:10px">(escolha um ou digite um novo p/ cadastrar)</span></label>
       <input class="inp" id="f_forn" list="fornlist_pag" placeholder="digite p/ buscar ou cadastrar novo…" autocomplete="off" value="${curForn?esc(curForn.nome):''}">${dl}</div>
     ${field('f_ref','Referência','value="'+esc(t.referencia||'')+'"')}
+    ${obsCampo(t.obs)}
     <div class="grid2">${field('f_venc','Vencimento','type="date" value="'+String(t.vencimento).slice(0,10)+'"')}${field('f_valor','Valor','type="number" step="0.01" value="'+Number(t.valor)+'"')}</div>
     <div class="mrow"><label class="fl">Boleto ${t.temBoleto?`<button type="button" class="btn-sm" style="padding:1px 8px" onclick="APP.verBoleto(${id})">📎 ver anexo</button>`:'<span class="muted" style="font-size:10px">(nenhum anexado)</span>'}</label>
       <input class="inp" id="f_boleto" type="file" accept="application/pdf,image/*">
@@ -9007,6 +9034,7 @@ async function savePagarEdit(id){
   const filid=val('f_filial'); if(filid) body.filialId=Number(filid);
   const v=val('f_venc'); if(v) body.vencimento=v; const vl=val('f_valor'); if(vl) body.valor=Number(vl);
   Object.keys(body).forEach(k=>{ if(body[k]==='') delete body[k]; });
+  if($('f_obs')) body.obs=$('f_obs').value; // vazio = apagar a observação
   try{
     const bol=await lerBoletoInput('f_boleto'); if(bol){ body.boleto=bol.boleto; body.boletoNome=bol.boletoNome; }
     const fid=await resolverFornecedorId('f_forn'); if(fid) body.fornecedorId=fid;

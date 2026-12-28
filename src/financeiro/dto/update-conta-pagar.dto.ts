@@ -41,4 +41,10 @@ export class UpdateContaPagarDto {
   @IsString()
   @MaxLength(200)
   boletoNome?: string;
+
+  /** Observação interna (não vai para o cliente). '' apaga. */
+  @IsOptional()
+  @IsString()
+  @MaxLength(2000)
+  obs?: string;
 }

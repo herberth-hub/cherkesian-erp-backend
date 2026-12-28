@@ -1196,6 +1196,17 @@ model ContaReceber {
   //   null          = ainda não definido (títulos anteriores a out/2026)
   formaCobranca     String?
   boletos           Boleto[]
+  // OBSERVAÇÃO interna do título (não vai para o cliente). Ex.: duplicata
+  // descontada na Socred — borderô, juros, líquido e conta escrow.
+  obs               String?   @db.Text
+  // DUPLICATA DESCONTADA (antecipação de recebível). O dinheiro já entrou —
+  // líquido, no dia da antecipação — e o cliente paga direto à instituição.
+  // O título continua aberto para acompanhar esse pagamento (o cedente
+  // responde se o cliente não pagar), mas NÃO é dinheiro a entrar: toda
+  // projeção de "a receber" tem de deixá-lo de fora (ver antecipacao.util.ts).
+  antecipadoEm      DateTime?
+  antecipacao       String?   // instituição + nº do borderô (ex.: "Socred · borderô 252278")
+  antecipacaoJuros  Decimal?  @db.Decimal(12,2) // juros do desconto deste título
 
   // Sem estes, toda consulta de a receber varria a tabela inteira. Os três
   // filtros reais são: os da empresa por situação, os de um cliente e os de
@@ -1243,6 +1254,7 @@ model ContaPagar {
   boleto       String?      @db.Text // boleto anexado (data URI base64: PDF/imagem)
   boletoNome   String?      // nome original do arquivo do boleto
   status       TituloStatus @default(a_vencer)
+  obs          String?      @db.Text // observação interna (ex.: juros/IOF de um desconto de duplicata)
 
   // A tela de a pagar filtra por empresa + situação + vencimento, e a ficha do
   // fornecedor pelo fornecedor. Eram três varreduras de tabela.

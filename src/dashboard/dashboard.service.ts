@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { Acesso, Prisma } from '@prisma/client';
 import { FinanceiroService } from '../financeiro/financeiro.service';
+import { resumoAntecipados } from '../financeiro/antecipacao.util';
 import { AuthUser } from '../auth/auth.types';
 import { clientesDoRepresentante, ehVendedor, escopoCarteira } from '../common/rbac/carteira';
 import { perfilPodeAcessar, podeVerDinheiroDaEmpresa } from '../common/rbac/acesso.config';
@@ -233,12 +234,16 @@ export class DashboardService {
     // Só para perfis financeiros. Diz "a quem cobrar" (a receber) e "a quem pagar" (a pagar).
     let cobrancasDia: unknown = undefined;
     if (verFinanceiro) {
-      const [recAbertas, pagAbertas, clientesFin, fornecedoresFin] = await Promise.all([
-        this.prisma.contaReceber.findMany({ where: { empresaId, status: { not: 'pago' } }, select: { id: true, clienteId: true, documento: true, valor: true, pago: true, vencimento: true } }),
+      const [recAbertasTodas, pagAbertas, clientesFin, fornecedoresFin] = await Promise.all([
+        this.prisma.contaReceber.findMany({ where: { empresaId, status: { not: 'pago' } }, select: { id: true, clienteId: true, documento: true, valor: true, pago: true, vencimento: true, antecipadoEm: true } }),
         this.prisma.contaPagar.findMany({ where: { empresaId, status: { not: 'pago' } }, select: { id: true, fornecedorId: true, categoria: true, referencia: true, valor: true, pago: true, vencimento: true } }),
         this.prisma.cliente.findMany({ where: { empresaId }, select: { id: true, nome: true } }),
         this.prisma.fornecedor.findMany({ select: { id: true, nome: true } }),
       ]);
+      // Descontadas já viraram caixa e são pagas à instituição: fora do "a
+      // receber"/"cobrar hoje", mostradas à parte em `antecipado`.
+      const recDescontadas = resumoAntecipados(recAbertasTodas);
+      const recAbertas = recAbertasTodas.filter((t) => !t.antecipadoEm);
       const nomeCli = new Map(clientesFin.map((c) => [c.id, c.nome]));
       const nomeForn = new Map(fornecedoresFin.map((f) => [f.id, f.nome]));
       const diasVenc = (v: Date) => Math.round((new Date(v).setHours(0, 0, 0, 0) - hojeMid.getTime()) / 86400000);
@@ -290,6 +295,7 @@ export class DashboardService {
       cobrancasDia = {
         ...(cobrancasDia as Record<string, unknown>),
         abertoReceber: { qtd: recTodos.length, total: somaLst(recTodos), itens: recTodos.slice(0, 60) },
+        antecipado: recDescontadas,
         abertoPagar: { qtd: pagTodos.length, total: somaLst(pagTodos), itens: pagTodos.slice(0, 60) },
       };
     }

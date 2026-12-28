@@ -5,6 +5,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { CreateComissaoDto } from './dto/create-comissao.dto';
 import { UpdateComissaoDto } from './dto/update-comissao.dto';
 import { calcularStatusTitulo } from './titulo-status.util';
+import { NAO_ANTECIPADO, resumoAntecipados } from './antecipacao.util';
 
 /** Comissão + a venda que a gerou (número do PV, cliente e NFs) — rastreio na própria linha. */
 export type ComissaoComOrigem = Comissao & {
@@ -43,7 +44,10 @@ export class FinanceiroService {
     const hoje = new Date();
 
     const recebido = receber.reduce((s, t) => s.plus(t.pago), D());
-    const aReceberAberto = receber.reduce((s, t) => s.plus(t.valor.minus(t.pago)), D());
+    // Duplicata descontada já virou caixa: fica fora do "a receber" e da
+    // projeção, e aparece à parte (antecipado) para ninguém contar com ela.
+    const receberCaixa = receber.filter((t) => !t.antecipadoEm);
+    const aReceberAberto = receberCaixa.reduce((s, t) => s.plus(t.valor.minus(t.pago)), D());
     const pago = pagar.reduce((s, t) => s.plus(t.pago), D());
     const aPagarAberto = pagar.reduce((s, t) => s.plus(t.valor.minus(t.pago)), D());
 
@@ -73,8 +77,9 @@ export class FinanceiroService {
         aReceber: aReceberAberto.toFixed(2),
         aPagar: aPagarAberto.toFixed(2),
       },
+      antecipado: resumoAntecipados(receber),
       saldoProjetado: saldoProjetado.toFixed(2),
-      receberPorVencimento: bucket(receber),
+      receberPorVencimento: bucket(receberCaixa),
       pagarPorVencimento: bucket(pagar),
     };
   }
@@ -109,6 +114,7 @@ export class FinanceiroService {
     const dia = (k: string) => { if (!dias.has(k)) dias.set(k, { entradas: [], saidas: [] }); return dias.get(k)!; };
 
     for (const t of receber) {
+      if (t.antecipadoEm) continue; // descontada: o dinheiro já entrou (ver antecipacao.util)
       const vk = diaKey(t.vencimento);
       if (vk > fimKey) continue; // fora da janela (futuro além do fim)
       const k = clampKey(t.vencimento);
@@ -182,6 +188,8 @@ export class FinanceiroService {
     return {
       periodo: { de: iniKey, ate: fimKey },
       saldoInicial: saldoInicial.toFixed(2),
+      // Descontadas que venceriam na janela: fora das entradas, mas listadas.
+      antecipado: resumoAntecipados(receber.filter((t) => diaKey(t.vencimento) <= fimKey)),
       totais: { entrada: totalEntrada.toFixed(2), saida: totalSaida.toFixed(2), liquido: (totalEntrada - totalSaida).toFixed(2), saldoFinal: (lista.length ? lista[lista.length - 1].saldoAcumulado : saldoInicial).toFixed(2) },
       dias: lista.map((d) => ({
         data: d.data,

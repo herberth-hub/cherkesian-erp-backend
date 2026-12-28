@@ -18,6 +18,7 @@ import { RhService } from '../rh/rh.service';
 import { CreateClienteDto } from '../clientes/dto/create-cliente.dto';
 import { CreatePedidoDto } from '../pedidos/dto/create-pedido.dto';
 import { buscarClientes, buscarProdutos, normCod, normTxt } from './busca-erp';
+import { AVISO_ANTECIPADO, resumoAntecipados } from '../financeiro/antecipacao.util';
 
 /** Mensagem trocada com o assistente (texto simples, sem blocos de ferramenta). */
 export interface ChatMsg {
@@ -634,11 +635,13 @@ export class AgenteService {
     const [pedidos, ops, receber, materiais] = await Promise.all([
       this.prisma.pedido.groupBy({ by: ['etapa'], where: { empresaId }, _count: { _all: true } }),
       this.prisma.oP.groupBy({ by: ['status'], _count: { _all: true } }),
-      this.prisma.contaReceber.findMany({ where: { empresaId, status: { not: 'pago' } }, select: { valor: true, pago: true, vencimento: true } }),
+      this.prisma.contaReceber.findMany({ where: { empresaId, status: { not: 'pago' } }, select: { valor: true, pago: true, vencimento: true, antecipadoEm: true } }),
       this.prisma.material.findMany({ where: { empresaId }, select: { codigo: true, descricao: true, saldo: true, minimo: true, unidade: true } }),
     ]);
     const hoje = new Date();
-    const receberAberto = receber.reduce((s, c) => s + (num(c.valor) - num(c.pago)), 0);
+    // Duplicata descontada já virou caixa (paga à instituição): fora do total.
+    const receberAberto = receber.filter((c) => !c.antecipadoEm).reduce((s, c) => s + (num(c.valor) - num(c.pago)), 0);
+    const antecipado = resumoAntecipados(receber);
     const abaixoMinimo = materiais.filter((m) => num(m.saldo) < num(m.minimo)).map((m) => ({ codigo: m.codigo, descricao: m.descricao, saldo: num(m.saldo), minimo: num(m.minimo), unidade: m.unidade }));
     return {
       pedidos_por_etapa: Object.fromEntries(pedidos.map((p) => [p.etapa, p._count._all])),
@@ -646,7 +649,8 @@ export class AgenteService {
       ...(verDinheiro
         ? {
             contas_a_receber_em_aberto: Number(receberAberto.toFixed(2)),
-            titulos_a_receber_vencidos: receber.filter((c) => c.vencimento < hoje).length,
+            titulos_a_receber_vencidos: receber.filter((c) => !c.antecipadoEm && c.vencimento < hoje).length,
+            ...(antecipado.qtd ? { a_receber_ja_antecipado: antecipado } : {}),
           }
         : {}),
       materiais_abaixo_do_minimo: abaixoMinimo,
@@ -921,7 +925,7 @@ export class AgenteService {
     const hoje = new Date();
     const registros =
       tipo === 'receber'
-        ? await this.prisma.contaReceber.findMany({ where: { empresaId, status: { not: 'pago' } }, orderBy: { vencimento: 'asc' }, take: clampLimite(input.limite, 30), select: { vencimento: true, valor: true, pago: true, status: true } })
+        ? await this.prisma.contaReceber.findMany({ where: { empresaId, status: { not: 'pago' } }, orderBy: { vencimento: 'asc' }, take: clampLimite(input.limite, 30), select: { vencimento: true, valor: true, pago: true, status: true, antecipadoEm: true, antecipacao: true } })
         : await this.prisma.contaPagar.findMany({ where: { empresaId, status: { not: 'pago' } }, orderBy: { vencimento: 'asc' }, take: clampLimite(input.limite, 30), select: { vencimento: true, valor: true, pago: true, status: true, categoria: true } });
     const lista = registros.map((c) => {
       const saldo = num(c.valor) - num(c.pago);
@@ -933,10 +937,23 @@ export class AgenteService {
         saldo: Number(saldo.toFixed(2)),
         status: c.status,
         vencido: c.vencimento < hoje,
+        // Descontada: o dinheiro já entrou; o cliente paga à instituição.
+        ...('antecipadoEm' in c && c.antecipadoEm
+          ? { ja_antecipado: true, antecipado_em: (c as { antecipacao?: string | null }).antecipacao ?? 'instituição financeira', aviso: AVISO_ANTECIPADO }
+          : {}),
       };
     });
     const filtrada = input.somente_vencidos ? lista.filter((c) => c.vencido) : lista;
-    return { total_em_aberto: Number(filtrada.reduce((s, c) => s + c.saldo, 0).toFixed(2)), quantidade: filtrada.length, titulos: filtrada };
+    const caixa = filtrada.filter((c) => !('ja_antecipado' in c));
+    const descontadas = filtrada.filter((c) => 'ja_antecipado' in c);
+    return {
+      total_em_aberto: Number(caixa.reduce((s, c) => s + c.saldo, 0).toFixed(2)),
+      quantidade: caixa.length,
+      ...(descontadas.length
+        ? { ja_antecipado: { quantidade: descontadas.length, total: Number(descontadas.reduce((s, c) => s + c.saldo, 0).toFixed(2)), aviso: AVISO_ANTECIPADO } }
+        : {}),
+      titulos: filtrada,
+    };
   }
 }
 
