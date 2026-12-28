@@ -16608,8 +16608,10 @@ function notifIcone(t){ return t==='op_nova'?'🏭':(t==='pedido_novo'?'🧾':(t
 function notifModal(list){
   const card=n=>{
     const temRef = n.refTipo && n.refId;
-    const impLabel = n.refTipo==='op'?'🖨 Imprimir OP & ciente':'🖨 Abrir & ciente';
-    const imp = temRef?`<button class="btn-sm" onclick="APP.notifImprimir(${n.id},'${esc(n.refTipo)}',${n.refId})">${impLabel}</button>`:'';
+    // Aviso de etiqueta de composição imprime AS ETIQUETAS da OP, não a OP.
+    const ehEtiq = n.tipo==='etiqueta_composicao';
+    const impLabel = ehEtiq?'🏷 Imprimir etiquetas & ciente':(n.refTipo==='op'?'🖨 Imprimir OP & ciente':'🖨 Abrir & ciente');
+    const imp = temRef?`<button class="btn-sm" onclick="APP.notifImprimir(${n.id},'${esc(n.refTipo)}',${n.refId},'${esc(n.tipo||'')}')">${impLabel}</button>`:'';
     return `<div style="border:1px solid #efe2b8;background:#fff;border-radius:8px;padding:10px 12px;margin-bottom:8px">
       <div style="font-weight:800;font-size:13px;color:#242a26">${notifIcone(n.tipo)} ${esc(n.titulo)}</div>
       <div style="font-size:12px;color:#5a564c;margin:3px 0 8px">${esc(n.mensagem)}</div>
@@ -16630,8 +16632,9 @@ async function notifCienteTodas(){
   try{ await api('/notificacoes/ciente-todas',{method:'POST',silent:true}); }catch(e){}
   window.__NOTIF=[]; closeModal(); toast('Ciente de todas as novas tarefas.','ok');
 }
-async function notifImprimir(id, refTipo, refId){
+async function notifImprimir(id, refTipo, refId, tipo){
   await notifCiente(id);
+  if(tipo==='etiqueta_composicao' && refId){ etiqComposicao(refId); return; }
   if(refTipo && refId){ gerarDoc(refTipo==='op'?'op':'proposta', refId); }
 }
 
