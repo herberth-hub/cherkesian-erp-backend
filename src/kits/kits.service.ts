@@ -419,9 +419,41 @@ export class KitsService {
       throw new BadRequestException(`Este controle saiu com a NF de remessa ${remessaAberta.numero}. Informe o nº da NF de RETORNO da industrialização para dar entrada.`);
     }
 
+    // ===== Retorno PARCIAL (por tamanho) =====
+    // A oficina devolve parte do pacote e cobra só essa parte. O kit é desmembrado:
+    // o que voltou dá entrada aqui; o saldo vira um kit novo, ainda em facção, no
+    // mesmo controle — e só vira conta a pagar quando voltar.
+    let parcial: { volta: Record<string, number>; fica: Record<string, number>; qtd: number; resto: number; codigoSaldo: string } | null = null;
+    if (dto.grade && Object.keys(dto.grade).length) {
+      const enviada: Record<string, number> = (kit.grade as Record<string, number> | null) ?? { [kit.tamanho]: kit.pecasTotal };
+      const volta: Record<string, number> = {};
+      for (const [t, q] of Object.entries(dto.grade)) {
+        const n = Number(q);
+        if (!Number.isInteger(n) || n < 0) throw new BadRequestException(`Tamanho ${t}: quantidade inválida (${q}).`);
+        const levou = Number(enviada[t] ?? 0);
+        if (n > levou) throw new BadRequestException(`Tamanho ${t}: voltaram ${n}, mas o kit ${kit.codigo} levou ${levou}.`);
+        if (n > 0) volta[t] = n;
+      }
+      const fica: Record<string, number> = {};
+      for (const [t, q] of Object.entries(enviada)) {
+        const r = Number(q) - (volta[t] ?? 0);
+        if (r > 0) fica[t] = r;
+      }
+      const soma = (g: Record<string, number>) => Object.values(g).reduce((s, v) => s + v, 0);
+      const qtd = soma(volta);
+      const resto = soma(fica);
+      if (qtd === 0) throw new BadRequestException('Retorno parcial: informe ao menos uma peça que voltou.');
+      if (resto > 0) {
+        if (kit.jogos !== kit.pecasTotal) {
+          throw new BadRequestException(`O kit ${kit.codigo} é de conjunto (${kit.jogos} jogos / ${kit.pecasTotal} peças): retorno parcial ainda não é aceito para ele.`);
+        }
+        parcial = { volta, fica, qtd, resto, codigoSaldo: await this.proximoCodigoKit(new Date()) };
+      }
+    }
+
     // ===== Conferência de faltas / anomalia =====
     const faltas = Math.max(0, Math.floor(Number(dto.qtdFaltas ?? 0)));
-    const qtdRetornada = dto.qtd ?? kit.jogos;
+    const qtdRetornada = parcial ? parcial.qtd : (dto.qtd ?? kit.jogos);
     let ocReposicao: { numero: string; quantidade: number } | null = null;
     let autorizacaoPcp: string | null = null;
 
@@ -464,12 +496,37 @@ export class KitsService {
       ? ` · FALTAS: ${faltas}${ocReposicao ? ' · Reposição OC ' + ocReposicao.numero : autorizacaoPcp ? ' · Reposição DISPENSADA (PCP: ' + autorizacaoPcp + ')' : ''}`
       : ' · conferência OK (sem faltas)';
 
-    const { k: atualizado, contaPagar } = await this.prisma.$transaction(async (tx) => {
+    const resumoGrade = (g: Record<string, number>) => Object.entries(g).map(([t, q]) => `${t} ${q}`).join(' · ');
+    const { k: atualizado, contaPagar, saldo } = await this.prisma.$transaction(async (tx) => {
+      // Parcial: o kit passa a ser SÓ a parte que voltou (grade/peças), e o saldo
+      // nasce como kit novo em facção com os mesmos dados de rastreio.
+      let saldo: { codigo: string; pecas: number; grade: Record<string, number> } | null = null;
+      if (parcial) {
+        const novo = await tx.kit.create({
+          data: {
+            empresaId, codigo: parcial.codigoSaldo, pedidoId: kit.pedidoId, opId: kit.opId, loteTecidoId: kit.loteTecidoId,
+            clienteNome: kit.clienteNome, modelo: kit.modelo, variante: kit.variante, cor: kit.cor,
+            tamanho: Object.keys(parcial.fica).join('·'), grade: parcial.fica, jogos: parcial.resto, pecasTotal: parcial.resto,
+            ordemProducao: kit.ordemProducao, ordemCorte: kit.ordemCorte, enfesto: kit.enfesto, mesaCorte: kit.mesaCorte,
+            operadorCorte: kit.operadorCorte, dataCorte: kit.dataCorte, faccaoId: kit.faccaoId, faccaoNome: kit.faccaoNome,
+            caixa: kit.caixa, transportador: kit.transportador, remessaNfId: kit.remessaNfId, remessaNfNumero: kit.remessaNfNumero,
+            controleFaccao: kit.controleFaccao, operacaoFaccao: kit.operacaoFaccao, loteTecidoNf: kit.loteTecidoNf,
+            custoMaoObra: kit.custoMaoObra, status: 'em_faccao', expedidoEm: kit.expedidoEm, expedidoPor: kit.expedidoPor,
+            obs: kit.obs, criadoPor: usuario,
+          },
+        });
+        await tx.kitEvento.create({ data: { empresaId, kitId: novo.id, evento: 'criado', detalhe: `Saldo do kit ${kit.codigo} que ficou na facção (retorno parcial ${dto.retornoNf}): ${resumoGrade(parcial.fica)} = ${parcial.resto} peça(s)`, usuario, ip } });
+        saldo = { codigo: novo.codigo, pecas: parcial.resto, grade: parcial.fica };
+      }
       const k = await tx.kit.update({
         where: { id: kit.id },
-        data: { status: 'retornado', retornadoEm: new Date(), retornadoPor: usuario, qtdRetornada, retornoNfNumero: dto.retornoNf, obs: dto.obs ?? kit.obs },
+        data: {
+          status: 'retornado', retornadoEm: new Date(), retornadoPor: usuario, qtdRetornada, retornoNfNumero: dto.retornoNf, obs: dto.obs ?? kit.obs,
+          ...(parcial ? { grade: parcial.volta, tamanho: Object.keys(parcial.volta).join('·'), jogos: parcial.qtd, pecasTotal: parcial.qtd } : {}),
+        },
       });
-      await tx.kitEvento.create({ data: { empresaId, kitId: kit.id, evento: 'retornado', detalhe: `Retorno (${dto.retornoNf}) · Qtd: ${qtdRetornada}${detFaltas}${dto.obs ? ' · ' + dto.obs : ''}`, usuario, ip } });
+      const detParcial = parcial && saldo ? ` · PARCIAL: voltou ${resumoGrade(parcial.volta)}; saldo ${parcial.resto} peça(s) segue na facção no kit ${saldo.codigo}` : '';
+      await tx.kitEvento.create({ data: { empresaId, kitId: kit.id, evento: 'retornado', detalhe: `Retorno (${dto.retornoNf}) · Qtd: ${qtdRetornada}${detParcial}${detFaltas}${dto.obs ? ' · ' + dto.obs : ''}`, usuario, ip } });
 
       // Ao dar entrada, gera a CONTA A PAGAR da mão de obra do terceiro (interno não gera),
       // vinculada à OS/OP. Idempotente pela referência (não duplica ao reprocessar).
@@ -488,7 +545,7 @@ export class KitsService {
           contaPagar = { referencia: ref, valor };
         }
       }
-      return { k, contaPagar };
+      return { k, contaPagar, saldo };
     }, { maxWait: 15_000, timeout: 30_000 });
 
     // Fecha a NF de remessa quando NÃO há mais kits do controle em facção (todos voltaram).
@@ -504,8 +561,9 @@ export class KitsService {
         ? `Kit ${kit.codigo} retornado com ${faltas} falta(s). OC de reposição ${ocReposicao.numero} gerada.`
         : `Kit ${kit.codigo} retornado com ${faltas} falta(s). Reposição dispensada (autorizada pelo PCP: ${autorizacaoPcp}).`)
       : `Kit ${kit.codigo} retornado da facção — conferência OK.`;
-    const msgFinal = contaPagar ? `${msg} Conta a pagar gerada: R$ ${contaPagar.valor.toFixed(2)}.` : msg;
-    return { ja: false, mensagem: msgFinal, kit: atualizado, faltas, ocReposicao, autorizacaoPcp, contaPagar };
+    const msgSaldo = saldo ? ` Retorno parcial: ${saldo.pecas} peça(s) seguem na facção no kit ${saldo.codigo}.` : '';
+    const msgFinal = (contaPagar ? `${msg} Conta a pagar gerada: R$ ${contaPagar.valor.toFixed(2)}.` : msg) + msgSaldo;
+    return { ja: false, mensagem: msgFinal, kit: atualizado, faltas, ocReposicao, autorizacaoPcp, contaPagar, saldo };
   }
 
   /** Próximo número de OC (mesmo padrão do módulo de compras: OC-0001). */

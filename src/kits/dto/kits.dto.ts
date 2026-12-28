@@ -57,6 +57,13 @@ export class RetornarKitDto {
   @IsString() @IsNotEmpty({ message: 'Informe a NF de retorno da facção para dar entrada no kit.' }) @MaxLength(40) retornoNf!: string;
   @IsOptional() @IsInt() @Min(0) qtd?: number;
   @IsOptional() @IsString() @MaxLength(300) obs?: string;
+  /**
+   * RETORNO PARCIAL: peças que voltaram, por tamanho ({ "M": 20, "G": 10 }).
+   * Voltando menos que o pacote, o kit é desmembrado: a parte que voltou dá
+   * entrada (e só ela vira conta a pagar) e o saldo vira um kit novo que
+   * continua na facção, no mesmo controle/OS. Sem grade = voltou o kit inteiro.
+   */
+  @IsOptional() @IsObject() grade?: Record<string, number>;
   // ===== Conferência de faltas / anomalia no retorno =====
   /** Quantidade de peças faltando ou com anomalia (0 = veio tudo certo). */
   @IsOptional() @IsInt() @Min(0) qtdFaltas?: number;
