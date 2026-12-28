@@ -153,7 +153,13 @@ export function prepararReenvio(payloadOriginal: unknown, cadastro: CadastroDest
     const info = payload['informacoes_adicionais_contribuinte'];
     if (mexeu && typeof info === 'string') {
       const lista = (dups as Array<Record<string, unknown>>).map((d) => br(String(d['data_vencimento'] ?? ''))).join(', ');
-      payload['informacoes_adicionais_contribuinte'] = info.replace(/Vencimento: \d{2}\/\d{2}\/\d{4}(?:, \d{2}\/\d{2}\/\d{4})*/, `Vencimento: ${lista}`);
+      // Formato novo ("PARCELAMENTO: parcela 1/3 R$ x venc. dd/mm/aaaa; …"): troca
+      // a data de cada parcela, na ordem das duplicatas.
+      let i = 0;
+      const novas = (dups as Array<Record<string, unknown>>).map((d) => br(String(d['data_vencimento'] ?? '')));
+      payload['informacoes_adicionais_contribuinte'] = info
+        .replace(/Vencimento: \d{2}\/\d{2}\/\d{4}(?:, \d{2}\/\d{2}\/\d{4})*/, `Vencimento: ${lista}`)
+        .replace(/(parcela \d+\/\d+ R\$ [\d.,]+ venc\. )\d{2}\/\d{2}\/\d{4}/g, (m, pre: string) => (i < novas.length ? pre + novas[i++] : m));
     }
   }
 

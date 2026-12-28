@@ -186,9 +186,16 @@ export class NfeService {
     const vFrete = bonificacao ? 0 : Number(transporte?.valorFrete != null ? transporte.valorFrete : (pedido?.valorFrete ?? 0));
     const valorComFrete = vFrete > 0 ? valor.plus(vFrete) : valor;
     // Cobrança/vencimento a partir da forma de pagamento do pedido (aparece no DANFE).
+    //
+    // Se a mercadoria saiu antes da nota e a expedição já lançou os títulos,
+    // as parcelas da NF são ESSES títulos (valor e vencimento reais) — e não
+    // uma conta refeita a partir da forma de pagamento, que diria outra data.
     const cobranca = (bonificacao || futura)
       ? { duplicatas: undefined, primeiroVenc: new Date(), venctoTxt: undefined as string | undefined }
-      : this.duplicatasDePedido(pedido?.formaPagamento, Number(valorComFrete));
+      : ((await this.cobrancaDosTitulosDoDespacho(empresaId, exp.pedidoId, exp.numero, Number(valorComFrete)))
+        ?? this.duplicatasDePedido(pedido?.formaPagamento, Number(valorComFrete)));
+    // Venda a prazo não sai sem parcelamento (ver parcelamentoTxt).
+    if (pedido && !bonificacao && !futura) this.exigirParcelamento(pedido.numero, pedido.formaPagamento, cobranca.duplicatas);
     const infoAdic = [
       // Nosso nº do pedido de venda — facilita rastrear o pedido de origem a partir da NF.
       pedido?.numero ? `Pedido de venda: ${pedido.numero}` : null,
@@ -394,6 +401,7 @@ export class NfeService {
     const sinal = Math.max(0, Math.min(Number(valor), Number(opts?.sinalRecebido || 0)));
     const residual = Number((Number(valor) - sinal).toFixed(2));
     const cobranca = this.duplicatasDePedido(pedido.formaPagamento, residual > 0 ? residual : Number(valor));
+    if (residual > 0) this.exigirParcelamento(pedido.numero, pedido.formaPagamento, cobranca.duplicatas);
 
     const serie = filial.nfeSerie;
     const numeroSeq = filial.nfeProximoNumero;
@@ -402,6 +410,11 @@ export class NfeService {
       `Simples faturamento - venda para entrega futura. Pedido ${pedido.numero}.`,
       sinal > 0 ? `Sinal ja recebido: R$ ${sinal.toFixed(2)}. Residual a cobrar: R$ ${residual.toFixed(2)}.` : '',
       'Mercadoria sera entregue com NF(s) de remessa (CFOP 5116/6116) referenciando esta nota.',
+      // A nota de faturamento é a que COBRA: tem de dizer as parcelas e onde pagar
+      // (a 2906 saiu sem isso e precisou de carta de correção p/ a antecipação).
+      residual > 0 && pedido.formaPagamento ? `Forma de pagamento: ${pedido.formaPagamento}.` : '',
+      residual > 0 && cobranca.venctoTxt ? `${cobranca.venctoTxt}.` : '',
+      residual > 0 ? (this.dadosPagamentoTxt(filial) ?? '') : '',
     ].filter(Boolean).join(' ');
 
     const payload = await this.montarPayload(filial, cliente, { pecas: totalPecas, volumes: opts?.volumes }, itensNf, serie, numeroSeq, valor, infoAdic, {
@@ -636,7 +649,7 @@ export class NfeService {
     if (diasV > 0 && !futuraAv) {
       const iso = vencimentoData.toISOString().slice(0, 10);
       duplicatas = [{ numero: '001', data_vencimento: iso, valor: Number(valor.toFixed(2)) }];
-      venctoTxt = `Vencimento: ${iso.split('-').reverse().join('/')} (${diasV} dias)`;
+      venctoTxt = this.parcelamentoTxt(duplicatas);
     }
     const infoAdic = [
       (dto.observacoes || '').trim() || null,
@@ -1827,6 +1840,82 @@ export class NfeService {
     return `DADOS PARA PAGAMENTO: ${limpo}`;
   }
 
+  /**
+   * PARCELAMENTO nas informações complementares: nº da parcela, valor e
+   * vencimento de cada uma.
+   *
+   * Regra do Herberth (28/12/2026): nota a prazo SEMPRE tem de trazer o
+   * parcelamento. A Socred/FIDC antecipa título POR PARCELA e precisa ler na
+   * própria nota quanto vence e quando. "Vencimento: 15/01, 30/01, 14/02" sem
+   * o valor de cada parcela, ou "Forma de pagamento: A COMBINAR" sem parcela
+   * nenhuma, custou carta de correção nas NFs 2906, 2908, 2910 e 2911.
+   */
+  private parcelamentoTxt(dups?: Array<{ data_vencimento: string; valor: number }>): string | undefined {
+    if (!dups || !dups.length) return undefined;
+    const n = dups.length;
+    const brl = (v: number) => 'R$ ' + v.toFixed(2).replace('.', ',').replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+    return 'PARCELAMENTO: ' + dups
+      .map((d, i) => `parcela ${i + 1}/${n} ${brl(Number(d.valor))} venc. ${d.data_vencimento.split('-').reverse().join('/')}`)
+      .join('; ');
+  }
+
+  /** Forma de pagamento que é à vista de verdade — não há parcela a declarar. */
+  private formaAVista(forma: string | null | undefined): boolean {
+    return /vista|antecipad|pix|dinheiro|cart[aã]o|d[eé]bito/i.test(String(forma ?? ''));
+  }
+
+  /**
+   * A TRAVA: venda a prazo não é transmitida sem parcelamento.
+   *
+   * "A COMBINAR", "boleto" ou forma em branco não dizem prazo nenhum — a nota
+   * sairia sem duplicata e sem vencimento, e a CC-e depois é a única saída.
+   * Barrar ANTES de transmitir não consome número nem gera nada na SEFAZ.
+   */
+  private exigirParcelamento(
+    pedidoNumero: string | null | undefined,
+    forma: string | null | undefined,
+    dups: Array<unknown> | undefined,
+  ): void {
+    if (dups && dups.length) return;
+    if (this.formaAVista(forma)) return;
+    throw new BadRequestException(
+      `A nota${pedidoNumero ? ' do pedido ' + pedidoNumero : ''} sairia sem o parcelamento: a forma de pagamento ` +
+      `"${String(forma ?? '').trim() || 'em branco'}" não traz os prazos. Informe no pedido os dias de cada parcela ` +
+      '(ex.: 30/45/60 ou 28 DDL) — ou "à vista" — e emita de novo.',
+    );
+  }
+
+  /**
+   * Cobrança a partir dos títulos que o DESPACHO SEM NF já lançou para esta
+   * expedição. Só vale se os títulos somam o valor da nota e nenhum está
+   * vencido (duplicata com vencimento antes da emissão é rejeitada); fora
+   * disso devolve null e a nota usa a forma de pagamento do pedido.
+   */
+  private async cobrancaDosTitulosDoDespacho(
+    empresaId: number,
+    pedidoId: number | null | undefined,
+    expedicaoNumero: string | null | undefined,
+    valorNf: number,
+  ): Promise<{ duplicatas: Array<{ numero: string; data_vencimento: string; valor: number }>; venctoTxt?: string; primeiroVenc: Date } | null> {
+    if (!pedidoId || !expedicaoNumero) return null;
+    const ts = await this.prisma.contaReceber.findMany({
+      where: { empresaId, pedidoId, notaFiscalId: null, documento: expedicaoNumero },
+      orderBy: { vencimento: 'asc' },
+      select: { valor: true, vencimento: true },
+    });
+    if (!ts.length) return null;
+    const soma = ts.reduce((s, t) => s + Number(t.valor), 0);
+    if (Math.abs(soma - valorNf) > 0.01) return null;
+    const hoje = new Date(); hoje.setHours(0, 0, 0, 0);
+    if (ts.some((t) => new Date(t.vencimento) < hoje)) return null;
+    const duplicatas = ts.map((t, i) => ({
+      numero: String(i + 1).padStart(3, '0'),
+      data_vencimento: new Date(t.vencimento).toISOString().slice(0, 10),
+      valor: Number(Number(t.valor).toFixed(2)),
+    }));
+    return { duplicatas, venctoTxt: this.parcelamentoTxt(duplicatas), primeiroVenc: new Date(ts[0].vencimento) };
+  }
+
   private duplicatasDePedido(forma: string | null | undefined, valor: number): {
     duplicatas?: Array<{ numero: string; data_vencimento: string; valor: number }>;
     venctoTxt?: string;
@@ -1848,7 +1937,7 @@ export class NfeService {
       return { numero: String(i + 1).padStart(3, '0'), data_vencimento: dt.toISOString().slice(0, 10), valor: v };
     });
     const primeiroVenc = new Date(hoje); primeiroVenc.setDate(primeiroVenc.getDate() + dias[0]);
-    const venctoTxt = `Vencimento: ${duplicatas.map((x) => x.data_vencimento.split('-').reverse().join('/')).join(', ')}`;
+    const venctoTxt = this.parcelamentoTxt(duplicatas);
     return { duplicatas, venctoTxt, primeiroVenc };
   }
 
