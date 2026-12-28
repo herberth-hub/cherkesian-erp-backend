@@ -160,14 +160,23 @@ export function quebrarLinhas(texto: string, porLinha: number, maxLinhas: number
  * etiquetas no ZPL, mantém o arquivo pequeno e deixa a impressora fazer o que
  * ela faz melhor.
  */
-export function montarZplComposicao(d: DadosEtiquetaComposicao): string {
-  const qr = JSON.stringify({
+/**
+ * O conteúdo do QR da etiqueta. É o mesmo no ZPL (Zebra) e na página de
+ * impressão pelo navegador (celular) — a peça tem de ser rastreável igual,
+ * venha de qual impressora vier.
+ */
+export function conteudoQrComposicao(d: DadosEtiquetaComposicao): string {
+  return JSON.stringify({
     op: zpl(d.op, 20),
     prod: zpl(d.codigoProduto, 20),
     tam: zpl(d.tamanho, 8),
     data: d.data.toISOString().slice(0, 10),
     v: '1',
   }).replace(/[\^~]/g, ' ');
+}
+
+export function montarZplComposicao(d: DadosEtiquetaComposicao): string {
+  const qr = conteudoQrComposicao(d);
 
   const comp = quebrarLinhas(String(d.composicao ?? '').toUpperCase(), 26, 2);
   const linhas: string[] = ['^XA', '^CI28', `^PW${LARGURA}`, `^LL${ALTURA}`];

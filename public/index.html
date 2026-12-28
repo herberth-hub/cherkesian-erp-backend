@@ -10443,7 +10443,72 @@ async function etiqComposicao(id){
     <table class="tb"><thead><tr><th>Tamanho</th><th style="text-align:right">Cortadas</th><th style="text-align:right">Impressas</th><th style="text-align:right">Faltam</th><th></th></tr></thead>
       <tbody>${linhas||'<tr><td colspan="5" class="muted">Nenhum corte apontado nesta OP ainda.</td></tr>'}</tbody></table>
     <div class="muted" style="font-size:11px;margin-top:7px">Uma etiqueta por peça. O número da OP sai impresso e no QR — é o que rastreia a peça de volta até esta ordem.</div>
-    <div class="mactions"><button class="btn-sm" onclick="APP.closeModal()">Fechar</button></div>`);
+    <div class="mactions"><button class="btn-sm" onclick="APP.closeModal()">Fechar</button>${(r.linhas||[]).length?`<button class="btn-primary" onclick="APP.closeModal();APP.etiqComposicaoTodas(${id})">🏷 Imprimir todas (${(r.linhas||[]).reduce((s,l)=>s+(l.faltam>0?l.faltam:0),0)||(r.linhas||[]).reduce((s,l)=>s+l.devidas,0)})</button>`:''}</div>`);
+}
+/**
+ * TODAS as etiquetas de composição da OP numa página só, como as etiquetas
+ * de estoque: uma etiqueta por peça, todos os tamanhos, escolhe Zebra 40×60
+ * (1 por etiqueta) ou folha A4 e manda imprimir. Depois pergunta se saíram
+ * todas, para registrar — a impressora não avisa quando come uma etiqueta.
+ */
+async function etiqComposicaoTodas(id){
+  let r; try{ r=await api('/ops/'+id+'/etiqueta-composicao'); }catch(e){ toast(e.message,'err'); return; }
+  window.__ETIQCOMP=r;
+  const ls=r.linhas||[];
+  if(!ls.length){ uiAlert({tipo:'info',titulo:'Sem corte apontado',ok:'Fechar',msg:'Esta OP ainda não tem corte apontado — não há etiqueta de composição para imprimir.'}); return; }
+  const pend=ls.filter(l=>l.faltam>0);
+  const reimp=!pend.length; // tudo já impresso: reimpressão da grade cheia
+  const alvo=(reimp?ls:pend).map(l=>({l:l,qtd:reimp?l.devidas:l.faltam}));
+  const total=alvo.reduce((s,a)=>s+a.qtd,0);
+  if(reimp && !(await uiConfirm({titulo:'Etiquetas já impressas',ok:'Reimprimir '+total,msg:'Todas as etiquetas de '+r.op+' já constam como impressas. Reimprimir as '+total+' (ex.: fita rasgou)?'}))) return;
+  const fab=r.fabricante||{};
+  const comp=esc(String((r.produto&&r.produto.composicao)||'COMPOSIÇÃO NÃO CADASTRADA').toUpperCase());
+  const uma=l=>`<div class="page"><div class="ec">
+      <div class="m">HC</div><div class="f">${esc(fab.nome||'')}</div>
+      ${fab.cnpj?`<div class="s">CNPJ: ${esc(fab.cnpj)}</div>`:''}
+      <div class="c">${comp}</div>
+      <div class="s">TAMANHO</div><div class="t">${esc(l.rotulo)}</div>
+      <div class="s">FABRICADO NO BRASIL</div>${fab.telefone?`<div class="s">${esc(fab.telefone)}</div>`:''}
+      <div class="b">${l.qr?`<img src="${l.qr}">`:''}<b>${esc(r.op)}</b></div></div></div>`;
+  const pages=alvo.map(a=>{ const p=uma(a.l); let h=''; for(let i=0;i<a.qtd;i++) h+=p; return h; }).join('');
+  const resumo=alvo.map(a=>esc(a.l.rotulo)+': '+a.qtd).join(' · ');
+  const w=abrirJanelaDoc('Etiquetas de composição');
+  w.document.write(`<html><head><title>Etiquetas de composição ${esc(r.op)}</title><meta charset=utf-8>
+    <style id="ecsz">@page{size:40mm 60mm;margin:0}</style>
+    <style>
+    *{box-sizing:border-box} html,body{margin:0} body{font-family:Arial;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+    .ec{width:100%;height:100%;display:flex;flex-direction:column;align-items:center;justify-content:flex-start;text-align:center;gap:.6mm;padding:2mm 1.5mm}
+    .ec>*{flex-shrink:0;max-width:100%}
+    .m{font-size:15pt;font-weight:900;line-height:1} .f{font-size:7pt;font-weight:700;line-height:1.1}
+    .s{font-size:6.5pt;line-height:1.1} .c{font-size:7.5pt;font-weight:800;line-height:1.1;margin:.5mm 0}
+    .t{font-size:18pt;font-weight:900;line-height:1}
+    .b{display:flex;align-items:center;justify-content:center;gap:2mm;margin-top:auto} .b img{width:12mm;height:12mm} .b b{font-size:9pt}
+    body.z{background:#eee} body.z .wrap{display:block}
+    body.z .page{width:40mm;height:60mm;overflow:hidden;background:#fff;margin:0 auto 3mm;page-break-after:always}
+    body.z .page:last-child{page-break-after:auto}
+    body.a4 .wrap{display:grid;grid-template-columns:repeat(4,40mm);gap:3mm;padding:3mm;justify-content:center}
+    body.a4 .page{width:40mm;height:60mm;border:1px dashed #999;break-inside:avoid;overflow:hidden}
+    .bar{position:fixed;top:6px;left:6px;right:6px;display:flex;gap:6px;flex-wrap:wrap;background:#fff;padding:6px;border:1px solid #ccc;border-radius:6px;z-index:9}
+    .bar button{padding:8px 12px;cursor:pointer;font-size:14px} .wrap{padding-top:64px}
+    @media print{ body{background:#fff} .bar{display:none!important} .wrap{padding-top:0} body.z .page{margin:0} }
+    </style></head><body class="z">
+    <div class="bar"><b style="align-self:center">${esc(r.op)} · ${total} etiqueta(s)</b>
+      <button onclick="imp('z')">🏷 Zebra 40×60 (1 por etiqueta)</button>
+      <button onclick="imp('a4')">📄 Folha A4 (grade)</button>
+      <span style="align-self:center;color:#666;font-size:12px">${resumo}</span></div>
+    <div class="wrap">${pages}</div>
+    <script>function imp(m){document.body.className=m;document.getElementById('ecsz').textContent=m==='z'?'@page{size:40mm 60mm;margin:0}':'@page{size:A4;margin:8mm}';setTimeout(function(){window.print()},150);}<\/script>
+    </body></html>`);
+  w.document.close();
+  if(reimp) return;
+  // A impressora não avisa quando come uma etiqueta: quem imprimiu confirma.
+  const ok=await uiConfirm({titulo:'Saíram todas as etiquetas?',ok:'Sim, registrar '+total,cancel:'Ainda não / saíram menos',msg:r.op+': '+alvo.map(a=>a.l.rotulo+' '+a.qtd).join(' · ')+'.\nSe saiu menos, registre por tamanho na tela da OP.'});
+  if(!ok){ etiqComposicao(id); return; }
+  const grade={}; alvo.forEach(a=>{ grade[a.l.tamanho]=a.qtd; });
+  try{
+    const res=await api('/ops/'+id+'/etiqueta-composicao/impresso',{method:'POST',body:{grade}});
+    toast(res.totalFaltante>0?('Registrado. Ainda faltam '+res.totalFaltante+' etiqueta(s).'):'Etiquetas de '+r.op+' completas.', res.totalFaltante>0?'info':'ok');
+  }catch(e){ toast(e.message,'err'); }
 }
 async function etiqComposicaoImprimir(id, tamanho){
   const r=window.__ETIQCOMP||{};
@@ -16634,7 +16699,7 @@ async function notifCienteTodas(){
 }
 async function notifImprimir(id, refTipo, refId, tipo){
   await notifCiente(id);
-  if(tipo==='etiqueta_composicao' && refId){ etiqComposicao(refId); return; }
+  if(tipo==='etiqueta_composicao' && refId){ etiqComposicaoTodas(refId); return; }
   if(refTipo && refId){ gerarDoc(refTipo==='op'?'op':'proposta', refId); }
 }
 
@@ -21107,7 +21172,7 @@ window.APP = { eqCodigo, eqConfigurar, eqSalvarToken, eqSalvarChaveVoz, eqSalvar
   formComissao, comTot, comPrev, saveComissao, pagarComissao, excluirComissao, comRender, comFiltrar,
   comIrPedido, comIrNota,
   fluxoAba, fluxoMesNav, fluxoDiaDet, fluxoExcel,
-  formOp, saveOp, formOpAvulsa, saveOpAvulsa, opavAdd, opavDel, opavSync, formCorte, corteTotal, saveCorte, etiquetaOp, etiqComposicao, etiqComposicaoImprimir, etiqComposicaoFila, opConcluirEtiquetas, opConcluirGerar, opConcluirSoma, opConcluirDestino, opBaixarSemEtiqueta, opAvancarForm, opAvancarDe, opAvancarSoma, opAvancarConfirmar, opOferecerExpedicao, opAvancarFase, opDragStart, opDragEnd, opDragOver, opDragLeave, opDrop, opAbrirCard, abrirOS, opFaccaoExterna, fxFornDD, fxFornHide, fxFornPick, fxGradeSync, opFaccaoEnviar, opToggleFin, opToggleView, opRenderBody, opFaseToggle, opFasesLimpar, opReimprimir, opVencimento, opVencimentoSalvar, gradeAddTam, formPiloto, savePiloto, formPilotoAvulso, savePilotoAvulso, aprovarPiloto, pilotoEtiqueta, pilotoFoto, pilotoFotoSalvar, pilotoFotoRemover, formBriefingPiloto, briefRender, briefMedCalc, briefFluxoRender, briefFluxoTog, saveBriefing,
+  formOp, saveOp, formOpAvulsa, saveOpAvulsa, opavAdd, opavDel, opavSync, formCorte, corteTotal, saveCorte, etiquetaOp, etiqComposicao, etiqComposicaoTodas, etiqComposicaoImprimir, etiqComposicaoFila, opConcluirEtiquetas, opConcluirGerar, opConcluirSoma, opConcluirDestino, opBaixarSemEtiqueta, opAvancarForm, opAvancarDe, opAvancarSoma, opAvancarConfirmar, opOferecerExpedicao, opAvancarFase, opDragStart, opDragEnd, opDragOver, opDragLeave, opDrop, opAbrirCard, abrirOS, opFaccaoExterna, fxFornDD, fxFornHide, fxFornPick, fxGradeSync, opFaccaoEnviar, opToggleFin, opToggleView, opRenderBody, opFaseToggle, opFasesLimpar, opReimprimir, opVencimento, opVencimentoSalvar, gradeAddTam, formPiloto, savePiloto, formPilotoAvulso, savePilotoAvulso, aprovarPiloto, pilotoEtiqueta, pilotoFoto, pilotoFotoSalvar, pilotoFotoRemover, formBriefingPiloto, briefRender, briefMedCalc, briefFluxoRender, briefFluxoTog, saveBriefing,
   formRomaneio, conferirRomaneioBip, imprimirRomaneio, salvarLotesRomaneio, formOS, gerarOS, osMarcar,
   viewKits, kitBipar, kitBiparControle, emitirRemessaFaccao, kitAcao, kitFicha, formRetornoFaccao, retornoTipoToggle, gerarOsRetorno, retornoFaltasToggle, retornoReporToggle, retornoFaccaoSubmit, formKitLote, saveKitLote, formKitsDaOp, saveKitsDaOp, kitEtiqueta, kitBuscar, kitDetalhe, kitCaixas, kitUnificar, kitUnificarGrupo, kitsDaOs, kitsAgruparToggle, kitsToggleFin, viewBi,
   formCompra, ocDescricaoHtml, ocEditarItens, ocItensSoma, ocItensSalvar, ocSelMudou, ocUnificar, ocProd, ocGradeSync, ocCalc, ocCalcInfo, ocBusca, ocBuscaHide, ocItemPick, ocItemLimpar, saveCompra, receberCompra, cancelarCompra, ocWhats, ocWhatsPlanoB, ocPdfFile, ocSituacao, formReposicao, repCalc, saveReposicao,

@@ -8,7 +8,7 @@ import { proximoSequencial } from '../common/utils/codigo.util';
 import { NotificacoesService } from '../notificacoes/notificacoes.service';
 import { podeMoverFase, recadoDeBloqueio } from '../common/rbac/setores-op';
 import {
-  conferirEtiqueta, DadosEtiquetaComposicao, faltamImprimir, montarZplComposicao,
+  conferirEtiqueta, conteudoQrComposicao, DadosEtiquetaComposicao, faltamImprimir, montarZplComposicao,
   PendenciaEtiqueta, recadoPendencia, rotuloTamanho, totalFaltante,
 } from './etiqueta-composicao';
 
@@ -663,7 +663,7 @@ export class OpsService {
       site: null as string | null,
     };
 
-    const saida = linhas.map((l) => {
+    const saida = await Promise.all(linhas.map(async (l) => {
       const faltam = Math.max(0, l.devidas - l.impressas);
       const dados: DadosEtiquetaComposicao = {
         fabricante,
@@ -687,8 +687,11 @@ export class OpsService {
         impressaPor: l.impressaPor,
         problemas: conferirEtiqueta(dados),
         zpl: montarZplComposicao(dados),
+        // Mesmo QR do ZPL, em imagem: a impressão pelo navegador (celular,
+        // A4 ou Zebra via AirPrint) sai com a mesma rastreabilidade.
+        qr: 'data:image/png;base64,' + (await bwipjs.toBuffer({ bcid: 'qrcode', text: conteudoQrComposicao(dados), scale: 4, padding: 0 })).toString('base64'),
       };
-    });
+    }));
 
     return {
       op: op.numero,
