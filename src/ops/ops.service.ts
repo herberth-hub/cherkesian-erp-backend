@@ -654,6 +654,29 @@ export class OpsService {
       ? await this.prisma.produto.findUnique({ where: { id: op.produtoId }, select: { codigo: true, descricao: true, composicao: true } })
       : null;
 
+    // SÍMBOLOS DE LAVAGEM: vêm do TECIDO que foi para o corte desta OP (romaneio —
+    // inclusive o emergencial), não do produto. Com mais de um tecido (malha +
+    // gola), vale o que tem os símbolos cadastrados e, entre esses, o de maior consumo.
+    const romaneio = Array.isArray(op.romaneioMateriais)
+      ? (op.romaneioMateriais as Array<{ materialId?: number; quantidade?: number }>)
+      : [];
+    const idsRom = romaneio.map((x) => Number(x.materialId)).filter((n) => n > 0);
+    const matsRom = idsRom.length
+      ? await this.prisma.material.findMany({ where: { id: { in: idsRom }, empresaId }, select: { id: true, codigo: true, descricao: true, categoria: true, conservacao: true } })
+      : [];
+    const qtdNoRomaneio = (mid: number) => Number(romaneio.find((x) => Number(x.materialId) === mid)?.quantidade ?? 0);
+    const tecidoDaOp = matsRom
+      .filter((m) => /tecido|malha|tela|helanca|moletom|brim|sarja/i.test(m.categoria ?? '') || /^MP-(TEC|MAL)-/.test(m.codigo))
+      .sort((a, b) => (b.conservacao ? 1 : 0) - (a.conservacao ? 1 : 0) || qtdNoRomaneio(b.id) - qtdNoRomaneio(a.id))[0] ?? null;
+    const conservacao = tecidoDaOp
+      ? { materialId: tecidoDaOp.id, codigo: tecidoDaOp.codigo, descricao: tecidoDaOp.descricao, codigos: tecidoDaOp.conservacao ?? null }
+      : null;
+    const probConservacao = conservacao?.codigos
+      ? []
+      : [conservacao
+        ? `os símbolos de lavagem do tecido ${conservacao.codigo} não estão cadastrados (ficha do tecido em Materiais) — a etiqueta sairia sem as instruções de conservação`
+        : 'a OP não tem tecido no romaneio — sem ele não há de onde tirar os símbolos de lavagem'];
+
     const linhas = await this.prisma.etiquetaComposicao.findMany({ where: { opId: id }, orderBy: { tamanho: 'asc' } });
     const agora = new Date();
     const fabricante = {
@@ -685,7 +708,7 @@ export class OpsService {
         faltam,
         impressaEm: l.impressaEm,
         impressaPor: l.impressaPor,
-        problemas: conferirEtiqueta(dados),
+        problemas: [...conferirEtiqueta(dados), ...probConservacao],
         zpl: montarZplComposicao(dados),
         // Mesmo QR do ZPL, em imagem: a impressão pelo navegador (celular,
         // A4 ou Zebra via AirPrint) sai com a mesma rastreabilidade.
@@ -699,6 +722,7 @@ export class OpsService {
       cor: op.cor,
       produto,
       fabricante,
+      conservacao,
       linhas: saida,
       totalFaltante: totalFaltante(linhas.map((l) => ({ tamanho: l.tamanho, devidas: l.devidas, impressas: l.impressas }))),
     };
