@@ -29,6 +29,9 @@ export class NotaEntradaItemDto {
   /** Código do produto NO FORNECEDOR (o que ele usa p/ este item). */
   @IsOptional() @IsString() @MaxLength(60) codigoFornecedor?: string;
 
+  /** Lote do tecido como vem impresso na NF (vai para a etiqueta de lote da peça). */
+  @IsOptional() @IsString() @MaxLength(60) lote?: string;
+
   @IsNumber({ maxDecimalPlaces: 3 }, { message: 'quantidade deve ter no máximo 3 casas.' })
   @IsPositive({ message: 'quantidade deve ser positiva.' })
   quantidade!: number;

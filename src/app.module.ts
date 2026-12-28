@@ -18,6 +18,7 @@ import { PedidosModule } from './pedidos/pedidos.module';
 import { PilotosModule } from './pilotos/pilotos.module';
 import { ComprasModule } from './compras/compras.module';
 import { OpsModule } from './ops/ops.module';
+import { RastreioModule } from './rastreio/rastreio.module';
 import { PortalModule } from './portal/portal.module';
 import { AnomaliasModule } from './anomalias/anomalias.module';
 import { KitsModule } from './kits/kits.module';
@@ -98,6 +99,7 @@ import { AuditInterceptor } from './common/interceptors/audit.interceptor';
     PilotosModule,
     ComprasModule,
     OpsModule,
+    RastreioModule,
     PortalModule,
     AnomaliasModule,
     KitsModule,

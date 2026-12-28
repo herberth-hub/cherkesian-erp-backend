@@ -11,6 +11,7 @@ import {
   conferirEtiqueta, DadosEtiquetaComposicao, faltamImprimir, LoteMaterialOp, montarZplPar,
   PendenciaEtiqueta, recadoPendencia, rotuloTamanho, textoQrLote, totalFaltante,
 } from './etiqueta-composicao';
+import { urlRastreio } from '../rastreio/rastreio.util';
 
 type RomLinha = { materialId: number; codigo: string; descricao: string; localizacao?: string | null; quantidade: number; unidade: string; conferido: boolean; conferidoEm?: string; conferidoPor?: string; lotes?: string[] };
 
@@ -662,6 +663,30 @@ export class OpsService {
     return Array.isArray(op.lotesMateriais) ? (op.lotesMateriais as unknown as LoteMaterialOp[]) : [];
   }
 
+  /**
+   * Completa cada lote com o LOTE DO TECIDO que veio na NF do fornecedor (campo
+   * "Lote" do item da nota de entrada). Lido na hora da impressão: a NF pode
+   * ganhar o lote depois do corte (foi o caso da NF 139104 da Magic).
+   */
+  private async comLoteDaNota(lotes: LoteMaterialOp[], empresaId: number): Promise<LoteMaterialOp[]> {
+    const numeroNf = (doc: string | null | undefined) => /^NF (.+)$/.exec(doc ?? '')?.[1] ?? null;
+    const faltam = lotes.filter((l) => !l.lote && numeroNf(l.documento));
+    if (!faltam.length) return lotes;
+    const itens = await this.prisma.notaEntradaItem.findMany({
+      where: {
+        materialId: { in: [...new Set(faltam.map((l) => l.materialId))] },
+        lote: { not: null },
+        nota: { empresaId, numero: { in: [...new Set(faltam.map((l) => numeroNf(l.documento) as string))] } },
+      },
+      select: { materialId: true, lote: true, nota: { select: { numero: true } } },
+    });
+    return lotes.map((l) => {
+      if (l.lote) return l;
+      const it = itens.find((i) => i.materialId === l.materialId && i.nota.numero === numeroNf(l.documento));
+      return it?.lote ? { ...l, lote: it.lote } : l;
+    });
+  }
+
   /** Fornecedor de cada entrada que veio de nota ("NF 139104" → a nota de entrada com aquele tecido). */
   private async fornecedoresDasEntradas(
     entradas: Array<{ id: number; materialId: number; documento: string | null }>,
@@ -826,7 +851,7 @@ export class OpsService {
         : 'a OP não tem tecido no romaneio — sem ele não há de onde tirar os símbolos de lavagem'];
 
     // O lote de cada tecido, gravado no corte — vai na etiqueta de LOTE (o par).
-    const lotesOp = this.lotesGravados(op);
+    const lotesOp = await this.comLoteDaNota(this.lotesGravados(op), empresaId);
     const probLote = idsRom.length && !lotesOp.length
       ? ['o lote da matéria-prima não foi informado no corte — a etiqueta de lote sai sem ele (informe em "Lote do tecido")']
       : [];
@@ -842,6 +867,9 @@ export class OpsService {
 
     const saida = await Promise.all(linhas.map(async (l) => {
       const faltam = Math.max(0, l.devidas - l.impressas);
+      // O QR abre a página pública da peça (foto + dados, imprimível) — texto
+      // puro no QR virava pesquisa no Google.
+      const url = urlRastreio(op.id, l.tamanho);
       const dados: DadosEtiquetaComposicao = {
         fabricante,
         op: op.numero,
@@ -864,10 +892,11 @@ export class OpsService {
         impressaPor: l.impressaPor,
         problemas: [...conferirEtiqueta(dados), ...probConservacao, ...probLote],
         // O PAR por peça: composição + lote, intercalados.
-        zpl: montarZplPar(dados, lotesOp),
+        zpl: montarZplPar(dados, lotesOp, url),
+        url,
         // Mesmo QR do ZPL, em imagem: a impressão pelo navegador (celular,
         // A4 ou Zebra via AirPrint) sai com a mesma rastreabilidade.
-        qr: 'data:image/png;base64,' + (await bwipjs.toBuffer({ bcid: 'qrcode', text: textoQrLote(dados, lotesOp), scale: 4, padding: 0 })).toString('base64'),
+        qr: 'data:image/png;base64,' + (await bwipjs.toBuffer({ bcid: 'qrcode', text: textoQrLote(dados, lotesOp, url), scale: 4, padding: 0 })).toString('base64'),
       };
     }));
 

@@ -237,9 +237,12 @@ export type LoteMaterialOp = {
   movimentoId: number;
   /** Como a entrada foi registrada: "NF 139104", "NF SEM NF · DOC 021512"… */
   documento: string;
+  /** Fica gravado para o ERP (quem cortou sabe de quem comprou), mas NUNCA sai na etiqueta nem no rastreio. */
   fornecedor?: string | null;
   /** Data da entrada no estoque (AAAA-MM-DD). */
   data: string;
+  /** Lote do tecido como vem na NF do fornecedor (campo "Lote" do item da nota de entrada). */
+  lote?: string | null;
 };
 
 function dataBr(iso: string | Date): string {
@@ -248,16 +251,28 @@ function dataBr(iso: string | Date): string {
   return a && m && d ? `${d}/${m}/${a}` : s;
 }
 
-/** Linha curta do lote, para etiqueta e QR: "MP-TEC-0307 · NF SEM NF · DOC 021512 · 23/12/2026". */
+/**
+ * Linha do lote na etiqueta: só a NF e o lote do tecido dentro dela
+ * ("NF 139104 · LOTE 4521"). Decisão do Herberth (28/12/2026): o nome do
+ * fornecedor não sai — a etiqueta vai para o cliente.
+ */
 export function rotuloLote(l: LoteMaterialOp): string {
-  return [l.codigo, l.documento, l.fornecedor, dataBr(l.data)].filter(Boolean).join(' · ');
+  return [l.documento, l.lote ? `LOTE ${l.lote}` : null].filter(Boolean).join(' · ');
+}
+
+/** As linhas de lote sem repetição (malha e gola da mesma NF viram uma linha só). */
+export function rotulosLotes(lotes: LoteMaterialOp[]): string[] {
+  return [...new Set(lotes.map(rotuloLote).filter(Boolean))];
 }
 
 /**
- * O que o QR da etiqueta de lote mostra. TEXTO legível, não JSON: quem aponta a
- * câmera do celular lê direto na tela, sem precisar do ERP.
+ * O que o QR da etiqueta de lote guarda. Com `url` (o normal): o endereço da
+ * página pública de rastreio da peça — o celular abre a página com foto e dados,
+ * que o cliente pode imprimir. Texto puro virava pesquisa no Google.
+ * Sem `url` (teste/legado): o texto legível de antes.
  */
-export function textoQrLote(d: DadosEtiquetaComposicao, lotes: LoteMaterialOp[]): string {
+export function textoQrLote(d: DadosEtiquetaComposicao, lotes: LoteMaterialOp[], url?: string | null): string {
+  if (url) return url;
   const linhas = [
     `${d.fabricante.nome ? 'HC' : ''} RASTREIO DA PECA`.trim(),
     `OP: ${d.op}`,
@@ -272,8 +287,8 @@ export function textoQrLote(d: DadosEtiquetaComposicao, lotes: LoteMaterialOp[])
 }
 
 /** ZPL da etiqueta de lote (40 x 60 mm): OP, tamanho, QR grande e o lote em texto. */
-export function montarZplLote(d: DadosEtiquetaComposicao, lotes: LoteMaterialOp[]): string {
-  const qr = textoQrLote(d, lotes).replace(/\n/g, '\\0D\\0A');
+export function montarZplLote(d: DadosEtiquetaComposicao, lotes: LoteMaterialOp[], url?: string | null): string {
+  const qr = textoQrLote(d, lotes, url).replace(/\n/g, '\\0D\\0A');
   const l: string[] = ['^XA', '^CI28', `^PW${LARGURA}`, `^LL${ALTURA}`];
   let y = 14;
   l.push('^CF0,20', `^FO0,${y}^FB${LARGURA},1,0,C,0^FDRASTREIO^FS`); y += 26;
@@ -281,7 +296,7 @@ export function montarZplLote(d: DadosEtiquetaComposicao, lotes: LoteMaterialOp[
   l.push('^CF0,22', `^FO0,${y}^FB${LARGURA},1,0,C,0^FDTAM ${zpl(rotuloTamanho(d.tamanho), 10)}^FS`); y += 30;
   l.push(`^FO46,${y}^BQN,2,4^FH\\^FDLA,${qr}^FS`); y += 240;
   l.push('^CF0,16');
-  const txt = lotes.length ? lotes.map((x) => `LOTE ${rotuloLote(x)}`) : ['LOTE NAO INFORMADO'];
+  const txt = lotes.length ? rotulosLotes(lotes) : ['LOTE NAO INFORMADO'];
   for (const t of txt.slice(0, 3)) {
     for (const linha of quebrarLinhas(t, 30, 2)) { l.push(`^FO0,${y}^FB${LARGURA},1,0,C,0^FD${zpl(linha, 34)}^FS`); y += 19; }
   }
@@ -294,9 +309,9 @@ export function montarZplLote(d: DadosEtiquetaComposicao, lotes: LoteMaterialOp[
  * costureira pega — as duas juntas, uma atrás da outra. `^PQ` não serve aqui:
  * ele repetiria todas as composições e depois todos os lotes.
  */
-export function montarZplPar(d: DadosEtiquetaComposicao, lotes: LoteMaterialOp[]): string {
+export function montarZplPar(d: DadosEtiquetaComposicao, lotes: LoteMaterialOp[], url?: string | null): string {
   const n = Math.max(1, Math.trunc(Number(d.quantidade) || 1));
   const comp = montarZplComposicao({ ...d, quantidade: 1 }, { semQr: true });
-  const lote = montarZplLote(d, lotes);
+  const lote = montarZplLote(d, lotes, url);
   return Array.from({ length: n }, () => `${comp}\n${lote}`).join('\n');
 }

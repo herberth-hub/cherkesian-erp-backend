@@ -662,6 +662,9 @@ model NotaEntradaItem {
   produtoId     Int?        // vínculo a um PRODUTO DE REVENDA (entrada no estoque do produto)
   descricao     String
   codigoFornecedor String?  // código do produto NO FORNECEDOR (o que ele usa p/ este item)
+  // LOTE do tecido como vem impresso na NF do fornecedor. Sai na etiqueta de lote
+  // da peça ("NF 139104 · LOTE 4521") e na página pública de rastreio.
+  lote          String?
   ncm           String?
   quantidade    Decimal     @db.Decimal(12,3)
   unidade       String      @default("un")

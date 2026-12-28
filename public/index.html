@@ -10590,7 +10590,8 @@ async function etiqComposicaoTodas(id){
     if(informar){ opLotesForm(id,'etiq'); return; }
   }
   const dtBr=d=>String(d||'').slice(0,10).split('-').reverse().join('/');
-  const loteTxt=lotes.length?lotes.map(x=>esc([x.codigo,x.documento,x.fornecedor,dtBr(x.data)].filter(Boolean).join(' · '))).join('<br>'):'NÃO INFORMADO';
+  // Só a NF e o lote do tecido dentro dela — o nome do fornecedor não vai para a peça.
+  const loteTxt=lotes.length?[...new Set(lotes.map(x=>[x.documento,x.lote?('LOTE '+x.lote):''].filter(Boolean).join(' · ')))].map(esc).join('<br>'):'NÃO INFORMADO';
   const simb=cv&&cv.codigos?conservaLinha(cv.codigos):'';
   const fab=r.fabricante||{};
   const comp=esc(String((r.produto&&r.produto.composicao)||'COMPOSIÇÃO NÃO CADASTRADA').toUpperCase());
@@ -11987,6 +11988,7 @@ function neRender(){
       <div style="display:flex;gap:6px">
         <input class="inp" id="ne_desc_${i}" placeholder="descrição *" value="${esc(it.descricao||'')}" style="flex:2">
         <input class="inp" id="ne_codf_${i}" placeholder="cód. no fornecedor" title="Código deste produto no fornecedor (o que ele usa)" value="${esc(it.codigoFornecedor||'')}" style="flex:1">
+        <input class="inp" id="ne_lote_${i}" placeholder="lote (da NF)" title="Lote do tecido como vem impresso na NF do fornecedor — sai na etiqueta de lote da peça e no rastreio do QR" value="${esc(it.lote||'')}" style="flex:1">
       </div>
     </div>
     <div class="grid3" style="margin-bottom:12px">
@@ -12022,7 +12024,7 @@ function neDDPick(i,kind,id){
   const vu=$('ne_vu_'+i); if(vu&&!vu.value&&Number(x.custo)>0) vu.value=Number(x.custo);
   const dd=$('ne_matdd_'+i); if(dd) dd.style.display='none';
 }
-function neSync(){ NEITENS.forEach((it,i)=>{ const d=$('ne_desc_'+i); if(!d) return; it.descricao=d.value; it.codigoFornecedor=val('ne_codf_'+i); it.quantidade=val('ne_qtd_'+i); it.unidade=val('ne_un_'+i)||'un'; it.valorUnit=val('ne_vu_'+i); }); }
+function neSync(){ NEITENS.forEach((it,i)=>{ const d=$('ne_desc_'+i); if(!d) return; it.descricao=d.value; it.codigoFornecedor=val('ne_codf_'+i); it.lote=val('ne_lote_'+i); it.quantidade=val('ne_qtd_'+i); it.unidade=val('ne_un_'+i)||'un'; it.valorUnit=val('ne_vu_'+i); }); }
 function neAdd(){ neSync(); NEITENS.push({unidade:'un'}); neRender(); }
 function neDel(i){ neSync(); NEITENS.splice(i,1); neRender(); }
 function neCpToggle(){ $('ne_cpbox').style.display=$('ne_cp').checked?'':'none'; }
@@ -12054,7 +12056,7 @@ function neParcDel(i){ neParcSync(); NEPARC.splice(i,1); neParcRender(); }
 async function saveNotaEntrada(){
   neSync();
   const itens = NEITENS.filter(it=>it.descricao&&it.descricao.trim()&&Number(it.quantidade)>0&&it.valorUnit!==''&&it.valorUnit!=null)
-    .map(it=>{ const o={ descricao:it.descricao.trim(), quantidade:Number(it.quantidade), unidade:it.unidade||'un', valorUnit:Number(it.valorUnit) }; if(it.produtoId) o.produtoId=it.produtoId; else if(it.materialId) o.materialId=it.materialId; if(it.codigoFornecedor&&String(it.codigoFornecedor).trim()) o.codigoFornecedor=String(it.codigoFornecedor).trim(); return o; });
+    .map(it=>{ const o={ descricao:it.descricao.trim(), quantidade:Number(it.quantidade), unidade:it.unidade||'un', valorUnit:Number(it.valorUnit) }; if(it.produtoId) o.produtoId=it.produtoId; else if(it.materialId) o.materialId=it.materialId; if(it.codigoFornecedor&&String(it.codigoFornecedor).trim()) o.codigoFornecedor=String(it.codigoFornecedor).trim(); if(it.lote&&String(it.lote).trim()) o.lote=String(it.lote).trim(); return o; });
   if(!val('ne_num')){ toast('Informe o número da NF.','err'); return; }
   const temForn = val('ne_forn') || (val('ne_cnpj')||'').replace(/\D/g,'') || val('ne_nome');
   if(!temForn){ toast('Informe o fornecedor: selecione um cadastrado, ou preencha o CNPJ/nome (ele será cadastrado automaticamente).','err'); return; }
@@ -12113,7 +12115,7 @@ async function editNotaEntrada(id){
     fornecedorId:n.fornecedorId||null, filialId:n.filialId||null,
     data:n.emitidaEm?String(n.emitidaEm).slice(0,10):'',
     lancarEstoque:!!n.lancadaEstoque, obs:n.obs||'',
-    itens:(n.itens||[]).map(it=>({ materialId:it.materialId||undefined, produtoId:it.produtoId||undefined, descricao:it.descricao, codigoFornecedor:it.codigoFornecedor||'', quantidade:Number(it.quantidade), unidade:it.unidade||'un', valorUnit:Number(it.valorUnit) })),
+    itens:(n.itens||[]).map(it=>({ materialId:it.materialId||undefined, produtoId:it.produtoId||undefined, descricao:it.descricao, codigoFornecedor:it.codigoFornecedor||'', lote:it.lote||'', quantidade:Number(it.quantidade), unidade:it.unidade||'un', valorUnit:Number(it.valorUnit) })),
   };
   formNotaEntrada(prefill);
 }
