@@ -175,7 +175,7 @@ export function conteudoQrComposicao(d: DadosEtiquetaComposicao): string {
   }).replace(/[\^~]/g, ' ');
 }
 
-export function montarZplComposicao(d: DadosEtiquetaComposicao): string {
+export function montarZplComposicao(d: DadosEtiquetaComposicao, opcoes: { semQr?: boolean } = {}): string {
   const qr = conteudoQrComposicao(d);
 
   const comp = quebrarLinhas(String(d.composicao ?? '').toUpperCase(), 26, 2);
@@ -208,10 +208,95 @@ export function montarZplComposicao(d: DadosEtiquetaComposicao): string {
   for (const c of contato) { linhas.push(`^FO0,${y}^FB${LARGURA},1,0,C,0^FD${c}^FS`); y += 20; }
 
   // O QR e o número da OP, lado a lado, na base: é o par que rastreia a peça.
+  // Com a etiqueta de LOTE logo atrás (o par), o QR mora nela; aqui fica só a OP.
   const yBase = Math.min(ALTURA - 96, Math.max(y + 6, ALTURA - 110));
-  linhas.push(`^FO14,${yBase}^BQN,2,3^FDLA,${qr}^FS`);
-  linhas.push('^CF0,24', `^FO110,${yBase + 24}^FD${zpl(d.op, 16)}^FS`);
+  if (opcoes.semQr) {
+    linhas.push('^CF0,24', `^FO0,${ALTURA - 40}^FB${LARGURA},1,0,C,0^FD${zpl(d.op, 16)}^FS`);
+  } else {
+    linhas.push(`^FO14,${yBase}^BQN,2,3^FDLA,${qr}^FS`);
+    linhas.push('^CF0,24', `^FO110,${yBase + 24}^FD${zpl(d.op, 16)}^FS`);
+  }
 
   linhas.push(`^PQ${Math.max(1, Math.trunc(d.quantidade))}`, '^XZ');
   return linhas.join('\n');
+}
+
+// ===================== ETIQUETA DE LOTE (o par da composição) =====================
+
+/**
+ * De onde veio a matéria-prima cortada: a ENTRADA do estoque (a nota de compra)
+ * que o cortador indicou no apontamento do corte. Fica gravada na OP
+ * (`OP.lotesMateriais`) como retrato — se a nota for corrigida depois, a peça
+ * já costurada continua dizendo o que era verdade no dia do corte.
+ */
+export type LoteMaterialOp = {
+  materialId: number;
+  codigo: string;
+  descricao: string;
+  /** MovimentoMaterial (entrada) de onde o tecido saiu. */
+  movimentoId: number;
+  /** Como a entrada foi registrada: "NF 139104", "NF SEM NF · DOC 021512"… */
+  documento: string;
+  fornecedor?: string | null;
+  /** Data da entrada no estoque (AAAA-MM-DD). */
+  data: string;
+};
+
+function dataBr(iso: string | Date): string {
+  const s = typeof iso === 'string' ? iso.slice(0, 10) : iso.toISOString().slice(0, 10);
+  const [a, m, d] = s.split('-');
+  return a && m && d ? `${d}/${m}/${a}` : s;
+}
+
+/** Linha curta do lote, para etiqueta e QR: "MP-TEC-0307 · NF SEM NF · DOC 021512 · 23/12/2026". */
+export function rotuloLote(l: LoteMaterialOp): string {
+  return [l.codigo, l.documento, l.fornecedor, dataBr(l.data)].filter(Boolean).join(' · ');
+}
+
+/**
+ * O que o QR da etiqueta de lote mostra. TEXTO legível, não JSON: quem aponta a
+ * câmera do celular lê direto na tela, sem precisar do ERP.
+ */
+export function textoQrLote(d: DadosEtiquetaComposicao, lotes: LoteMaterialOp[]): string {
+  const linhas = [
+    `${d.fabricante.nome ? 'HC' : ''} RASTREIO DA PECA`.trim(),
+    `OP: ${d.op}`,
+    d.codigoProduto ? `Produto: ${d.codigoProduto}` : '',
+    `Tamanho: ${rotuloTamanho(d.tamanho)}`,
+    ...(lotes.length
+      ? lotes.map((l) => `Lote materia-prima: ${rotuloLote(l)}`)
+      : ['Lote materia-prima: nao informado no corte']),
+    `Etiqueta: ${dataBr(d.data)}`,
+  ];
+  return linhas.filter(Boolean).join('\n').replace(/[\^~]/g, ' ');
+}
+
+/** ZPL da etiqueta de lote (40 x 60 mm): OP, tamanho, QR grande e o lote em texto. */
+export function montarZplLote(d: DadosEtiquetaComposicao, lotes: LoteMaterialOp[]): string {
+  const qr = textoQrLote(d, lotes).replace(/\n/g, '\\0D\\0A');
+  const l: string[] = ['^XA', '^CI28', `^PW${LARGURA}`, `^LL${ALTURA}`];
+  let y = 14;
+  l.push('^CF0,20', `^FO0,${y}^FB${LARGURA},1,0,C,0^FDRASTREIO^FS`); y += 26;
+  l.push('^CF0,34', `^FO0,${y}^FB${LARGURA},1,0,C,0^FD${zpl(d.op, 16)}^FS`); y += 40;
+  l.push('^CF0,22', `^FO0,${y}^FB${LARGURA},1,0,C,0^FDTAM ${zpl(rotuloTamanho(d.tamanho), 10)}^FS`); y += 30;
+  l.push(`^FO46,${y}^BQN,2,4^FH\\^FDLA,${qr}^FS`); y += 240;
+  l.push('^CF0,16');
+  const txt = lotes.length ? lotes.map((x) => `LOTE ${rotuloLote(x)}`) : ['LOTE NAO INFORMADO'];
+  for (const t of txt.slice(0, 3)) {
+    for (const linha of quebrarLinhas(t, 30, 2)) { l.push(`^FO0,${y}^FB${LARGURA},1,0,C,0^FD${zpl(linha, 34)}^FS`); y += 19; }
+  }
+  l.push('^PQ1', '^XZ');
+  return l.join('\n');
+}
+
+/**
+ * O PAR por peça, intercalado: composição, lote, composição, lote… É assim que a
+ * costureira pega — as duas juntas, uma atrás da outra. `^PQ` não serve aqui:
+ * ele repetiria todas as composições e depois todos os lotes.
+ */
+export function montarZplPar(d: DadosEtiquetaComposicao, lotes: LoteMaterialOp[]): string {
+  const n = Math.max(1, Math.trunc(Number(d.quantidade) || 1));
+  const comp = montarZplComposicao({ ...d, quantidade: 1 }, { semQr: true });
+  const lote = montarZplLote(d, lotes);
+  return Array.from({ length: n }, () => `${comp}\n${lote}`).join('\n');
 }

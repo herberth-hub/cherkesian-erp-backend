@@ -1005,6 +1005,11 @@ model OP {
   // a grade inteira junto. Formato: { "<fase>": { "<tamanho>": qtd } }.
   // Nulo = OP antiga/ainda não movimentada por tamanho: tudo está em setorAtual.
   gradeFases     Json?
+  // DE ONDE VEIO A MATÉRIA-PRIMA CORTADA: a entrada do estoque (nota de compra)
+  // de cada tecido, informada no apontamento do corte. Retrato do dia do corte:
+  // [{materialId,codigo,descricao,movimentoId,documento,fornecedor,data}].
+  // Sai na etiqueta de lote (o par da etiqueta de composição).
+  lotesMateriais Json?
   lotes          Lote[]
   etiquetasComposicao EtiquetaComposicao[]
 }

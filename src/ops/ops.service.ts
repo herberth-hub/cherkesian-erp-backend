@@ -8,8 +8,8 @@ import { proximoSequencial } from '../common/utils/codigo.util';
 import { NotificacoesService } from '../notificacoes/notificacoes.service';
 import { podeMoverFase, recadoDeBloqueio } from '../common/rbac/setores-op';
 import {
-  conferirEtiqueta, conteudoQrComposicao, DadosEtiquetaComposicao, faltamImprimir, montarZplComposicao,
-  PendenciaEtiqueta, recadoPendencia, rotuloTamanho, totalFaltante,
+  conferirEtiqueta, DadosEtiquetaComposicao, faltamImprimir, LoteMaterialOp, montarZplPar,
+  PendenciaEtiqueta, recadoPendencia, rotuloTamanho, textoQrLote, totalFaltante,
 } from './etiqueta-composicao';
 
 type RomLinha = { materialId: number; codigo: string; descricao: string; localizacao?: string | null; quantidade: number; unidade: string; conferido: boolean; conferidoEm?: string; conferidoPor?: string; lotes?: string[] };
@@ -447,6 +447,7 @@ export class OpsService {
     obs: string | undefined,
     empresaId: number,
     usuarioId?: number,
+    lotes?: Array<{ materialId?: unknown; movimentoId?: unknown }>,
   ): Promise<OP> {
     // Apontar corte é do CORTE, sempre — independente de onde a OP esteja.
     await this.exigirSetor(usuarioId, 'Corte');
@@ -494,6 +495,8 @@ export class OpsService {
     // junto, senão fica apontando a grade planejada numa fase antiga e o avanço
     // por tamanho não acha peça nenhuma.
     const fasesPosCorte = this.mapaNumaFase({ ...op, gradeCortada: limpa } as OP, 'Separação 1');
+    // De qual entrada do estoque saiu cada tecido — vai para a etiqueta de lote.
+    const lotesCorte = await this.resolverLotes(op, lotes, empresaId);
     const op2 = await this.prisma.oP.update({
       where: { id },
       data: {
@@ -501,6 +504,7 @@ export class OpsService {
         quantidadeCortada: total,
         corteParcial: parcial,
         corteObs: obs?.trim() || null,
+        ...(lotesCorte.length ? { lotesMateriais: lotesCorte as unknown as Prisma.InputJsonValue } : {}),
         status: 'em_producao',
         setorAtual: parcial ? 'Separação 1 · corte parcial' : 'Separação 1',
         progresso: op.progresso < 30 ? 30 : op.progresso,
@@ -634,6 +638,150 @@ export class OpsService {
    * IMPRESSO na etiqueta — não existe "etiqueta da OP", existe etiqueta do M,
    * etiqueta do G. Cada uma é um trabalho de impressão com a sua quantidade.
    */
+  // ===================== LOTE DA MATÉRIA-PRIMA =====================
+
+  /** Os tecidos do romaneio da OP (os que têm lote a rastrear), do mais consumido ao menos. */
+  private async tecidosDoRomaneio(op: { romaneioMateriais: Prisma.JsonValue }, empresaId: number) {
+    const rom = Array.isArray(op.romaneioMateriais)
+      ? (op.romaneioMateriais as Array<{ materialId?: number; quantidade?: number }>)
+      : [];
+    const ids = [...new Set(rom.map((x) => Number(x.materialId)).filter((n) => n > 0))];
+    if (!ids.length) return [];
+    const mats = await this.prisma.material.findMany({
+      where: { id: { in: ids }, empresaId },
+      select: { id: true, codigo: true, descricao: true, categoria: true },
+    });
+    const qtd = (mid: number) => rom.filter((x) => Number(x.materialId) === mid).reduce((s, x) => s + Number(x.quantidade ?? 0), 0);
+    return mats
+      .filter((m) => /tecido|malha|tela|helanca|moletom|brim|sarja/i.test(m.categoria ?? '') || /^MP-(TEC|MAL)-/.test(m.codigo))
+      .map((m) => ({ ...m, qtdRomaneio: qtd(m.id) }))
+      .sort((a, b) => b.qtdRomaneio - a.qtdRomaneio);
+  }
+
+  private lotesGravados(op: { lotesMateriais?: Prisma.JsonValue | null }): LoteMaterialOp[] {
+    return Array.isArray(op.lotesMateriais) ? (op.lotesMateriais as unknown as LoteMaterialOp[]) : [];
+  }
+
+  /** Fornecedor de cada entrada que veio de nota ("NF 139104" → a nota de entrada com aquele tecido). */
+  private async fornecedoresDasEntradas(
+    entradas: Array<{ id: number; materialId: number; documento: string | null }>,
+    empresaId: number,
+  ): Promise<Map<number, string>> {
+    const m = new Map<number, string>();
+    const numeroNf = (doc: string | null) => /^NF (.+)$/.exec(doc ?? '')?.[1] ?? null;
+    const nums = [...new Set(entradas.map((e) => numeroNf(e.documento)).filter((x): x is string => !!x))];
+    if (!nums.length) return m;
+    const notas = await this.prisma.notaEntrada.findMany({
+      where: { empresaId, numero: { in: nums } },
+      select: { numero: true, nomeEmitente: true, fornecedor: { select: { nome: true, nomeFantasia: true } }, itens: { select: { materialId: true } } },
+    });
+    for (const e of entradas) {
+      const n = numeroNf(e.documento);
+      if (!n) continue;
+      const nota = notas.find((x) => x.numero === n && x.itens.some((i) => i.materialId === e.materialId)) ?? notas.find((x) => x.numero === n);
+      const nome = nota?.fornecedor?.nomeFantasia || nota?.fornecedor?.nome || nota?.nomeEmitente;
+      if (nome) m.set(e.id, nome);
+    }
+    return m;
+  }
+
+  /**
+   * Monta o retrato dos lotes da OP. Ordem de decisão, por tecido: o que o
+   * cortador indicou agora → o que já estava gravado → a ÚNICA entrada do tecido
+   * (sem escolha, não há o que perguntar). Com mais de uma entrada e nada
+   * indicado, fica sem lote — escolher "a mais antiga" seria palpite, e palpite
+   * não serve para rastreio.
+   */
+  private async resolverLotes(
+    op: { romaneioMateriais: Prisma.JsonValue; lotesMateriais?: Prisma.JsonValue | null },
+    informados: Array<{ materialId?: unknown; movimentoId?: unknown }> | undefined,
+    empresaId: number,
+  ): Promise<LoteMaterialOp[]> {
+    const atuais = this.lotesGravados(op);
+    const tecidos = await this.tecidosDoRomaneio(op, empresaId);
+    if (!tecidos.length) return atuais;
+    const pedidos = new Map<number, number>();
+    for (const x of informados ?? []) {
+      const mid = Number(x?.materialId);
+      const mv = Number(x?.movimentoId);
+      if (mid > 0 && mv > 0) pedidos.set(mid, mv);
+    }
+    const entradas = await this.prisma.movimentoMaterial.findMany({
+      where: { empresaId, materialId: { in: tecidos.map((t) => t.id) }, tipo: 'entrada' },
+      orderBy: { criadoEm: 'desc' },
+    });
+    for (const [mid, mv] of pedidos) {
+      if (!entradas.some((e) => e.id === mv && e.materialId === mid)) {
+        throw new BadRequestException(`O lote informado (#${mv}) não é uma entrada de estoque deste tecido.`);
+      }
+    }
+    const forn = await this.fornecedoresDasEntradas(entradas, empresaId);
+    const saida: LoteMaterialOp[] = [];
+    for (const t of tecidos) {
+      const doMat = entradas.filter((e) => e.materialId === t.id);
+      const gravado = atuais.find((l) => l.materialId === t.id);
+      const mv = pedidos.get(t.id) ?? gravado?.movimentoId ?? (doMat.length === 1 ? doMat[0].id : undefined);
+      if (!mv) continue;
+      if (gravado && gravado.movimentoId === mv) { saida.push(gravado); continue; }
+      const e = doMat.find((x) => x.id === mv);
+      if (!e) continue;
+      saida.push({
+        materialId: t.id, codigo: t.codigo, descricao: t.descricao, movimentoId: e.id,
+        documento: e.documento || `Entrada #${e.id}`, fornecedor: forn.get(e.id) ?? null,
+        data: e.criadoEm.toISOString().slice(0, 10),
+      });
+    }
+    return saida;
+  }
+
+  /** As entradas (lotes) de cada tecido da OP, para o cortador indicar de qual saiu. */
+  async lotesMateriaisOpcoes(id: number, empresaId: number) {
+    const op = await this.findOne(id, empresaId);
+    const tecidos = await this.tecidosDoRomaneio(op, empresaId);
+    const atuais = this.lotesGravados(op);
+    const entradas = tecidos.length
+      ? await this.prisma.movimentoMaterial.findMany({
+        where: { empresaId, materialId: { in: tecidos.map((t) => t.id) }, tipo: 'entrada' },
+        orderBy: { criadoEm: 'desc' },
+        take: 300,
+      })
+      : [];
+    const forn = await this.fornecedoresDasEntradas(entradas, empresaId);
+    return {
+      op: op.numero,
+      tecidos: tecidos.map((t) => {
+        const opcoes = entradas.filter((e) => e.materialId === t.id).slice(0, 20).map((e) => ({
+          movimentoId: e.id,
+          documento: e.documento || `Entrada #${e.id}`,
+          data: e.criadoEm.toISOString().slice(0, 10),
+          quantidade: Number(e.quantidade),
+          unidade: e.unidade,
+          fornecedor: forn.get(e.id) ?? null,
+        }));
+        const gravado = atuais.find((l) => l.materialId === t.id) ?? null;
+        return {
+          materialId: t.id, codigo: t.codigo, descricao: t.descricao,
+          opcoes,
+          gravado,
+          sugerido: gravado?.movimentoId ?? (opcoes.length === 1 ? opcoes[0].movimentoId : null),
+        };
+      }),
+    };
+  }
+
+  /** Grava (ou corrige) o lote de cada tecido da OP fora do apontamento do corte. */
+  async definirLotesMateriais(id: number, lotes: Array<{ materialId?: unknown; movimentoId?: unknown }>, empresaId: number) {
+    const op = await this.findOne(id, empresaId);
+    const resolvidos = await this.resolverLotes(op, lotes, empresaId);
+    await this.prisma.oP.update({ where: { id }, data: { lotesMateriais: resolvidos as unknown as Prisma.InputJsonValue } });
+    const tecidos = await this.tecidosDoRomaneio(op, empresaId);
+    return {
+      op: op.numero,
+      lotes: resolvidos,
+      semLote: tecidos.filter((t) => !resolvidos.some((l) => l.materialId === t.id)).map((t) => t.codigo),
+    };
+  }
+
   async etiquetaComposicao(id: number, empresaId: number) {
     const op = await this.prisma.oP.findUnique({
       where: { id },
@@ -677,6 +825,12 @@ export class OpsService {
         ? `os símbolos de lavagem do tecido ${conservacao.codigo} não estão cadastrados (ficha do tecido em Materiais) — a etiqueta sairia sem as instruções de conservação`
         : 'a OP não tem tecido no romaneio — sem ele não há de onde tirar os símbolos de lavagem'];
 
+    // O lote de cada tecido, gravado no corte — vai na etiqueta de LOTE (o par).
+    const lotesOp = this.lotesGravados(op);
+    const probLote = idsRom.length && !lotesOp.length
+      ? ['o lote da matéria-prima não foi informado no corte — a etiqueta de lote sai sem ele (informe em "Lote do tecido")']
+      : [];
+
     const linhas = await this.prisma.etiquetaComposicao.findMany({ where: { opId: id }, orderBy: { tamanho: 'asc' } });
     const agora = new Date();
     const fabricante = {
@@ -708,11 +862,12 @@ export class OpsService {
         faltam,
         impressaEm: l.impressaEm,
         impressaPor: l.impressaPor,
-        problemas: [...conferirEtiqueta(dados), ...probConservacao],
-        zpl: montarZplComposicao(dados),
+        problemas: [...conferirEtiqueta(dados), ...probConservacao, ...probLote],
+        // O PAR por peça: composição + lote, intercalados.
+        zpl: montarZplPar(dados, lotesOp),
         // Mesmo QR do ZPL, em imagem: a impressão pelo navegador (celular,
         // A4 ou Zebra via AirPrint) sai com a mesma rastreabilidade.
-        qr: 'data:image/png;base64,' + (await bwipjs.toBuffer({ bcid: 'qrcode', text: conteudoQrComposicao(dados), scale: 4, padding: 0 })).toString('base64'),
+        qr: 'data:image/png;base64,' + (await bwipjs.toBuffer({ bcid: 'qrcode', text: textoQrLote(dados, lotesOp), scale: 4, padding: 0 })).toString('base64'),
       };
     }));
 
@@ -723,6 +878,7 @@ export class OpsService {
       produto,
       fabricante,
       conservacao,
+      lotes: lotesOp,
       linhas: saida,
       totalFaltante: totalFaltante(linhas.map((l) => ({ tamanho: l.tamanho, devidas: l.devidas, impressas: l.impressas }))),
     };

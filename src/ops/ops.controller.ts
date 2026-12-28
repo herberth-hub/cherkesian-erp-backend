@@ -70,6 +70,23 @@ export class OpsController {
     return this.opsService.registrarImpressaoEtiquetas(id, body?.grade ?? {}, user.empresaId, user.usuario);
   }
 
+  /** Entradas do estoque (lotes) de cada tecido da OP, para indicar de qual saiu o corte. */
+  @Get(':id/lotes-materiais')
+  lotesMateriais(@Param('id', ParseIntPipe) id: number, @CurrentUser() user: AuthUser) {
+    return this.opsService.lotesMateriaisOpcoes(id, user.empresaId);
+  }
+
+  /** Grava/corrige o lote de cada tecido da OP (fora do apontamento do corte). */
+  @Post(':id/lotes-materiais')
+  @HttpCode(HttpStatus.OK)
+  definirLotesMateriais(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() body: { lotes?: Array<{ materialId?: number; movimentoId?: number }> },
+    @CurrentUser() user: AuthUser,
+  ) {
+    return this.opsService.definirLotesMateriais(id, Array.isArray(body?.lotes) ? body.lotes : [], user.empresaId);
+  }
+
   @Get(':id')
   findOne(@Param('id', ParseIntPipe) id: number, @CurrentUser() user: AuthUser) {
     return this.opsService.findOne(id, user.empresaId);
@@ -150,10 +167,10 @@ export class OpsController {
   @Patch(':id/corte')
   registrarCorte(
     @Param('id', ParseIntPipe) id: number,
-    @Body() body: { grade?: Record<string, unknown>; obs?: string },
+    @Body() body: { grade?: Record<string, unknown>; obs?: string; lotes?: Array<{ materialId?: number; movimentoId?: number }> },
     @CurrentUser() user: AuthUser,
   ) {
-    return this.opsService.registrarCorte(id, body?.grade ?? {}, body?.obs, user.empresaId, user.sub);
+    return this.opsService.registrarCorte(id, body?.grade ?? {}, body?.obs, user.empresaId, user.sub, Array.isArray(body?.lotes) ? body.lotes : undefined);
   }
 
   /**

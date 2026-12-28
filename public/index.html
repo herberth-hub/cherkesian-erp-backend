@@ -10383,11 +10383,48 @@ function formCorte(o){
       <div style="margin-left:auto;text-align:right"><label class="fl" style="font-size:10px">Total cortado</label><div id="ct_tot" style="font-size:18px;font-weight:800">0</div></div>
     </div>
     <div id="ct_aviso" style="margin-top:8px"></div>
+    <div id="ct_lotes" style="margin:8px 0"></div>
     ${taField('ct_obs','Observação do corte (ex.: acabou o tecido, faltou G1/G2)','',2, o.corteObs||'')}
     <div class="mactions"><button class="btn-sm" onclick="APP.closeModal()">Cancelar</button>
       <button class="btn-primary" onclick="APP.saveCorte(${o.id})">Confirmar corte</button></div>`);
   if(o.corteObs){ const el=$('ct_obs'); if(el) el.value=o.corteObs; }
   corteTotal();
+  corteLotesCarregar(o.id);
+}
+// LOTE DA MATÉRIA-PRIMA: de qual entrada do estoque (nota de compra) saiu cada
+// tecido do corte. Vai na etiqueta de lote, o par da etiqueta de composição.
+// Tecido com uma entrada só já vem marcado; com várias, o cortador escolhe —
+// o sistema não chuta "a mais antiga".
+function lotesSelectsHtml(r, prefixo){
+  const ts=(r&&r.tecidos)||[];
+  if(!ts.length) return '<div class="muted" style="font-size:11.5px">Esta OP não tem tecido no romaneio — não há lote a indicar.</div>';
+  const dt=d=>String(d||'').slice(0,10).split('-').reverse().join('/');
+  return `<label class="fl">🧵 Lote do tecido usado <span class="muted" style="font-size:10px">(de qual entrada do estoque saiu — vai na etiqueta de lote da peça)</span></label>`+ts.map(t=>{
+    const ops=t.opcoes||[];
+    const opt=ops.map(o=>`<option value="${o.movimentoId}"${t.sugerido===o.movimentoId?' selected':''}>${esc(o.documento)}${o.fornecedor?' · '+esc(o.fornecedor):''} · ${dt(o.data)} · ${o.quantidade} ${esc(o.unidade||'')}</option>`).join('');
+    return `<div style="display:flex;gap:8px;align-items:center;margin-top:5px;flex-wrap:wrap"><span style="flex:1 1 200px;font-size:12px"><b>${esc(t.codigo)}</b> ${esc(t.descricao||'')}</span>
+      ${ops.length?`<select class="inp" style="flex:1 1 260px" data-lotemat="${t.materialId}" id="${prefixo}_${t.materialId}">${!t.sugerido?'<option value="">— escolha a entrada —</option>':''}${opt}</select>`:'<span class="muted" style="flex:1 1 260px;font-size:11.5px">sem entrada registrada no estoque</span>'}</div>`;
+  }).join('');
+}
+function lotesDoForm(prefixo){ const l=[]; document.querySelectorAll('[id^="'+prefixo+'_"][data-lotemat]').forEach(el=>{ if(el.value) l.push({materialId:Number(el.getAttribute('data-lotemat')), movimentoId:Number(el.value)}); }); return l; }
+async function corteLotesCarregar(id){ const box=$('ct_lotes'); if(!box) return; try{ const r=await api('/ops/'+id+'/lotes-materiais'); box.innerHTML=lotesSelectsHtml(r,'ctl'); }catch(_){ box.innerHTML=''; } }
+async function opLotesForm(id, depois){
+  let r; try{ r=await api('/ops/'+id+'/lotes-materiais'); }catch(e){ toast(e.message,'err'); return; }
+  window.__OPLOTES_DEPOIS=depois||null;
+  openModal(`<h3>🧵 Lote do tecido — ${esc(r.op)}</h3>
+    <div class="muted" style="font-size:12px;margin:-4px 0 8px">De qual entrada do estoque (nota de compra) saiu cada tecido cortado nesta OP. Sai na etiqueta de lote, que acompanha a de composição em cada peça.</div>
+    ${lotesSelectsHtml(r,'opl')}
+    <div class="mactions"><button class="btn-sm" onclick="APP.closeModal()">Cancelar</button>${(r.tecidos||[]).length?`<button class="btn-primary" onclick="APP.opLotesSalvar(${id})">Salvar lote</button>`:''}</div>`);
+}
+async function opLotesSalvar(id){
+  try{
+    const r=await api('/ops/'+id+'/lotes-materiais',{method:'POST',body:{lotes:lotesDoForm('opl')}});
+    closeModal();
+    const falta=(r.semLote||[]).length;
+    toast(falta?('Gravado. Ainda sem lote: '+r.semLote.join(', ')):('Lote do tecido gravado na '+r.op+'.'), falta?'info':'ok');
+    const d=window.__OPLOTES_DEPOIS; window.__OPLOTES_DEPOIS=null;
+    if(d==='etiq') etiqComposicaoTodas(id);
+  }catch(e){ toast(e.message,'err'); }
 }
 function corteTotal(){
   const o=window.__CORTE||{}; const tams = document.querySelectorAll('[id^="ct_"][data-plan]');
@@ -10412,7 +10449,7 @@ async function saveCorte(id){
   });
   const total=Object.values(grade).reduce((a,b)=>a+b,0);
   if(total<=0){ toast('Informe a quantidade cortada.','err'); return; }
-  try{ const r=await api('/ops/'+id+'/corte',{method:'PATCH',body:{grade, obs:val('ct_obs')||undefined}});
+  try{ const r=await api('/ops/'+id+'/corte',{method:'PATCH',body:{grade, obs:val('ct_obs')||undefined, lotes:lotesDoForm('ctl')}});
     closeModal();
     const extra = Number(r.totalExcedente||0);
     toast((r.corteParcial?('Corte PARCIAL registrado ('+r.quantidadeCortada+'/'+r.quantidade+').'):('Corte confirmado ('+r.quantidadeCortada+' peças).'))
@@ -10443,7 +10480,7 @@ async function etiqComposicao(id){
     <table class="tb"><thead><tr><th>Tamanho</th><th style="text-align:right">Cortadas</th><th style="text-align:right">Impressas</th><th style="text-align:right">Faltam</th><th></th></tr></thead>
       <tbody>${linhas||'<tr><td colspan="5" class="muted">Nenhum corte apontado nesta OP ainda.</td></tr>'}</tbody></table>
     <div class="muted" style="font-size:11px;margin-top:7px">Uma etiqueta por peça. O número da OP sai impresso e no QR — é o que rastreia a peça de volta até esta ordem.</div>
-    <div class="mactions"><button class="btn-sm" onclick="APP.closeModal()">Fechar</button>${(r.linhas||[]).length?`<button class="btn-primary" onclick="APP.closeModal();APP.etiqComposicaoTodas(${id})">🏷 Imprimir todas (${(r.linhas||[]).reduce((s,l)=>s+(l.faltam>0?l.faltam:0),0)||(r.linhas||[]).reduce((s,l)=>s+l.devidas,0)})</button>`:''}</div>`);
+    <div class="mactions"><button class="btn-sm" onclick="APP.closeModal()">Fechar</button><button class="btn-sm" onclick="APP.closeModal();APP.opLotesForm(${id})">🧵 Lote do tecido${(r.lotes||[]).length?'':' (não informado)'}</button>${(r.linhas||[]).length?`<button class="btn-primary" onclick="APP.closeModal();APP.etiqComposicaoTodas(${id})">🏷 Imprimir todas (${(r.linhas||[]).reduce((s,l)=>s+(l.faltam>0?l.faltam:0),0)||(r.linhas||[]).reduce((s,l)=>s+l.devidas,0)})</button>`:''}</div>`);
 }
 /**
  * TODAS as etiquetas de composição da OP numa página só, como as etiquetas
@@ -10517,6 +10554,15 @@ async function etiqComposicaoTodas(id){
       msg:'Os símbolos de conservação de '+qual+' não estão cadastrados. Cadastre na ficha do tecido (Materiais › editar › Conservação) e imprima de novo — senão a etiqueta sai sem as instruções de lavagem.'});
     if(!seguir) return;
   }
+  // Lote da matéria-prima (gravado no corte): vai na etiqueta de lote, o par.
+  const lotes=r.lotes||[];
+  if(!lotes.length && cv){
+    const informar=await uiConfirm({tipo:'warn',titulo:'Lote do tecido não informado',ok:'Informar o lote',cancel:'Imprimir sem o lote',
+      msg:'O corte de '+r.op+' não registrou de qual entrada do estoque saiu o tecido. A etiqueta de lote sairia com "lote não informado".'});
+    if(informar){ opLotesForm(id,'etiq'); return; }
+  }
+  const dtBr=d=>String(d||'').slice(0,10).split('-').reverse().join('/');
+  const loteTxt=lotes.length?lotes.map(x=>esc([x.codigo,x.documento,x.fornecedor,dtBr(x.data)].filter(Boolean).join(' · '))).join('<br>'):'NÃO INFORMADO';
   const simb=cv&&cv.codigos?conservaLinha(cv.codigos):'';
   const fab=r.fabricante||{};
   const comp=esc(String((r.produto&&r.produto.composicao)||'COMPOSIÇÃO NÃO CADASTRADA').toUpperCase());
@@ -10527,8 +10573,14 @@ async function etiqComposicaoTodas(id){
       <div class="s">TAMANHO</div><div class="t">${esc(l.rotulo)}</div>
       ${simb?`<div class="cv">${simb}</div>`:''}
       <div class="s">FABRICADO NO BRASIL</div>${fab.telefone?`<div class="s">${esc(fab.telefone)}</div>`:''}
-      <div class="b">${l.qr?`<img src="${l.qr}">`:''}<b>${esc(r.op)}</b></div></div></div>`;
-  const pages=alvo.map(a=>{ const p=uma(a.l); let h=''; for(let i=0;i<a.qtd;i++) h+=p; return h; }).join('');
+      <div class="b"><b>${esc(r.op)}</b></div></div></div>`;
+  // A etiqueta de LOTE, logo atrás da de composição: OP, tamanho, QR (texto
+  // legível: OP, produto, tamanho e lote) e o lote escrito.
+  const lot=l=>`<div class="page"><div class="ec lt">
+      <div class="s">RASTREIO</div><div class="op">${esc(r.op)}</div><div class="s">TAMANHO <b>${esc(l.rotulo)}</b></div>
+      ${l.qr?`<img class="qr" src="${l.qr}">`:''}
+      <div class="lo"><b>LOTE MATÉRIA-PRIMA</b><br>${loteTxt}</div></div></div>`;
+  const pages=alvo.map(a=>{ const p=uma(a.l)+lot(a.l); let h=''; for(let i=0;i<a.qtd;i++) h+=p; return h; }).join('');
   const resumo=alvo.map(a=>esc(a.l.rotulo)+': '+a.qtd).join(' · ');
   const w=abrirJanelaDoc('Etiquetas de composição');
   w.document.write(`<html><head><title>Etiquetas de composição ${esc(r.op)}</title><meta charset=utf-8>
@@ -10541,6 +10593,8 @@ async function etiqComposicaoTodas(id){
     .s{font-size:6.5pt;line-height:1.1} .c{font-size:7.5pt;font-weight:800;line-height:1.1;margin:.5mm 0}
     .t{font-size:18pt;font-weight:900;line-height:1}
     .cv{display:flex;justify-content:center;gap:.8mm;margin:.6mm 0} .cv .ci{width:4.6mm;height:5.4mm;display:inline-block}
+    .lt .op{font-size:14pt;font-weight:900;line-height:1} .lt .qr{width:27mm;height:27mm;margin:1mm 0;image-rendering:pixelated}
+    .lo{font-size:6pt;line-height:1.2;margin-top:auto}
     .b{display:flex;align-items:center;justify-content:center;gap:2mm;margin-top:auto} .b img{width:12mm;height:12mm} .b b{font-size:9pt}
     body.z{background:#eee} body.z .wrap{display:block}
     body.z .page{width:40mm;height:60mm;overflow:hidden;background:#fff;margin:0 auto 3mm;page-break-after:always}
@@ -10551,7 +10605,7 @@ async function etiqComposicaoTodas(id){
     .bar button{padding:8px 12px;cursor:pointer;font-size:14px} .wrap{padding-top:64px}
     @media print{ body{background:#fff} .bar{display:none!important} .wrap{padding-top:0} body.z .page{margin:0} }
     </style></head><body class="z">
-    <div class="bar"><b style="align-self:center">${esc(r.op)} · ${total} etiqueta(s)</b>
+    <div class="bar"><b style="align-self:center">${esc(r.op)} · ${total} peça(s) · ${total*2} etiquetas (composição + lote)</b>
       <button onclick="imp('z')">🏷 Zebra 40×60 (1 por etiqueta)</button>
       <button onclick="imp('a4')">📄 Folha A4 (grade)</button>
       <span style="align-self:center;color:#666;font-size:12px">${resumo}</span></div>
@@ -21231,7 +21285,7 @@ window.APP = { eqCodigo, eqConfigurar, eqSalvarToken, eqSalvarChaveVoz, eqSalvar
   formComissao, comTot, comPrev, saveComissao, pagarComissao, excluirComissao, comRender, comFiltrar,
   comIrPedido, comIrNota,
   fluxoAba, fluxoMesNav, fluxoDiaDet, fluxoExcel,
-  formOp, saveOp, formOpAvulsa, saveOpAvulsa, opavAdd, opavDel, opavSync, formCorte, corteTotal, saveCorte, etiquetaOp, etiqComposicao, etiqComposicaoTodas, etiqComposicaoImprimir, etiqComposicaoFila, opConcluirEtiquetas, opConcluirGerar, opConcluirSoma, opConcluirDestino, opBaixarSemEtiqueta, opAvancarForm, opAvancarDe, opAvancarSoma, opAvancarConfirmar, opOferecerExpedicao, opAvancarFase, opDragStart, opDragEnd, opDragOver, opDragLeave, opDrop, opAbrirCard, abrirOS, opFaccaoExterna, fxFornDD, fxFornHide, fxFornPick, fxGradeSync, opFaccaoEnviar, opToggleFin, opToggleView, opRenderBody, opFaseToggle, opFasesLimpar, opReimprimir, opVencimento, opVencimentoSalvar, gradeAddTam, formPiloto, savePiloto, formPilotoAvulso, savePilotoAvulso, aprovarPiloto, pilotoEtiqueta, pilotoFoto, pilotoFotoSalvar, pilotoFotoRemover, formBriefingPiloto, briefRender, briefMedCalc, briefFluxoRender, briefFluxoTog, saveBriefing,
+  formOp, saveOp, formOpAvulsa, saveOpAvulsa, opavAdd, opavDel, opavSync, formCorte, corteTotal, saveCorte, etiquetaOp, etiqComposicao, etiqComposicaoTodas, etiqComposicaoImprimir, etiqComposicaoFila, opLotesForm, opLotesSalvar, opConcluirEtiquetas, opConcluirGerar, opConcluirSoma, opConcluirDestino, opBaixarSemEtiqueta, opAvancarForm, opAvancarDe, opAvancarSoma, opAvancarConfirmar, opOferecerExpedicao, opAvancarFase, opDragStart, opDragEnd, opDragOver, opDragLeave, opDrop, opAbrirCard, abrirOS, opFaccaoExterna, fxFornDD, fxFornHide, fxFornPick, fxGradeSync, opFaccaoEnviar, opToggleFin, opToggleView, opRenderBody, opFaseToggle, opFasesLimpar, opReimprimir, opVencimento, opVencimentoSalvar, gradeAddTam, formPiloto, savePiloto, formPilotoAvulso, savePilotoAvulso, aprovarPiloto, pilotoEtiqueta, pilotoFoto, pilotoFotoSalvar, pilotoFotoRemover, formBriefingPiloto, briefRender, briefMedCalc, briefFluxoRender, briefFluxoTog, saveBriefing,
   formRomaneio, conferirRomaneioBip, imprimirRomaneio, salvarLotesRomaneio, formOS, gerarOS, osMarcar,
   viewKits, kitBipar, kitBiparControle, emitirRemessaFaccao, kitAcao, kitFicha, formRetornoFaccao, retornoTipoToggle, gerarOsRetorno, retornoFaltasToggle, retornoReporToggle, retornoFaccaoSubmit, formKitLote, saveKitLote, formKitsDaOp, saveKitsDaOp, kitEtiqueta, kitBuscar, kitDetalhe, kitCaixas, kitUnificar, kitUnificarGrupo, kitsDaOs, kitsAgruparToggle, kitsToggleFin, viewBi,
   formCompra, ocDescricaoHtml, ocEditarItens, ocItensSoma, ocItensSalvar, ocSelMudou, ocUnificar, ocProd, ocGradeSync, ocCalc, ocCalcInfo, ocBusca, ocBuscaHide, ocItemPick, ocItemLimpar, saveCompra, receberCompra, cancelarCompra, ocWhats, ocWhatsPlanoB, ocPdfFile, ocSituacao, formReposicao, repCalc, saveReposicao,
