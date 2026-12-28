@@ -75,6 +75,20 @@ export class KitsController {
     return this.kits.unificar(dto, u.empresaId, u.usuario, ip);
   }
 
+  /**
+   * Próximo número de OS para retorno sem NF (produção interna / facção sem CNPJ).
+   *
+   * TEM de ficar acima de `@Get(':id')`: o Nest casa as rotas na ordem em que
+   * são declaradas, e ':id' (com ParseIntPipe) engolia 'proximo-os' e
+   * respondia 400 "numeric string is expected" — o botão "Gerar nº OS" do
+   * retorno da facção nunca funcionou.
+   */
+  @Areas('pcp', 'producao', 'expedicao', 'estoque')
+  @Get('proximo-os')
+  proximoOs() {
+    return this.kits.proximoOs();
+  }
+
   @Areas('pcp', 'producao', 'expedicao', 'estoque')
   @Get(':id')
   detalhe(@Param('id', ParseIntPipe) id: number, @CurrentUser() u: AuthUser) {
@@ -93,13 +107,6 @@ export class KitsController {
   @HttpCode(HttpStatus.CREATED)
   criarDeOp(@Body() dto: CriarKitsDeOpDto, @CurrentUser() u: AuthUser) {
     return this.kits.criarDeOp(dto, u.empresaId, u.usuario);
-  }
-
-  /** Próximo número de OS para retorno sem NF (produção interna / facção sem CNPJ). */
-  @Areas('pcp', 'producao', 'expedicao', 'estoque')
-  @Get('proximo-os')
-  proximoOs() {
-    return this.kits.proximoOs();
   }
 
   /** Ficha técnica + romaneio do kit (para a costureira/oficina). */

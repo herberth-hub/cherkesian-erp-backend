@@ -1006,15 +1006,28 @@ export class KitsService {
 
   /** Próximo número de OS (Ordem de Serviço) do dia — retorno sem NF (interno / sem CNPJ). */
   async proximoOs(): Promise<{ numero: string }> {
-    const ymd = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+    return { numero: await this.proximoNumeroOs(new Date()) };
+  }
+
+  /**
+   * Uma numeração só de OS por dia: a OS de ENVIO (controle da facção) e a OS
+   * de RETORNO sem NF usam o mesmo formato OS-AAAAMMDD-NNNN. Cada uma olhava só
+   * o seu campo e as duas davam o mesmo número (em 28/12/2026 a OS-20261228-0001
+   * era ao mesmo tempo o envio das calças à Dina e o retorno de 51 delas).
+   */
+  private async proximoNumeroOs(agora: Date): Promise<string> {
+    const ymd = agora.toISOString().slice(0, 10).replace(/-/g, '');
     const prefixo = `OS-${ymd}-`;
-    const ult = await this.prisma.kit.findFirst({
-      where: { retornoNfNumero: { startsWith: prefixo } },
-      orderBy: { retornoNfNumero: 'desc' },
-      select: { retornoNfNumero: true },
-    });
-    const n = ult?.retornoNfNumero ? Number(ult.retornoNfNumero.slice(prefixo.length)) + 1 : 1;
-    return { numero: `${prefixo}${String(n).padStart(4, '0')}` };
+    const [envio, retorno] = await Promise.all([
+      this.prisma.kit.findFirst({ where: { controleFaccao: { startsWith: prefixo } }, orderBy: { controleFaccao: 'desc' }, select: { controleFaccao: true } }),
+      this.prisma.kit.findFirst({ where: { retornoNfNumero: { startsWith: prefixo } }, orderBy: { retornoNfNumero: 'desc' }, select: { retornoNfNumero: true } }),
+    ]);
+    const num = (s: string | null | undefined) => {
+      const n = s ? Number(s.slice(prefixo.length)) : 0;
+      return Number.isFinite(n) ? n : 0;
+    };
+    const n = Math.max(num(envio?.controleFaccao), num(retorno?.retornoNfNumero)) + 1;
+    return `${prefixo}${String(n).padStart(4, '0')}`;
   }
 
   /** Lista os kits de um código de CONTROLE de facção (para bipar o lote inteiro). */
@@ -1077,14 +1090,6 @@ export class KitsService {
 
   /** Gera o próximo nº de OS/controle da facção do dia (OS-AAAAMMDD-NNNN). */
   private async gerarControleFaccao(agora: Date): Promise<string> {
-    const ymd = agora.toISOString().slice(0, 10).replace(/-/g, '');
-    const prefixo = `OS-${ymd}-`;
-    const ult = await this.prisma.kit.findFirst({
-      where: { controleFaccao: { startsWith: prefixo } },
-      orderBy: { controleFaccao: 'desc' },
-      select: { controleFaccao: true },
-    });
-    const n = ult?.controleFaccao ? Number(ult.controleFaccao.slice(prefixo.length)) + 1 : 1;
-    return `${prefixo}${String(n).padStart(4, '0')}`;
+    return this.proximoNumeroOs(agora);
   }
 }
