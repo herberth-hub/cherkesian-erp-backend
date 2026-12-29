@@ -2792,7 +2792,7 @@ function renderPedidos(manual){
       etapaCell(p),
       prazoCell(p),
       pedNfCol(p.nfs),
-      pedProdCol(p.opsNumeros, p.ocsNumeros),
+      pedProdCol(p.opsNumeros, p.ocsNumeros, p.ocsRecebidas),
       pedidoAcoes(p)
     ]), arr.length?null:'Nenhum pedido no filtro.');
 }
@@ -2877,10 +2877,13 @@ function pedNfCol(nfs){
   const cor={autorizada:'green',pendente:'blue',rejeitada:'red',cancelada:'gray',simulada:'gray'};
   return nfs.map(n=>`<span class="pill ${cor[n.status]||'gray'}" title="${esc(n.status)}">${esc(n.numero)}</span>`).join(' ');
 }
-function pedProdCol(ops,ocs){
-  const parts=[];
+function pedProdCol(ops,ocs,recebidas){
+  const parts=[], rec=new Set(recebidas||[]);
   (ops||[]).forEach(o=>parts.push(`<span class="mono" style="font-size:11px">${esc(o)}</span>`));
-  (ocs||[]).forEach(o=>parts.push(`<span class="mono" style="font-size:11px;color:#c14a34" title="Ordem de compra">${esc(o)}</span>`));
+  // Vermelho = compra em aberto; recebida fica verde. Cancelada nem vem da API.
+  (ocs||[]).forEach(o=>parts.push(rec.has(o)
+    ? `<span class="mono" style="font-size:11px;color:#1e7a44" title="Ordem de compra recebida">${esc(o)} ✓</span>`
+    : `<span class="mono" style="font-size:11px;color:#c14a34" title="Ordem de compra em aberto">${esc(o)}</span>`));
   return parts.length?parts.join(' · '):'<span class="muted">—</span>';
 }
 // ===== AÇÕES da linha de pedido: 1 botão principal da etapa + menu "⋯ Ações" =====

@@ -76,9 +76,12 @@ export class PedidosService {
     }
 
     // Ordens de compra geradas pela automação (referência ao pedido no motivo).
+    // OC CANCELADA não aparece no pedido: aparecia em vermelho como se a compra
+    // ainda estivesse pendente (PV284: OC-0102..0105, reposição automática que
+    // foi cancelada). Recebida aparece, marcada como recebida.
     const ocs = await this.prisma.ordemCompra.findMany({
-      where: { fornecedor: { empresaId } },
-      select: { numero: true, motivo: true },
+      where: { fornecedor: { empresaId }, status: { not: 'cancelada' } },
+      select: { numero: true, motivo: true, status: true },
     });
 
     // Unidade/filial do cliente (destinatário) para exibir na lista, ao lado do cliente.
@@ -108,6 +111,7 @@ export class PedidosService {
         nfs: nfPorPedido.get(p.id) ?? [],
         opsNumeros: p.ops.map((o) => o.numero),
         ocsNumeros: ocs.filter((o) => (o.motivo ?? '').includes(p.numero)).map((o) => o.numero),
+        ocsRecebidas: ocs.filter((o) => o.status === 'recebida' && (o.motivo ?? '').includes(p.numero)).map((o) => o.numero),
         paiNumero: p.pedidoPaiId != null ? (numById.get(p.pedidoPaiId) ?? null) : null,
         filhos: filhosPorPai.get(p.id) ?? [],
       };
