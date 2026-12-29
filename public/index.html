@@ -7551,7 +7551,11 @@ function receberFiltrar(){
       t.filial?`<span class="pill gray" style="cursor:pointer" title="Filtrar por ${esc(t.filial.nome)} · ${esc(t.filial.cnpj||'')}" onclick="APP.receberEmp('${encodeURIComponent(t.filial.nome)}')">${esc(t.filial.nome)}</span>`:'<span class="muted">—</span>',
       esc(nome[t.clienteId]||('#'+t.clienteId))+obsTituloTag(t.obs,t), (t.nfNumero?`<span class="mono" style="font-weight:700">${esc(t.nfNumero)}</span>`+(t.notaFiscalId?'':' <span class="muted" style="font-size:9px">(doc.)</span>'):'<span class="muted">—</span>'),
       money(t.valor), money(t.pago), `<b>${money(t.saldo)}</b>`,
-      tituloPill(t.status)+(t.status==='pago'&&t.pagoEm?`<div style="font-size:10px;color:#4a7a54;margin-top:2px" title="Dia em que o dinheiro entrou — é por ele que a conciliação casa com o extrato">📅 ${dfmt(t.pagoEm)}</div>`:''),
+      // Duplicata descontada: o dinheiro já entrou no dia da antecipação e o
+      // cliente paga à instituição. "Vencida" assustava à toa — o selo diz o que é.
+      (t.antecipadoEm&&t.status!=='pago'
+        ? `<span class="pill gold" style="white-space:nowrap" title="Antecipada em ${dfmt(t.antecipadoEm)}${t.antecipacao?' · '+esc(t.antecipacao):''}. O dinheiro já entrou; o cliente paga direto à instituição. Não conta no a receber.">duplicata antecipada</span><div style="font-size:10px;color:#7a5b12;margin-top:2px">vence ${dfmt(t.vencimento)}</div>`
+        : tituloPill(t.status)+(t.antecipadoEm?'<div style="font-size:10px;color:#7a5b12;margin-top:2px">duplicata antecipada</div>':''))+(t.status==='pago'&&t.pagoEm?`<div style="font-size:10px;color:#4a7a54;margin-top:2px" title="Dia em que o dinheiro entrou — é por ele que a conciliação casa com o extrato">📅 ${dfmt(t.pagoEm)}</div>`:''),
       `<div style="display:flex;gap:6px;justify-content:flex-end;flex-wrap:wrap"><span id="rcbol_${t.id}">${bancosBoletoBtn(t.id)}</span>${t.status!=='pago'?`<button class="btn-sm" onclick="APP.baixar('receber',${t.id},'${t.saldo}')">Receber</button>`:''}<button class="btn-sm" title="Imprimir demonstrativo de cobrança: só os títulos SELECIONADOS deste cliente; sem seleção, todos os títulos em aberto dele" onclick="APP.imprimirCobranca(${t.clienteId})">🖨 Cobrança</button><button class="btn-sm" onclick="APP.formReceberEdit(${t.id})">Editar</button><button class="btn-sm" style="color:#c14a34" onclick="APP.delRec('/financeiro/receber',${t.id})">Excluir</button></div>`
     ]), fil.length?null:'Nenhum título no filtro selecionado.');
 }
