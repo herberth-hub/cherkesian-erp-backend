@@ -16,6 +16,7 @@ import { CreateExpedicaoAvulsaDto } from './dto/create-expedicao-avulsa.dto';
 import { montarOrdens, OrdemExpedicao } from './ordens-expedicao';
 import { garantirExpedicaoDoPedido } from './expedicao-unica';
 import { casarLinhaDaPeca } from './casar-linha';
+import { LinhaConjunto, PecaConjunto, linhaQueMudou, montarConjuntos } from './conjuntos';
 import { calcularFaltas, FaltaEstoque } from './falta-estoque';
 import { CANAL_MOTORISTA, EntregaMotorista, HORAS_PARA_TROCAR_FOTO, ehEntregaDoMotorista, montarEntregas, podeTrocarFoto } from './entregas-motorista';
 import { proximoSequencial } from '../common/utils/codigo.util';
@@ -1194,6 +1195,65 @@ export class ExpedicoesService {
   }
 
   /** Normaliza o tamanho p/ casar grade x etiqueta (ex.: "G1 (FRISO VERMELHO)" -> "G1"). */
+  /**
+   * PEÇA DE CONJUNTO (polo/calça de uma linha que vende o conjunto): quanto
+   * esta bipagem — ou devolução — muda na contagem de conjuntos. Devolve null
+   * quando a peça não é componente de nenhuma linha (aí vale a recusa normal).
+   * Recalcula do zero a partir das etiquetas já conferidas (ver conjuntos.ts).
+   */
+  private async deltaConjunto(
+    tx: Prisma.TransactionClient,
+    empresaId: number,
+    snapItens: Array<{ produtoId: number | null; descricao?: string; cor: string | null; grade?: Record<string, number> | null; quantidade?: number }>,
+    un: { codigo: string; produtoId: number | null; cor: string | null; tamanho: string | null; descricao?: string | null },
+    conferidos: string[],
+    modo: 'bipar' | 'devolver',
+  ): Promise<{ add: number; linha: (typeof snapItens)[number] | null; tamanho: string } | null> {
+    if (un.produtoId == null) return null;
+    const idsLinhas = snapItens.map((it) => it.produtoId).filter((x): x is number => x != null);
+    if (!idsLinhas.length) return null;
+    const prods = await tx.produto.findMany({ where: { id: { in: idsLinhas } }, select: { id: true, componentes: true } });
+    const compsDe = new Map(prods.map((p) => [p.id, ((p.componentes as Array<{ produtoId: number }> | null) ?? []).map((c) => Number(c?.produtoId)).filter((x) => x > 0)]));
+    const todosComp = [...new Set([...compsDe.values()].flat())];
+    if (!todosComp.length) return null;
+    // Equivalência (CAL-003 = CAL-004) também vale para o componente.
+    const eq = await tx.produto.findMany({ where: { id: { in: [...todosComp, un.produtoId] } }, select: { id: true, equivalenteId: true } });
+    const eqMap = new Map(eq.map((r) => [r.id, r.equivalenteId ?? r.id]));
+    const canon = (pid: number) => eqMap.get(pid) ?? pid;
+    const linhas: LinhaConjunto[] = [];
+    snapItens.forEach((it, idx) => {
+      const comps = it.produtoId != null ? compsDe.get(it.produtoId) ?? [] : [];
+      if (comps.length < 2) return;
+      const grade: Record<string, number> = {};
+      for (const [t, q] of Object.entries(it.grade ?? {})) if (Number(q) > 0) grade[this.normTamanho(t)] = Number(q);
+      if (!Object.keys(grade).length) grade['*'] = Number(it.quantidade ?? 0);
+      linhas.push({ idx, cor: it.cor ?? null, grade, componentes: comps.map(canon) });
+    });
+    const pid = canon(un.produtoId);
+    const cor = (a: string | null, b: string | null) => this.corCombina(a, b);
+    const dono = linhas.find((l) => l.componentes.includes(pid) && cor(l.cor, un.cor));
+    if (!dono) return null;
+
+    const outrosCods = conferidos.filter((c) => c !== un.codigo && !/^KIT-/i.test(c) && !/-CX\d+$/i.test(c));
+    const outros = outrosCods.length
+      ? await tx.unidadeEstoque.findMany({ where: { codigo: { in: outrosCods }, empresaId }, select: { produtoId: true, cor: true, tamanho: true } })
+      : [];
+    const comps = new Set(linhas.flatMap((l) => l.componentes));
+    const pecas: PecaConjunto[] = outros
+      .filter((o) => o.produtoId != null && comps.has(canon(o.produtoId)))
+      .map((o) => ({ produtoId: canon(o.produtoId as number), cor: o.cor ?? null, tamanho: this.normTamanho(o.tamanho) }));
+    const esta: PecaConjunto = { produtoId: pid, cor: un.cor ?? null, tamanho: this.normTamanho(un.tamanho) };
+    const nome = (id: number) => (id === pid ? (un.descricao ?? 'Peça') : `Peça (produto ${id})`);
+    const sem = montarConjuntos(linhas, pecas, cor, nome);
+    const com = montarConjuntos(linhas, [...pecas, esta], cor, nome);
+    if (modo === 'bipar' && com.excesso) throw new BadRequestException(com.excesso);
+    const add = Math.max(0, com.total - sem.total);
+    const mudou = linhaQueMudou(sem, com);
+    const linhaIdx = mudou?.idx ?? dono.idx;
+    const tamanho = mudou && mudou.tamanho !== '*' ? mudou.tamanho : esta.tamanho;
+    return { add, linha: snapItens[linhaIdx] ?? null, tamanho };
+  }
+
   private normTamanho(s?: string | null): string {
     return String(s ?? '').trim().toUpperCase().split(/[\s(]/)[0];
   }
@@ -1481,6 +1541,10 @@ export class ExpedicoesService {
       // Peças que esta bipagem adiciona (p/ a trava anti-excedente por tamanho/total).
       const adicoes: Array<{ descricao?: string | null; cor?: string | null; tamanho?: string | null; qtd: number }> = [];
       let boxExcluir: number | null = null;
+      // Peça de conjunto bipada sem o par: a etiqueta sai do estoque e fica na
+      // caixa, mas o conjunto só conta quando a outra peça chegar.
+      let aguardandoPar = false;
+      let fechouConjunto = false;
       // Conteúdo da caixa CASADO com a linha do pedido (p/ o "Montar caixas" já vir preenchido).
       let boxDescricao: string | null = null;
       let boxCor: string | null = null;
@@ -1525,7 +1589,16 @@ export class ExpedicoesService {
           const equivMap = new Map(equivRows.map((r) => [r.id, r.equivalenteId ?? r.id]));
           const canon = (pid: number | null | undefined) => (pid == null ? null : (equivMap.get(pid) ?? pid));
           // Sem produto dos dois lados, casa pela descrição (null === null jogava tudo na 1ª linha).
-          const linha = casarLinhaDaPeca(snapItens, un, canon, (a, b) => this.corCombina(a, b));
+          const linhaDireta = casarLinhaDaPeca(snapItens, un, canon, (a, b) => this.corCombina(a, b));
+          // Não casou direto: pode ser a POLO ou a CALÇA de uma linha de CONJUNTO.
+          const conj = !linhaDireta && temVinculo
+            ? await this.deltaConjunto(tx, empresaId, snapItens, un, conferidos, 'bipar')
+            : null;
+          if (conj) {
+            add = conj.add;
+            if (!add) aguardandoPar = true; else fechouConjunto = true;
+          }
+          const linha = linhaDireta ?? conj?.linha ?? null;
           if (!linha && temVinculo) {
             // Dois pedidos do MESMO cliente conferindo ao mesmo tempo é o normal
             // aqui, e aí pegar o fardo errado é questão de tempo. Dizer DE QUAL
@@ -1541,10 +1614,11 @@ export class ExpedicoesService {
           const tNorm = this.normTamanho(un.tamanho);
           boxDescricao = linha?.descricao ?? un.descricao ?? codigo;
           boxCor = linha?.cor ?? un.cor ?? null;
-          boxTam = tNorm;
+          boxTam = conj ? conj.tamanho : tNorm;
         }
         // Adição desta peça — a trava anti-excedente (por tamanho e total) roda abaixo.
-        adicoes.push({ descricao: boxDescricao ?? un.descricao ?? codigo, cor: boxCor ?? un.cor, tamanho: un.tamanho, qtd: 1 });
+        // Peça de conjunto sem o par ainda não soma nada (add = 0).
+        if (add > 0) adicoes.push({ descricao: boxDescricao ?? un.descricao ?? codigo, cor: boxCor ?? un.cor, tamanho: boxTam ?? un.tamanho, qtd: add });
 
         if (un.status !== 'despachado') {
           await tx.unidadeEstoque.update({ where: { id: un.id }, data: { status: 'despachado', expedicaoId: id, saidaEm: new Date() } });
@@ -1585,13 +1659,15 @@ export class ExpedicoesService {
         const co = boxCor ?? itemInfo?.cor ?? null;
         const ta = boxTam ?? (itemInfo ? this.normTamanho(itemInfo.tamanho) : null);
         const linha = box.conteudo.find((l) => (l.descricao ?? '') === (d ?? '') && (l.cor ?? '') === (co ?? '') && (l.tamanho ?? '') === (ta ?? ''));
-        if (linha) linha.qtd = (linha.qtd ?? 0) + add; else box.conteudo.push({ descricao: d, cor: co, tamanho: ta, qtd: add });
+        if (linha) linha.qtd = (linha.qtd ?? 0) + add; else if (add > 0) box.conteudo.push({ descricao: d, cor: co, tamanho: ta, qtd: add });
         box.pecas = (box.pecas ?? 0) + add;
         box.codigos.push(codigo);
         box.viaBip = true;
         cx.sort((a, b) => a.numero - b.numero);
         caixasUpd = cx as unknown as Prisma.InputJsonValue;
         detalhe += ` → Caixa ${nCaixa}`;
+        if (aguardandoPar) detalhe += ' · aguardando o par para fechar o conjunto';
+        else if (fechouConjunto) detalhe += ' · fechou 1 conjunto';
       }
 
       conferidos.push(codigo);
@@ -1698,9 +1774,13 @@ export class ExpedicoesService {
         // Casa com a linha do pedido (mesma regra da bipagem) p/ acertar o conteúdo da caixa.
         const snapItens = (exp.itens as Array<{ produtoId: number | null; descricao?: string; cor: string | null }> | null) ?? [];
         const linha = un ? snapItens.find((it) => it.produtoId === un.produtoId && this.corCombina(it.cor, un.cor)) : undefined;
-        linhaDesc = linha?.descricao ?? un?.descricao ?? codigo;
-        linhaCor = linha?.cor ?? un?.cor ?? null;
-        linhaTam = this.normTamanho(un?.tamanho);
+        // Peça de CONJUNTO: devolver a polo desfaz 1 conjunto só se ela fechava um par.
+        const conj = un && !linha ? await this.deltaConjunto(tx, empresaId, snapItens, un, conferidos, 'devolver') : null;
+        if (conj) add = conj.add;
+        const linhaUsada = linha ?? conj?.linha ?? undefined;
+        linhaDesc = linhaUsada?.descricao ?? un?.descricao ?? codigo;
+        linhaCor = linhaUsada?.cor ?? un?.cor ?? null;
+        linhaTam = conj ? conj.tamanho : this.normTamanho(un?.tamanho);
         // Devolve a unidade ao estoque (reservado) p/ poder rebipar.
         if (un) {
           await tx.unidadeEstoque.updateMany({ where: { id: un.id, status: 'despachado' }, data: { status: 'reservado', expedicaoId: null, saidaEm: null } });
@@ -1715,16 +1795,26 @@ export class ExpedicoesService {
       if (box) {
         ondeCaixa = box.numero;
         box.codigos = (box.codigos ?? []).filter((c) => c !== codigo);
-        box.pecas = Math.max(0, (box.pecas ?? 0) - add);
         const nt = (s: unknown) => String(s ?? '').trim().toUpperCase();
-        const linha = (box.conteudo ?? []).find((l) => nt(l.descricao) === nt(linhaDesc) && nt(l.tamanho) === nt(linhaTam) && nt(l.cor) === nt(linhaCor))
-          || (box.conteudo ?? []).find((l) => nt(l.descricao) === nt(linhaDesc) && nt(l.tamanho) === nt(linhaTam));
-        if (linha) { linha.qtd = Math.max(0, (linha.qtd ?? 0) - add); }
-        box.conteudo = (box.conteudo ?? []).filter((l) => (l.qtd ?? 0) > 0);
-        // Caixa vazia sai da lista.
-        const vazia = (box.pecas ?? 0) <= 0 && !(box.conteudo ?? []).length;
-        if (vazia) caixas.splice(caixas.indexOf(box), 1);
-        else box.conferida = false; // reabre a caixa (mudou o conteúdo)
+        const acharLinha = (c: Cx) => (c.conteudo ?? []).find((l) => nt(l.descricao) === nt(linhaDesc) && nt(l.tamanho) === nt(linhaTam) && nt(l.cor) === nt(linhaCor))
+          || (c.conteudo ?? []).find((l) => nt(l.descricao) === nt(linhaDesc) && nt(l.tamanho) === nt(linhaTam));
+        // O conjunto desfeito pode ter sido contado em OUTRA caixa (a polo numa,
+        // a calça noutra): tira de onde ele estiver.
+        const alvo = add > 0 ? (acharLinha(box) ? box : caixas.find((c) => acharLinha(c)) ?? box) : null;
+        if (alvo) {
+          alvo.pecas = Math.max(0, (alvo.pecas ?? 0) - add);
+          const linha = acharLinha(alvo);
+          if (linha) { linha.qtd = Math.max(0, (linha.qtd ?? 0) - add); }
+          alvo.conteudo = (alvo.conteudo ?? []).filter((l) => (l.qtd ?? 0) > 0);
+          alvo.conferida = false;
+        }
+        // Caixa vazia (sem peça contada e sem etiqueta) sai da lista.
+        for (const c of [box, alvo]) {
+          if (!c || !caixas.includes(c)) continue;
+          const vazia = (c.pecas ?? 0) <= 0 && !(c.conteudo ?? []).length && !(c.codigos ?? []).length;
+          if (vazia) caixas.splice(caixas.indexOf(c), 1);
+          else c.conferida = false; // reabre a caixa (mudou o conteúdo)
+        }
       }
 
       const novosConferidos = conferidos.filter((c) => c !== codigo);
