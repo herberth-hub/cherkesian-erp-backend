@@ -39,18 +39,32 @@ describe('anexo antigo sobrevive a uma gravação que falha', () => {
     expect(b.removidos).toEqual([]); // a velha continua lá — a coluna ainda aponta para ela
   });
 
-  it('update que dá certo apaga a anterior', async () => {
-    const b = balde();
-    const prisma = { $transaction: (fn: (t: unknown) => unknown) => Promise.resolve(fn({
+  const prismaUpdate = (emUso: number) => ({
+    $transaction: (fn: (t: unknown) => unknown) => Promise.resolve(fn({
       produto: { update: () => Promise.resolve({ id: 1 }) },
       produtoMedida: { deleteMany: () => Promise.resolve({}), createMany: () => Promise.resolve({}) },
       consumo: { findFirst: () => Promise.resolve(null), create: () => Promise.resolve({}) },
-    })) };
-    const svc = new ProdutosService(prisma as never, b.servico);
+    })),
+    produto: { count: () => Promise.resolve(emUso) },
+    produtoCor: { count: () => Promise.resolve(0) },
+  });
+
+  it('update que dá certo apaga a anterior', async () => {
+    const b = balde();
+    const svc = new ProdutosService(prismaUpdate(0) as never, b.servico);
     jest.spyOn(svc, 'findOne').mockResolvedValue({ fotoModelo: 'arq:produtos/velha.jpg' } as never);
 
     await svc.update(1, { fotoModelo: DATA_URI } as never, 1);
     expect(b.removidos).toEqual(['arq:produtos/velha.jpg']);
+  });
+
+  it('foto que OUTRO produto ainda usa não é apagada (conjunto Maxi, 29/12/2026)', async () => {
+    const b = balde();
+    const svc = new ProdutosService(prismaUpdate(3) as never, b.servico);
+    jest.spyOn(svc, 'findOne').mockResolvedValue({ fotoModelo: 'arq:produtos/velha.jpg' } as never);
+
+    await svc.update(1, { fotoModelo: DATA_URI } as never, 1);
+    expect(b.removidos).toEqual([]);
   });
 
   it('limpar o campo também só apaga depois do commit', async () => {

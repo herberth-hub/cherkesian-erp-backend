@@ -701,7 +701,23 @@ export class ProdutosService {
    *  commit, e nunca derruba a resposta: arquivo órfão é barato, foto perdida
    *  não tem volta. */
   private async descartarAnexos(refs: string[]): Promise<void> {
-    for (const ref of refs) await this.arquivos.remover(ref);
+    for (const ref of refs) {
+      // O MESMO arquivo pode servir a vários produtos: a foto do conjunto Maxi
+      // (polo + calça) era a de PRD-CAM-0193/0194 e PRD-CON-0022/0023. Trocar a
+      // foto de um apagava a dos outros. Só remove o que ninguém mais usa.
+      if (await this.anexoEmUso(ref)) continue;
+      await this.arquivos.remover(ref);
+    }
+  }
+
+  private async anexoEmUso(ref: string): Promise<boolean> {
+    if (!ref) return false;
+    const prod = await this.prisma.produto.count({
+      where: { OR: [{ fotoModelo: ref }, { fotoModelagem: ref }, { mapaDtf: ref }, { fichaCliente: ref }, { arquivoModelagem: ref }] },
+    });
+    if (prod > 0) return true;
+    const cor = await this.prisma.produtoCor.count({ where: { OR: [{ mockupFrente: ref }, { mockupCostas: ref }] } });
+    return cor > 0;
   }
 
   /**
