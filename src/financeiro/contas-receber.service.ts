@@ -16,9 +16,13 @@ type FilialResumo = { id: number; nome: string; cnpj: string | null };
 export type ContaReceberView = ContaReceber & { status: TituloStatus; saldo: string; filial?: FilialResumo | null; nfNumero?: string | null };
 
 /**
- * Regra de comissão automática: ao QUITAR uma venda, gera comissão "a receber"
+ * Regra de comissão automática: ao QUITAR um título, gera comissão "a receber"
  * (registro em Comissões, status "A pagar") para cada participante, calculada
- * sobre o LÍQUIDO da venda (valor − imposto da filial emissora).
+ * sobre o LÍQUIDO (valor − imposto da empresa emissora).
+ *
+ * Vale para TODOS os clientes, independente do representante da conta, e para
+ * todo título — com ou sem pedido (regra do Herberth, 29/12/2026). O
+ * representante, quando existe, ganha a comissão dele À PARTE.
  * Para mudar os participantes ou o percentual, edite esta constante.
  */
 const REGRA_COMISSAO_VENDA: Array<{ vendedor: string; percentual: number }> = [
@@ -31,36 +35,52 @@ export class ContasReceberService {
   constructor(private readonly prisma: PrismaService) {}
 
   /**
-   * Gera as comissões da venda quando o título a receber é totalmente quitado.
-   * Idempotente (flag comissaoGerada). Só comissiona títulos ligados a um pedido
-   * (venda); o líquido usa o imposto (%) configurado na filial emissora.
+   * Empresa emissora de um título: a dele; senão a da NF; senão a do pedido.
+   * Títulos antigos nasceram sem `filialId` — sem este fallback o imposto saía
+   * 0% e a comissão era calculada sobre o bruto.
+   */
+  private async impostoDoTitulo(t: { filialId: number | null; notaFiscalId: number | null; pedidoId: number | null }): Promise<number> {
+    let filialId = t.filialId;
+    if (!filialId && t.notaFiscalId) {
+      filialId = (await this.prisma.notaFiscal.findUnique({ where: { id: t.notaFiscalId }, select: { filialId: true } }))?.filialId ?? null;
+    }
+    if (!filialId && t.pedidoId) {
+      filialId = (await this.prisma.pedido.findUnique({ where: { id: t.pedidoId }, select: { filialId: true } }))?.filialId ?? null;
+    }
+    if (!filialId) return 0;
+    const f = await this.prisma.filial.findUnique({ where: { id: filialId }, select: { impostoVendaPercent: true } });
+    return Number(f?.impostoVendaPercent ?? 0);
+  }
+
+  /**
+   * Gera as comissões quando o título a receber é totalmente quitado.
+   * Idempotente (flag comissaoGerada). Todo título comissiona — com pedido ou
+   * sem (aí a comissão aponta só para o título); o líquido usa o imposto (%) da
+   * empresa emissora.
    */
   private async gerarComissoesVenda(tituloId: number, empresaId: number): Promise<void> {
-    const t = await this.prisma.contaReceber.findUnique({
-      where: { id: tituloId },
-      include: { filial: { select: { impostoVendaPercent: true } } },
-    });
+    const t = await this.prisma.contaReceber.findUnique({ where: { id: tituloId } });
     if (!t || t.comissaoGerada) return;
     if (t.valor.minus(t.pago).greaterThan(0.005)) return; // ainda não quitado
-    if (!t.pedidoId) {
-      // Título sem venda vinculada: marca como processado p/ não reavaliar sempre.
-      await this.prisma.contaReceber.update({ where: { id: tituloId }, data: { comissaoGerada: true } });
-      return;
-    }
-    const impostoPct = Number(t.filial?.impostoVendaPercent ?? 0);
+    const impostoPct = await this.impostoDoTitulo(t);
     const bruto = Number(t.valor);
     const liquido = Number((bruto * (1 - impostoPct / 100)).toFixed(2));
-    // Comissão do REPRESENTANTE da conta (representante + % definidos no pedido).
-    const ped = await this.prisma.pedido.findUnique({
-      where: { id: t.pedidoId },
-      select: { comissaoRepresentante: true, comissaoPercent: true, comissaoComImposto: true },
+    // Comissão do REPRESENTANTE da conta: a do pedido; sem pedido, a do cadastro do cliente.
+    const ped = t.pedidoId
+      ? await this.prisma.pedido.findUnique({
+          where: { id: t.pedidoId },
+          select: { comissaoRepresentante: true, comissaoPercent: true, comissaoComImposto: true },
+        })
+      : null;
+    const cli = await this.prisma.cliente.findUnique({
+      where: { id: t.clienteId },
+      select: { nome: true, representante: true, comissaoPercent: true, comissaoComImposto: true },
     });
-    let repNome = (ped?.comissaoRepresentante ?? '').trim();
-    let repPct = Number(ped?.comissaoPercent ?? 0); // ex.: 5 => 5%
-    let repComImposto = !!ped?.comissaoComImposto;
+    let repNome = ((ped ? ped.comissaoRepresentante : cli?.representante) ?? '').trim();
+    let repPct = Number((ped ? ped.comissaoPercent : cli?.comissaoPercent) ?? 0); // ex.: 5 => 5%
+    let repComImposto = !!(ped ? ped.comissaoComImposto : cli?.comissaoComImposto);
     // ===== Regra fixa INTS: SEMPRE 10% do faturamento SEM abater imposto (bruto),
     // para o "REPRESENTANTE OFICIAL" (sobrepõe o que estiver no pedido). =====
-    const cli = await this.prisma.cliente.findUnique({ where: { id: t.clienteId }, select: { nome: true, representante: true } });
     if (/INSTITUTO NACIONAL DE TECNOLOGIA/i.test(cli?.nome ?? '')) {
       repNome = (cli?.representante || '').trim() || 'REPRESENTANTE OFICIAL';
       repPct = 10;
@@ -74,7 +94,8 @@ export class ContasReceberService {
         await tx.comissao.create({
           data: {
             empresaId,
-            pedidoId: t.pedidoId as number,
+            pedidoId: t.pedidoId,
+            contaReceberId: t.id,
             vendedor: r.vendedor,
             valorVenda: new Prisma.Decimal(liquido),
             percentual: new Prisma.Decimal(r.percentual),
@@ -91,7 +112,8 @@ export class ContasReceberService {
         await tx.comissao.create({
           data: {
             empresaId,
-            pedidoId: t.pedidoId as number,
+            pedidoId: t.pedidoId,
+            contaReceberId: t.id,
             vendedor: repNome,
             valorVenda: new Prisma.Decimal(baseRep),
             percentual: new Prisma.Decimal(frac),
@@ -130,13 +152,16 @@ export class ContasReceberService {
     if (!cliente || cliente.empresaId !== empresaId) {
       throw new NotFoundException(`Cliente ${dto.clienteId} não encontrado.`);
     }
+    let filialDoPedido: number | null = null;
     if (dto.pedidoId) {
       const pedido = await this.prisma.pedido.findUnique({ where: { id: dto.pedidoId } });
       if (!pedido || pedido.empresaId !== empresaId) {
         throw new NotFoundException(`Pedido ${dto.pedidoId} não encontrado.`);
       }
+      filialDoPedido = pedido.filialId;
     }
-    let filialId = dto.filialId;
+    // Sem empresa informada, o título herda a do pedido (base do imposto na comissão).
+    let filialId = dto.filialId ?? filialDoPedido ?? undefined;
     if (filialId) {
       const fil = await this.prisma.filial.findUnique({ where: { id: filialId } });
       if (!fil || fil.empresaId !== empresaId) throw new NotFoundException(`Filial ${filialId} não encontrada.`);

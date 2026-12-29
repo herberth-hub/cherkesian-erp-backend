@@ -13,6 +13,8 @@ export type ComissaoComOrigem = Comissao & {
   pedidoEtapa: string | null;
   clienteNome: string | null;
   notas: Array<{ numero: string; serie: string; status: string; tipo: string }>;
+  /** Comissão de título SEM pedido: o documento/NF do título de origem. */
+  tituloDoc: string | null;
 };
 
 const D = (n: Prisma.Decimal.Value = 0) => new Prisma.Decimal(n);
@@ -279,8 +281,30 @@ export class FinanceiroService {
         : { empresaId },
       orderBy: { id: 'desc' },
     });
-    const pedidoIds = [...new Set(comissoes.map((c) => c.pedidoId))];
-    if (!pedidoIds.length) return [];
+    if (!comissoes.length) return [];
+    const pedidoIds = [...new Set(comissoes.map((c) => c.pedidoId).filter((x): x is number => x != null))];
+    // Comissão de título sem pedido: a origem é o próprio título (cliente + NF/documento).
+    const tituloIds = [...new Set(comissoes.filter((c) => c.pedidoId == null && c.contaReceberId != null).map((c) => c.contaReceberId as number))];
+    const titulos = tituloIds.length
+      ? await this.prisma.contaReceber.findMany({
+          where: { id: { in: tituloIds } },
+          select: { id: true, documento: true, notaFiscalId: true, clienteId: true },
+        })
+      : [];
+    const [cliTit, nfTit] = await Promise.all([
+      titulos.length
+        ? this.prisma.cliente.findMany({ where: { id: { in: [...new Set(titulos.map((t) => t.clienteId))] } }, select: { id: true, nome: true } })
+        : Promise.resolve([] as Array<{ id: number; nome: string }>),
+      titulos.some((t) => t.notaFiscalId)
+        ? this.prisma.notaFiscal.findMany({
+            where: { id: { in: titulos.map((t) => t.notaFiscalId).filter((x): x is number => x != null) } },
+            select: { id: true, numero: true, serie: true, status: true, tipo: true },
+          })
+        : Promise.resolve([] as Array<{ id: number; numero: string; serie: string; status: string; tipo: string }>),
+    ]);
+    const tituloPorId = new Map(titulos.map((t) => [t.id, t]));
+    const cliPorId = new Map(cliTit.map((c) => [c.id, c.nome]));
+    const nfPorId = new Map(nfTit.map((n) => [n.id, n]));
     const [pedidos, notas] = await Promise.all([
       this.prisma.pedido.findMany({
         where: { id: { in: pedidoIds } },
@@ -301,6 +325,18 @@ export class FinanceiroService {
       notasPorPedido.set(n.pedidoId, lista);
     }
     return comissoes.map((c) => {
+      if (c.pedidoId == null) {
+        const t = c.contaReceberId != null ? tituloPorId.get(c.contaReceberId) : undefined;
+        const nf = t?.notaFiscalId != null ? nfPorId.get(t.notaFiscalId) : undefined;
+        return {
+          ...c,
+          pedidoNumero: null,
+          pedidoEtapa: null,
+          clienteNome: t ? cliPorId.get(t.clienteId) ?? null : null,
+          notas: nf ? [{ numero: nf.numero, serie: nf.serie, status: nf.status, tipo: nf.tipo }] : [],
+          tituloDoc: nf?.numero ?? t?.documento ?? null,
+        };
+      }
       const p = porPedido.get(c.pedidoId);
       return {
         ...c,
@@ -308,6 +344,7 @@ export class FinanceiroService {
         pedidoEtapa: p?.etapa ?? null,
         clienteNome: p?.cliente?.nome ?? null,
         notas: notasPorPedido.get(c.pedidoId) ?? [],
+        tituloDoc: null,
       };
     });
   }

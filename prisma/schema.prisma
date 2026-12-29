@@ -1289,13 +1289,19 @@ model ContaRecorrente {
 model Comissao {
   id         Int     @id @default(autoincrement())
   empresaId  Int
-  pedidoId   Int
+  // Venda que gerou a comissão. Nulo quando o título não tem pedido (lançamento
+  // manual, NF avulsa, títulos importados) — aí a origem é `contaReceberId`.
+  pedidoId   Int?
+  // Título a receber cuja quitação gerou a comissão (regra automática).
+  contaReceberId Int?
   vendedor   String
   valorVenda Decimal @db.Decimal(12,2)
   percentual Decimal @db.Decimal(5,4)
   comissao   Decimal @db.Decimal(12,2)
   statusPgto String  @default("A pagar")
   baseImposto String? // como foi calculada: 'liquido' (sem imposto) | 'bruto' (com imposto)
+
+  @@index([contaReceberId])
 }
 
 model Documento {

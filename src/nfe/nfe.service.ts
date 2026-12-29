@@ -313,13 +313,14 @@ export class NfeService {
         if (semNota.length) {
           await tx.contaReceber.updateMany({
             where: { id: { in: semNota.map((t) => t.id) } },
-            data: { notaFiscalId: criada.id },
+            // A empresa emissora do título é a da NOTA (base do imposto na comissão).
+            data: { notaFiscalId: criada.id, filialId: criada.filialId },
           });
         } else {
           // Um título por PARCELA (duplicata) — o "A receber" reflete as parcelas, não o total.
           for (const t of this.titulosReceber(cobranca.duplicatas, Number(valorComFrete), cobranca.primeiroVenc)) {
             await tx.contaReceber.create({
-              data: { empresaId, clienteId: cliente.id, pedidoId: exp.pedidoId, notaFiscalId: criada.id, valor: t.valor, vencimento: t.vencimento, status: 'a_vencer' },
+              data: { empresaId, filialId: criada.filialId, clienteId: cliente.id, pedidoId: exp.pedidoId, notaFiscalId: criada.id, valor: t.valor, vencimento: t.vencimento, status: 'a_vencer' },
             });
           }
         }
@@ -446,7 +447,7 @@ export class NfeService {
       // Conta a receber do RESIDUAL (o sinal já entrou fora desta NF) — um título por parcela.
       if (residual > 0) {
         for (const t of this.titulosReceber(cobranca.duplicatas, residual, cobranca.primeiroVenc)) {
-          await tx.contaReceber.create({ data: { empresaId, clienteId: cliente.id, pedidoId, notaFiscalId: criada.id, valor: t.valor, vencimento: t.vencimento, status: 'a_vencer' } });
+          await tx.contaReceber.create({ data: { empresaId, filialId: criada.filialId, clienteId: cliente.id, pedidoId, notaFiscalId: criada.id, valor: t.valor, vencimento: t.vencimento, status: 'a_vencer' } });
         }
       }
       return criada;
@@ -713,7 +714,7 @@ export class NfeService {
       if (dto.clienteId && !dto.bonificacao && !futuraAv) {
         for (const t of this.titulosReceber(duplicatas, Number(valor), vencimentoData)) {
           await tx.contaReceber.create({
-            data: { empresaId, clienteId: dto.clienteId, pedidoId: pedidoVinc?.id, notaFiscalId: criada.id, valor: t.valor, vencimento: t.vencimento, status: 'a_vencer' },
+            data: { empresaId, filialId: criada.filialId, clienteId: dto.clienteId, pedidoId: pedidoVinc?.id, notaFiscalId: criada.id, valor: t.valor, vencimento: t.vencimento, status: 'a_vencer' },
           });
         }
       }
