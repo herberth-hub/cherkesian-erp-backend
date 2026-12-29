@@ -488,7 +488,13 @@ const esc = s => String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&
 // Busca "amigável": ignora ACENTO e MAIÚSC/minúsc (ex.: "camisao" acha "CAMISÃO",
 // "sao paulo" acha "São Paulo"). Use bnorm() nos dois lados (consulta e dado).
 const semAcento = s => String(s==null?'':s).normalize('NFD').replace(/\p{Diacritic}/gu,'');
-const bnorm = s => semAcento(s).toLowerCase().trim();
+// Apelidos de busca: "INTS" é como o Herberth chama o INSTITUTO NACIONAL DE
+// TECNOLOGIA E SAUDE — e várias contas dele (o HDSA, por ex.) não têm "INTS" no
+// cadastro. O nome por extenso ganha o apelido ao lado, então buscar "ints" acha
+// INTS SACA, INTS BICAS, INTS HDSA e o instituto por extenso. Como bnorm vale
+// nos dois lados, as comparações de igualdade continuam iguais.
+const BUSCA_APELIDOS = [[/instituto nacional de tecn\w*\s+e\s+saude/, 'ints']];
+const bnorm = s => { let t = semAcento(s).toLowerCase().trim(); for (const [re, ap] of BUSCA_APELIDOS) if (re.test(t)) t += ' ' + ap; return t; };
 const iniciais = n => String(n||'?').trim().split(/\s+/).map(w=>w[0]).slice(0,2).join('').toUpperCase();
 const $ = id => document.getElementById(id);
 function toast(msg, kind){ const el=document.createElement('div'); el.className='tst '+(kind||''); el.textContent=msg; $('toast').appendChild(el); setTimeout(()=>el.remove(), 4200); }
