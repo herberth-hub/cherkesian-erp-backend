@@ -12989,14 +12989,18 @@ function estCorId(produtoId, cor){
   const c=p.cores.find(x=>bnorm(x.nome)===alvo);
   return c?c.id:0;
 }
-/** Caixa de imagem que nasce vazia; o observer pede e preenche. */
-function estFoto(tipo, id, estilo, extra){
+/** Caixa de imagem que nasce vazia; o observer pede e preenche.
+ *  `fb` = produto cuja foto entra quando a COR não tem mockup. A cor PRETO da
+ *  polo Maxi estava cadastrada sem mockup e o card dizia "Sem foto" com a foto
+ *  do produto ali no cadastro (29/12/2026). */
+function estFoto(tipo, id, estilo, extra, fb){
   const cache = tipo==='cor' ? (window.__MOCK||{}) : (window.__PRODFOTOS||{});
   const img = id ? cache[id] : undefined;
+  if(tipo==='cor' && fb && (!id || img===null)) return estFoto('produto', fb, estilo, extra);
   const base=`background:#f4f2ed;border-radius:8px;overflow:hidden;display:flex;align-items:center;justify-content:center;${estilo}`;
   if(img) return `<div style="${base};cursor:zoom-in" onclick="event.stopPropagation();APP.estLightbox('${tipo}',${id})"><img src="${img}" alt="" onerror="APP.fotoQuebrada(this,'${tipo}',${id})" style="width:100%;height:100%;object-fit:contain"></div>`;
   if(!id || img===null) return `<div style="${base}">${extra||'<span class="muted" style="font-size:10.5px">Sem foto</span>'}</div>`;
-  return `<div class="estfoto" data-tipo="${tipo}" data-id="${id}" style="${base}"><span class="muted" style="font-size:10.5px">…</span></div>`;
+  return `<div class="estfoto" data-tipo="${tipo}" data-id="${id}"${tipo==='cor'&&fb?` data-fb="${fb}" data-estilo="${esc(estilo)}"`:''} style="${base}"><span class="muted" style="font-size:10.5px">…</span></div>`;
 }
 /** Abre o mockup/foto em tamanho grande. */
 function estLightbox(tipo, id){
@@ -13020,6 +13024,13 @@ function estFotosObservar(){
   const pintar=(tipo,id)=>{
     const img=(tipo==='cor'?(window.__MOCK||{}):(window.__PRODFOTOS||{}))[id];
     document.querySelectorAll('.estfoto[data-tipo="'+tipo+'"][data-id="'+id+'"]').forEach(el=>{
+      // Cor sem mockup: troca pela foto do produto (e pede, se ainda não veio).
+      if(!img && tipo==='cor' && el.dataset.fb){
+        const fb=Number(el.dataset.fb);
+        el.outerHTML=estFoto('produto', fb, el.dataset.estilo||'', '');
+        if(!(fb in (window.__PRODFOTOS||{}))) fila.produto.add(fb);
+        return;
+      }
       if(img){ el.innerHTML='<img src="'+img+'" alt="" onerror="APP.fotoQuebrada(this,\''+tipo+'\','+id+')" style="width:100%;height:100%;object-fit:contain">'; el.style.cursor='zoom-in'; el.onclick=(ev)=>{ ev.stopPropagation(); estLightbox(tipo,id); }; }
       else el.innerHTML='<span class="muted" style="font-size:10.5px">Sem foto</span>';
       el.removeAttribute('data-id');
@@ -13080,7 +13091,7 @@ function estViewProduto(arr){
       // Miniatura da peça NAQUELA cor; sem mockup da cor, cai na foto do produto.
       const corId=prodId?estCorId(prodId,cor):0;
       const mini=corId
-        ? estFoto('cor',corId,'width:40px;height:40px;flex:none')
+        ? estFoto('cor',corId,'width:40px;height:40px;flex:none','',prodId)
         : estFoto('produto',prodId,'width:40px;height:40px;flex:none','');
       return `<tr><td style="padding:3px 7px;font-size:11.5px;white-space:nowrap;color:#77746d">
         <div style="display:flex;gap:7px;align-items:center">
@@ -13097,7 +13108,7 @@ function estViewProduto(arr){
       .map(([n,c])=>`<div style="width:${(n*100/g.tot).toFixed(1)}%;background:${c}"></div>`).join('');
     return `<div class="card" style="padding:12px 14px;display:flex;gap:16px;align-items:flex-start;flex-wrap:wrap">
       <div style="min-width:190px;flex:0 0 230px">
-        ${estFoto(primCorId?'cor':'produto', primCorId||prodId, 'aspect-ratio:4/3;max-height:190px;margin-bottom:8px')}
+        ${estFoto(primCorId?'cor':'produto', primCorId||prodId, 'aspect-ratio:4/3;max-height:190px;margin-bottom:8px', '', prodId)}
         <div class="mono gold" style="font-size:11.5px;font-weight:700">${esc(g.codigo||'—')}</div>
         <div style="font-size:12.5px;line-height:1.3;margin:2px 0 6px">${esc(g.desc)}</div>
         <div style="font-size:23px;font-weight:800">${g.tot}<span class="muted" style="font-size:12px;font-weight:400"> peça(s)</span></div>
