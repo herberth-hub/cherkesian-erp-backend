@@ -2901,10 +2901,14 @@ function pedAcoesGrupos(p){
   const expAberta=et==='expedicao';
   const grupos=[
     ['EXPEDIÇÃO',[
-      {ic:'🚚',lbl:'Expedir tudo',fn:()=>pedidoExpedir(p.id),
-       off:orc?'O orçamento precisa ser aprovado antes de expedir':canc?'Pedido cancelado':expAberta?'Já existe expedição aberta deste pedido — use a tela de Expedição':null},
-      {ic:'📦',lbl:'Expedição parcial',fn:()=>formExpParcial(p.id),
-       off:orc?'O orçamento precisa ser aprovado antes de expedir':canc?'Pedido cancelado':expAberta?'Já existe expedição aberta deste pedido — use a tela de Expedição':null},
+      // Com expedição JÁ ABERTA (ex.: nasceu da OP com só parte das peças), os dois
+      // botões continuam valendo: completam a expedição única com o pedido inteiro
+      // e abrem a conferência — o parcial é o que for bipado. Antes ficavam cinza e
+      // mandavam procurar a tela de Expedição (PV284, 29/12/2026).
+      {ic:'🚚',lbl:'Expedir tudo',fn:()=>expAberta?pedidoExpedirAberta(p.id):pedidoExpedir(p.id),
+       off:orc?'O orçamento precisa ser aprovado antes de expedir':canc?'Pedido cancelado':null},
+      {ic:'📦',lbl:'Expedição parcial',fn:()=>expAberta?pedidoExpedirAberta(p.id):formExpParcial(p.id),
+       off:orc?'O orçamento precisa ser aprovado antes de expedir':canc?'Pedido cancelado':null},
       // Uma etiqueta POR PEÇA (a que se bipa na conferência). O endpoint é da
       // expedição, mas quem procura isso está olhando o pedido — então o botão
       // mora aqui e resolve a expedição sozinho.
@@ -6987,6 +6991,14 @@ async function pedEmailSel(){
     catch(e){ falhas.push(p.numero); }
   }
   toast(ok+' e-mail(s) enviado(s)'+(semEmail?(' · '+semEmail+' sem e-mail'):'')+(falhas.length?(' · falhas: '+falhas.join(', ')):'.'), falhas.length?'err':'ok');
+}
+/** Pedido que já tem expedição aberta: junta o saldo nela e abre a conferência. */
+async function pedidoExpedirAberta(id){
+  try{
+    const e=await expedirDoPedido(id); if(!e) return;
+    toast('Expedição '+e.numero+' com o pedido inteiro ('+e.pecas+') — bipe o que está pronto. A NF sai só do bipado.','ok');
+    formConferencia(e.id);
+  }catch(err){ toast('Falha: '+(err.message||err),'err'); }
 }
 async function pedidoExpedir(id){
   if(!(await uiConfirm({tipo:'info', titulo:'Gerar expedição direta?', msg:'Gera a expedição direto deste pedido, sem passar pela produção/OP. Depois é só emitir a NF na tela de Expedição.', ok:'Gerar expedição'}))) return;
