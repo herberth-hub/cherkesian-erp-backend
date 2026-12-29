@@ -185,12 +185,13 @@ export class OpsController {
   @Patch(':id/concluir-parcial')
   concluirParcial(
     @Param('id', ParseIntPipe) id: number,
-    @Body() body: { grade?: Record<string, unknown>; semEtiqueta?: boolean; motivo?: string },
+    @Body() body: { grade?: Record<string, unknown>; semEtiqueta?: boolean; motivo?: string; simular?: boolean },
     @CurrentUser() user: AuthUser,
     @Req() req: Request,
   ) {
     return this.opsService.concluirParcial(id, body?.grade ?? {}, user.empresaId, {
       semEtiqueta: body?.semEtiqueta === true,
+      simular: body?.simular === true,
       motivo: body?.motivo,
       usuario: user.usuario,
       usuarioId: user.sub,

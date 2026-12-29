@@ -967,7 +967,11 @@ export class OpsService {
     // ficou aberta no sistema depois da peça JÁ ter sido entregue — etiquetar
     // agora duplicaria o estoque. Exige motivo porque não há etiqueta nenhuma
     // depois para provar o que foi feito: o motivo é o único rastro.
-    baixa?: { semEtiqueta?: boolean; motivo?: string; usuario?: string; ip?: string; usuarioId?: number },
+    // `simular`: roda TODAS as conferências e devolve sem gravar. A tela chama
+    // assim ANTES de criar as etiquetas das peças — senão uma recusa daqui
+    // (ex.: etiqueta de composição não impressa) chegava depois de as peças já
+    // existirem no estoque e na expedição, e a OP ficava parada na fase.
+    baixa?: { semEtiqueta?: boolean; motivo?: string; usuario?: string; ip?: string; usuarioId?: number; simular?: boolean },
   ) {
     const op = await this.findOne(id, empresaId);
     // Fechar peça é entregar o que está na mão: vale a etapa em que a OP está.
@@ -1039,6 +1043,9 @@ export class OpsService {
     const alvo = this.alvoDaOp(op);
     const totalAlvo = Object.values(alvo).reduce((s, n) => s + Number(n), 0);
     const completou = totalConcluido >= totalAlvo;
+    // `as never`: a simulação só volta para a tela (o controller repassa); não
+    // pode virar parte do tipo de retorno de quem conclui de verdade.
+    if (baixa?.simular) return { simulado: true, concluidoAgora: agora, totalConcluido, totalAlvo, completou } as never;
 
     // Peça concluída sai do mapa de fases — senão continuaria contada como "em
     // produção" em alguma etapa depois de já ter virado etiqueta.

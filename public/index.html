@@ -10157,6 +10157,17 @@ async function opConcluirGerar(id, pares, qtdTotal, pedidoId, produtoId, gradePe
     if(extra>0)    entradas.push({tamanho:l.tamanho, quantidade:extra,    reservar:false});
   }
   const totalExtra = entradas.filter(e=>!e.reservar).reduce((s,e)=>s+e.quantidade,0);
+  // CONFERE ANTES DE GERAR. A conclusão da OP pode ser recusada (etiqueta de
+  // composição não impressa, tamanho já concluído…). Antes a recusa vinha DEPOIS
+  // das etiquetas: as peças nasciam no estoque e na expedição e a OP ficava
+  // parada na fase (PV284, 29/12/2026). Agora, se não passar, nada é gerado.
+  const gradeConf = {}; lotes.forEach(l=>{ gradeConf[l.tamanho||'']=(gradeConf[l.tamanho||'']||0)+l.quantidade; });
+  try{ await api('/ops/'+id+'/concluir-parcial',{method:'PATCH',silent:true,body:{grade:gradeConf, simular:true}}); }
+  catch(e){
+    await uiConfirm({tipo:'warn', titulo:'Nenhuma etiqueta foi gerada', ok:'Entendi', cancel:'Fechar',
+      msg:(e.message||String(e))+'\n\nResolva isso e conclua de novo — as peças e a OP continuam como estavam.'});
+    return;
+  }
   try{
     toast('Gerando etiquetas…','ok');
     const todas = [];
