@@ -247,7 +247,7 @@ export class ExpedicoesService {
     // passavam a vir digitadas à mão, a soma das caixas deixava de bater com o que
     // foi conferido. Foi assim que a EXP-0137 ficou com 200 peças conferidas e só
     // 198 nas caixas (60 peças "M" bipadas apareciam como 58).
-    const antigas = (exp.caixas as Array<{ numero: number; codigos?: string[]; viaBip?: boolean }> | null) ?? [];
+    const antigas = (exp.caixas as Array<{ numero: number; pecas?: number; codigos?: string[]; viaBip?: boolean }> | null) ?? [];
     const porNumero = new Map(antigas.map((c) => [c.numero, c]));
     const limpas = (caixas ?? []).map((c, i) => {
       const numero = i + 1;
@@ -258,16 +258,22 @@ export class ExpedicoesService {
         .filter((l) => l.descricao && l.qtd > 0);
       const pecas = conteudo.reduce((s, l) => s + l.qtd, 0);
       const tipo = normTipoVolume(c.tipo);
-      return { numero, conteudo, pecas, peso: c.peso != null ? Number(c.peso) : null, tipo, codigos, viaBip: !!velha?.viaBip };
+      // Mínimo que o volume pode declarar = o que a bipagem contou nele. Em pedido
+      // de CONJUNTO, 2 etiquetas (polo + calça) contam 1 — o volume tem 58
+      // etiquetas e 29 conjuntos (EXP-0253, 29/12/2026). Fora do conjunto, as duas
+      // contagens são iguais e vale a de etiquetas, como antes.
+      const contadas = velha?.viaBip && Number(velha.pecas) >= 0 ? Number(velha.pecas) : codigos.length;
+      const minimo = Math.min(codigos.length, contadas);
+      return { numero, conteudo, pecas, peso: c.peso != null ? Number(c.peso) : null, tipo, codigos, viaBip: !!velha?.viaBip, minimo };
     }).filter((c) => c.conteudo.length || c.codigos.length);
 
     // Uma caixa com peças BIPADAS não pode ser reduzida na mão: as peças estão lá
     // dentro e já saíram do estoque. Digitar menos do que foi bipado é a origem do
     // sumiço — e some em silêncio, porque ninguém soma as caixas de cabeça.
-    const encolhida = limpas.find((c) => c.codigos.length > 0 && c.pecas < c.codigos.length);
+    const encolhida = limpas.find((c) => c.codigos.length > 0 && c.pecas < c.minimo);
     if (encolhida) {
       throw new BadRequestException(
-        `Volume ${encolhida.numero} tem ${encolhida.codigos.length} peça(s) bipada(s), mas foi informado ${encolhida.pecas}. `
+        `Volume ${encolhida.numero} tem ${encolhida.minimo} peça(s) bipada(s), mas foi informado ${encolhida.pecas}. `
         + 'Para tirar peça de um volume bipado use "Devolver peça" ou "Zerar caixa" — digitar a menos faz a peça sumir da conferência.',
       );
     }
@@ -277,13 +283,14 @@ export class ExpedicoesService {
     if (estourou && !permitirExcesso) {
       throw new BadRequestException(`Volume ${estourou.numero} (${estourou.tipo}) tem ${estourou.pecas} peças — o limite é ${limiteDoVolume(estourou.tipo)} (${estourou.tipo === 'fardo' ? 'fardo' : 'caixa'}). Divida em mais volumes ou confirme a exceção.`);
     }
-    await this.prisma.expedicao.update({ where: { id }, data: { caixas: limpas as unknown as Prisma.InputJsonValue } });
+    const gravar = limpas.map(({ minimo: _m, ...c }) => c);
+    await this.prisma.expedicao.update({ where: { id }, data: { caixas: gravar as unknown as Prisma.InputJsonValue } });
     const totalPecas = limpas.reduce((s, c) => s + c.pecas, 0);
     // A soma dos volumes TEM de bater com o que foi conferido. Quando não bate, o
     // aviso volta na resposta em vez de a diferença ficar escondida nos volumes.
     const divergencia = exp.pecasConferidas - totalPecas;
     return {
-      caixas: limpas, totalCaixas: limpas.length, totalPecas,
+      caixas: gravar, totalCaixas: gravar.length, totalPecas,
       conferidas: exp.pecasConferidas,
       divergencia,
       avisoDivergencia: divergencia !== 0 && exp.pecasConferidas > 0

@@ -48,6 +48,20 @@ describe('salvarCaixas preserva as peças bipadas', () => {
     expect(gravado.caixas).toBeUndefined(); // nada gravado
   });
 
+  it('CONJUNTO: 58 etiquetas (polo + calça) = 29 conjuntos — salvar 29 é aceito (EXP-0253)', async () => {
+    const codigos = Array.from({ length: 58 }, (_, i) => COD(i + 1));
+    const atuais: Caixa[] = [{ numero: 1, pecas: 29, codigos, viaBip: true, tipo: 'caixa' }];
+    const { svc, gravado } = servico(atuais, 29);
+    const r = await svc.salvarCaixas(161, 1, [{ conteudo: [linha('G', 9), linha('G2', 12), linha('GG', 8)], tipo: 'caixa' }]);
+    expect(gravado.caixas![0].pecas).toBe(29);
+    expect(gravado.caixas![0].codigos).toHaveLength(58);
+    expect(gravado.caixas![0]).not.toHaveProperty('minimo');
+    expect(r.avisoDivergencia).toBeNull();
+    // ...e reduzir abaixo dos 29 conjuntos contados continua recusado.
+    await expect(svc.salvarCaixas(161, 1, [{ conteudo: [linha('G', 9), linha('G2', 12)], tipo: 'caixa' }]))
+      .rejects.toThrow(/29 peça\(s\) bipada\(s\), mas foi informado 21/);
+  });
+
   it('aceita ACRESCENTAR peça na mão a um volume bipado (peça sem etiqueta)', async () => {
     const atuais: Caixa[] = [{ numero: 1, pecas: 2, codigos: [COD(1), COD(2)], viaBip: true, tipo: 'caixa' }];
     const { svc, gravado } = servico(atuais, 2);
