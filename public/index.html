@@ -15033,23 +15033,12 @@ function enAndar(){
 async function formEnderecar(pendentes){
   const pend=(pendentes||[]).filter(p=>p&&p.codigo);
   window.__EDPEND=pend;
-  const linhasPend=pend.map(p=>`<label style="display:flex;gap:7px;align-items:center;padding:3px 0;border-bottom:1px solid #f0ece0;cursor:pointer">
-      <input type="checkbox" class="edchk" value="${esc(p.codigo)}" checked>
-      <span style="font-family:'Courier New',monospace;font-weight:700;font-size:11.5px">${esc(p.codigo)}</span>
-      <span style="flex:1;font-size:11.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(p.descricao||'')}${p.tamanho?(' · TAM '+esc(p.tamanho)):''}${p.qtdLote?(' · '+esc(p.qtdLote)+' '+esc(p.unLote||'')):''}${p.loteFornecedor?(' · LOTE '+esc(p.loteFornecedor)):''}</span>
-    </label>`).join('');
-  const blocoPend=pend.length?`<div id="ed_pend" style="border:1px solid #e0d3a8;background:#fbf7e8;border-radius:9px;padding:9px 11px;margin-bottom:9px">
-      <div style="display:flex;align-items:center;gap:8px;margin-bottom:5px">
-        <b style="font-size:13px">📦 ${pend.length} etiqueta(s) desta entrada</b>
-        <span class="muted" style="font-size:11px;flex:1">já estão na sua mão — não precisa bipar</span>
-        <button class="btn-sm" style="font-size:11px" onclick="APP.edMarcarTodas()">marcar/desmarcar</button>
-      </div>
-      <div style="max-height:26vh;overflow:auto">${linhasPend}</div>
-      <button class="btn-primary" style="width:100%;margin-top:7px" onclick="APP.enderecarSelecionados()">📍 Endereçar as selecionadas</button>
-    </div>`:'';
+  const linhasPend=pend.map(edLinhaPend).join('');
+  const blocoPend=pend.length?edPendBloco(`📦 ${pend.length} etiqueta(s) desta entrada`,'já estão na sua mão — não precisa bipar',linhasPend):'';
+  const modo=edModoAtual();
   openModal(`<h3>🏷 Endereçar unidades${pend.length?'':' (bipar)'}</h3>
     <div class="muted" style="font-size:12px;margin:-4px 0 8px">Coluna <b>A</b> = produto acabado · Coluna <b>B</b> = matéria-prima · Coluna <b>C</b> = pilar da loja (não tem andar: a <b>caixa</b> é o endereço) · <b>Comodato</b> = loja do cliente. As opções de andar e caixa mudam conforme a coluna.</div>
-    ${blocoPend}
+    <div id="ed_pendwrap">${blocoPend}</div>
     <div class="grid3"><div class="mrow"><label class="fl">Coluna *</label><select id="ed_col" class="inp" onchange="APP.edCol()"><option value="A">${COL_LABEL.A}</option><option value="C">${COL_LABEL.C}</option><option value="${COL_COMODATO}">🤝 Comodato (loja do cliente)</option><option value="B">${COL_LABEL.B}</option></select></div>
       <div class="mrow" id="ed_andbox"><label class="fl">Andar *</label><select id="ed_and" class="inp" onchange="APP.edAndar()"></select></div>
       <div class="mrow" id="ed_cxbox"><label class="fl">Caixa Master <span class="muted" id="ed_cxlabel">(opcional)</span></label><select id="ed_cx" class="inp"></select></div></div>
@@ -15058,15 +15047,88 @@ async function formEnderecar(pendentes){
       <select id="ed_comcli" class="inp"><option value="">— escolha o cliente —</option></select>
       <div class="muted" style="font-size:11px;margin-top:4px">Cada etiqueta bipada vai para a loja deste cliente. A peça continua sendo nossa — sai da pronta-entrega e só é cobrada quando ele vender.</div>
     </div>
+    <div style="display:flex;gap:6px;margin-top:8px;flex-wrap:wrap">
+      <button class="btn-sm" id="ed_m_lote" onclick="APP.edModo('lote')">🧺 Bipar várias e endereçar em lote</button>
+      <button class="btn-sm" id="ed_m_um" onclick="APP.edModo('um')">⚡ Endereçar uma a uma</button>
+    </div>
     <div style="display:flex;gap:8px;align-items:end;margin-top:6px">
-      <div style="flex:1"><label class="fl">Bipe a etiqueta da peça</label><input id="ed_bip" class="inp" placeholder="UN-... (leitor ou digite)" onkeydown="if(event.key==='Enter')APP.enderecarBip()"></div>
-      <button class="btn-primary" onclick="APP.enderecarBip()">Endereçar</button>
+      <div style="flex:1"><label class="fl" id="ed_biplabel">Bipe a etiqueta da peça</label><input id="ed_bip" class="inp" autocomplete="off" placeholder="UN-... (leitor ou digite)" onkeydown="if(event.key==='Enter'){event.preventDefault();APP.enderecarBip();}"></div>
+      <button class="btn-primary" id="ed_bipbtn" onclick="APP.enderecarBip()">Endereçar</button>
       <button class="btn-sm" onclick="APP.abrirScanner(function(code){document.getElementById('ed_bip').value=code;APP.enderecarBip();})">📷</button></div>
     <div id="ed_log" style="margin-top:8px;font-size:12px;max-height:30vh;overflow:auto"></div>
     <div class="mactions"><button class="btn-sm" onclick="APP.formConsultaEtiqueta()">🔎 Só consultar etiqueta</button><button class="btn-sm" onclick="APP.closeModal();APP.loadRoute()">Fechar</button></div>`);
   edCol();
   comodatoPreencher('ed_comcli');
+  edModo(modo);
   setTimeout(()=>{const i=$('ed_bip'); if(i)i.focus();},50);
+}
+/* ===== ENDEREÇAR EM LOTE (bipar várias) =====
+   Bipar e endereçar na hora obriga a escolher o endereço ANTES e faz um ciclo de
+   tela por peça. No modo lote o leitor só junta as etiquetas numa lista (cada uma
+   conferida no banco na hora: despachada e repetida não entram); no fim escolhe o
+   endereço e manda todas de uma vez pelo mesmo /estoque/enderecar-lote das
+   etiquetas recém-geradas. A escolha do modo fica lembrada neste navegador. */
+function edModoAtual(){ try{ return localStorage.getItem('ed_modo')==='um'?'um':'lote'; }catch(e){ return 'lote'; } }
+function edModo(m){
+  m = m==='um'?'um':'lote';
+  window.__EDMODO=m;
+  try{ localStorage.setItem('ed_modo',m); }catch(e){}
+  const on='background:#8a6a0c;color:#fff;border-color:#8a6a0c;font-weight:700', off='';
+  const a=$('ed_m_lote'), b=$('ed_m_um');
+  if(a) a.style.cssText = m==='lote'?on:off;
+  if(b) b.style.cssText = m==='um'?on:off;
+  const lb=$('ed_biplabel'), bt=$('ed_bipbtn');
+  if(lb) lb.textContent = m==='lote' ? 'Bipe as etiquetas — entram na lista; no fim endereça todas' : 'Bipe a etiqueta da peça (endereça na hora)';
+  if(bt) bt.textContent = m==='lote' ? 'Adicionar' : 'Endereçar';
+  const i=$('ed_bip'); if(i) i.focus();
+}
+function edLinhaPend(p){
+  return `<label style="display:flex;gap:7px;align-items:center;padding:3px 0;border-bottom:1px solid #f0ece0;cursor:pointer">
+      <input type="checkbox" class="edchk" value="${esc(p.codigo)}" checked onchange="APP.edPendConta()">
+      <span style="font-family:'Courier New',monospace;font-weight:700;font-size:11.5px">${esc(p.codigo)}</span>
+      <span style="flex:1;font-size:11.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(p.descricao||'')}${p.cor?(' · '+esc(p.cor)):''}${p.tamanho?(' · TAM '+esc(p.tamanho)):''}${p.qtdLote?(' · '+esc(p.qtdLote)+' '+esc(p.unLote||'')):''}${p.loteFornecedor?(' · LOTE '+esc(p.loteFornecedor)):''}</span>
+      ${p.ondeEsta?`<span style="font-size:10.5px;color:#8a6d3b;white-space:nowrap" title="Endereço atual — será movida">hoje: ${esc(p.ondeEsta)}</span>`:''}
+    </label>`;
+}
+function edPendBloco(titulo, dica, linhas){
+  return `<div id="ed_pend" style="border:1px solid #e0d3a8;background:#fbf7e8;border-radius:9px;padding:9px 11px;margin-bottom:9px">
+      <div style="display:flex;align-items:center;gap:8px;margin-bottom:5px">
+        <b style="font-size:13px" id="ed_pendtit">${titulo}</b>
+        <span class="muted" style="font-size:11px;flex:1" id="ed_penddica">${dica}</span>
+        <button class="btn-sm" style="font-size:11px" onclick="APP.edMarcarTodas()">marcar/desmarcar</button>
+      </div>
+      <div id="ed_pendlista" style="max-height:26vh;overflow:auto">${linhas}</div>
+      <button class="btn-primary" id="ed_pendbtn" style="width:100%;margin-top:7px" onclick="APP.enderecarSelecionados()">📍 Endereçar as selecionadas</button>
+    </div>`;
+}
+function edPendConta(){
+  const tot=document.querySelectorAll('.edchk').length;
+  const sel=document.querySelectorAll('.edchk:checked').length;
+  const t=$('ed_pendtit'); if(t) t.textContent=`🧺 ${tot} etiqueta(s) na lista`;
+  const d=$('ed_penddica'); if(d) d.textContent='escolha o endereço abaixo e endereça todas de uma vez';
+  const b=$('ed_pendbtn'); if(b) b.textContent = sel ? `📍 Endereçar as ${sel} selecionada(s)` : '📍 Endereçar as selecionadas';
+}
+async function edLoteAdd(lido){
+  const el=$('ed_bip');
+  const log=(txt,cor)=>{ const l=$('ed_log'); if(l) l.innerHTML=`<div style="padding:4px 0;border-bottom:1px solid #eee;color:${cor}">${txt}</div>`+l.innerHTML; };
+  const naLista=c=>[...document.querySelectorAll('.edchk')].some(x=>x.value.toUpperCase()===String(c).toUpperCase());
+  if(naLista(lido)){ beepErro(); log('⚠️ '+esc(lido)+' já está na lista.','#8a6d3b'); el.value=''; el.focus(); return; }
+  let r;
+  try{ r=await api('/estoque/resolver?codigo='+encodeURIComponent(lido)); }
+  catch(e){ beepErro(); log('❌ '+esc(lido)+': '+esc(e.message||e),'#a33a26'); el.select(); return; }
+  if(!r || !r.achou || r.tipo!=='unidade'){
+    beepErro(); log('❌ '+esc(lido)+': '+esc((r&&r.motivo)||'não é etiqueta de peça (UN-…).'),'#a33a26'); el.value=''; el.focus(); return;
+  }
+  const u=r.unidade||{};
+  if(naLista(u.codigo)){ beepErro(); log('⚠️ '+esc(u.codigo)+' já está na lista.','#8a6d3b'); el.value=''; el.focus(); return; }
+  // Despachada já saiu do armazém: o lote recusaria — melhor avisar na bipagem.
+  if(u.status==='despachado'){ beepErro(); log('⛔ '+esc(u.codigo)+' já SAIU do armazém (despachada) — não entra no lote.','#a33a26'); el.value=''; el.focus(); return; }
+  if(!$('ed_pend')){ const w=$('ed_pendwrap'); if(w) w.innerHTML=edPendBloco('','',''); }
+  const box=$('ed_pendlista');
+  if(box) box.insertAdjacentHTML('afterbegin', edLinhaPend({codigo:u.codigo, descricao:u.descricao, cor:u.cor, tamanho:u.tamanho, ondeEsta:u.enderecado?u.endereco:''}));
+  beepOk();
+  edPendConta();
+  el.value=''; el.focus();
 }
 /**
  * O DESTINO escolhido na tela (coluna/andar/caixa, ou o cliente do comodato),
@@ -15120,12 +15182,13 @@ async function enderecarSelecionados(){
       if(recusadas.length) h=`<div style="padding:4px 0;border-bottom:1px solid #eee;color:#a33a26">⚠️ ${recusadas.length} não entrou: ${esc(recusadas.slice(0,6).join(', '))}${recusadas.length>6?'…':''}</div>`+h;
       log.innerHTML=h+log.innerHTML;
     }
-    if(!resto){ const b=$('ed_pend'); if(b) b.remove(); }
+    if(!resto){ const b=$('ed_pend'); if(b) b.remove(); } else edPendConta();
     toast(ok+' etiqueta(s) endereçada(s).'+(resto?(' '+resto+' continua(m) na lista.'):''),resto?'info':'ok');
   }catch(e){ beepErro(); toast('Falha: '+(e.message||e),'err'); }
 }
 async function enderecarBip(){
-  const codigo=val('ed_bip'); if(!codigo){ return; }
+  const codigo=(val('ed_bip')||'').trim(); if(!codigo){ return; }
+  if(window.__EDMODO==='lote') return edLoteAdd(codigo);
   const dest=edDestino(); if(!dest) return;
   const body=Object.assign({codigo},dest);
   try{
@@ -21597,7 +21660,7 @@ window.APP = { eqCodigo, eqConfigurar, eqSalvarToken, eqSalvarChaveVoz, eqSalvar
   formCompra, ocDescricaoHtml, ocEditarItens, ocItensSoma, ocItensSalvar, ocSelMudou, ocUnificar, ocProd, ocGradeSync, ocCalc, ocCalcInfo, ocBusca, ocBuscaHide, ocItemPick, ocItemLimpar, saveCompra, receberCompra, cancelarCompra, ocWhats, ocWhatsPlanoB, ocPdfFile, ocSituacao, formReposicao, repCalc, saveReposicao,
   formNotaEntrada, editNotaEntrada, neFiltrar, neLimpar, formDevolucao, devCalc, devRascunho, devEmitir, neAdd, neDel, neDD, neDDHide, neDDPick, neCpToggle, nePagoToggle, neCatToggle, neParcGerar, neParcSync, neParcDel, saveNotaEntrada, perguntarDestinoMP, gerarUnidadesMP, mpLoteAdd, mpLoteDel, mpContaEtq, emitirEtiquetasNF, buscarSefaz, importarSefaz, lerNfEntrada, biparChaveEntrada, puxarSefazChave, buscarCnpjEntrada, viewCtes,
   formMov, movAlvo, movItemDD, movItemHide, movItemPick, movBip, movAutoBip, saveMov, verMovimentos, movFiltro, movFiltroBusca, movRender, verLotes, formExpedicao, saveExpedicao,
-  formEntradaEstoque, enTipo, enItemFilter, enItemBlur, enItemPick, enDest, enPedidoAviso, enCol, enAndar, saveEntradaEstoque, verRetalhos, formEntradaEstoqueRetalho, reciclarRetalhos, delRetalho, etiquetaRetalho, imprimirEtqRetalho, formEnderecar, edCol, edAndar, enderecarBip, edDestino, edMarcarTodas, enderecarSelecionados, movPrever, formConsultaEtiqueta, consultarEtiqueta, consFechar, consReimprimir, consQuarentena, consResolver, consExcluir, consultarCaixa, verCaixa, etiquetasCaixasMaster, cxmCol, gerarCaixasMaster, reimprimirUnidade, reimprimirVisiveis, excluirUnidade, unSel, unSelAll, unBulkReimprimir, unBulkExcluir, renderUnidades, estSugestao, estMais, estMaisFecha, estAba, gavAbrir, gavFormArmario, gavSalvarArmario, gavGerarChave, gavFormGaveta, gavSalvarGaveta, gavFormRetirada, gavRetMat, gavSalvarRetirada, gavReimprimir, gavCancelar, gavFormLer, gavLer, estSet, estToggleSemMetragem, estVisao, estLightbox, fotoQuebrada, estBusca, estBuscaNoBanco, estRecarregar, estBip, estLimparBip, estLimpar, estRender, estBuscaAplica, estRenderChips, estRenderLista, estChips, dwTodas, dwConta, dwExcluir, estDestinoTxt, estVincPill, estMultiAbrir, estMultiBip, estMultiRender, estMultiTirar, estMultiLimpar, estMultiMover, estMultiReimprimir, estMultiExcluir, segPill, estSegFiltro, estSegundaForm, estSegundaOutro, estSegundaSalvar, estSegundaVoltar, estSegundaEnviar, enSeg, enSegOutro, enSegDefeito, enCarregarDefeitos, dwMover, dmCx, dwMoverAcao, dwMoverConfirmar, comodatoPreencher, comodatoVenda, comodatoVendaRecalc, comodatoVendaConfirmar, estMultiComodatoVenda, estLocCampo, estEnderecosOpc, estMostrarMais, estDrawer, estDrawerMaterial, estDrawerFechar, unLimparSel, unBulkQuarentena, unBulkReimprimirCods, consultarCaixaCodigo, formExpAvulsa, avMotivo, avAddItem, avDelItem, avSync, avRender, avResumo, avBorda, avSalvar,  enviarQuarentena, resolverQuarentena, formQuarentena, saveQuarentena,
+  formEntradaEstoque, enTipo, enItemFilter, enItemBlur, enItemPick, enDest, enPedidoAviso, enCol, enAndar, saveEntradaEstoque, verRetalhos, formEntradaEstoqueRetalho, reciclarRetalhos, delRetalho, etiquetaRetalho, imprimirEtqRetalho, formEnderecar, edCol, edAndar, enderecarBip, edDestino, edMarcarTodas, enderecarSelecionados, edModo, edPendConta, movPrever, formConsultaEtiqueta, consultarEtiqueta, consFechar, consReimprimir, consQuarentena, consResolver, consExcluir, consultarCaixa, verCaixa, etiquetasCaixasMaster, cxmCol, gerarCaixasMaster, reimprimirUnidade, reimprimirVisiveis, excluirUnidade, unSel, unSelAll, unBulkReimprimir, unBulkExcluir, renderUnidades, estSugestao, estMais, estMaisFecha, estAba, gavAbrir, gavFormArmario, gavSalvarArmario, gavGerarChave, gavFormGaveta, gavSalvarGaveta, gavFormRetirada, gavRetMat, gavSalvarRetirada, gavReimprimir, gavCancelar, gavFormLer, gavLer, estSet, estToggleSemMetragem, estVisao, estLightbox, fotoQuebrada, estBusca, estBuscaNoBanco, estRecarregar, estBip, estLimparBip, estLimpar, estRender, estBuscaAplica, estRenderChips, estRenderLista, estChips, dwTodas, dwConta, dwExcluir, estDestinoTxt, estVincPill, estMultiAbrir, estMultiBip, estMultiRender, estMultiTirar, estMultiLimpar, estMultiMover, estMultiReimprimir, estMultiExcluir, segPill, estSegFiltro, estSegundaForm, estSegundaOutro, estSegundaSalvar, estSegundaVoltar, estSegundaEnviar, enSeg, enSegOutro, enSegDefeito, enCarregarDefeitos, dwMover, dmCx, dwMoverAcao, dwMoverConfirmar, comodatoPreencher, comodatoVenda, comodatoVendaRecalc, comodatoVendaConfirmar, estMultiComodatoVenda, estLocCampo, estEnderecosOpc, estMostrarMais, estDrawer, estDrawerMaterial, estDrawerFechar, unLimparSel, unBulkQuarentena, unBulkReimprimirCods, consultarCaixaCodigo, formExpAvulsa, avMotivo, avAddItem, avDelItem, avSync, avRender, avResumo, avBorda, avSalvar,  enviarQuarentena, resolverQuarentena, formQuarentena, saveQuarentena,
   formUsuario, saveUsuario, usuAcessoToggle, removeUsuario, desbloquearUsuario, enviarAcessoPortal, enviarAcessoPortalConfirmar,
   logsFiltrar, logsLimpar, logsPdf,
   viewAquisicoes, aqAno, aqForm, aqSalvar, aqEtapa, aqExcluir, aqPremissa,
