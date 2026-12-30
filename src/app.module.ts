@@ -57,6 +57,7 @@ import { CrmModule } from './crm/crm.module';
 import { RhModule } from './rh/rh.module';
 import { PosVendaModule } from './posvenda/posvenda.module';
 import { PlanoContasModule } from './plano-contas/plano-contas.module';
+import { AquisicoesModule } from './aquisicoes/aquisicoes.module';
 import { AppController } from './app.controller';
 import { JwtAuthGuard } from './common/guards/jwt-auth.guard';
 import { RolesGuard } from './common/guards/roles.guard';
@@ -138,6 +139,7 @@ import { AuditInterceptor } from './common/interceptors/audit.interceptor';
     RhModule,
     PosVendaModule,
     PlanoContasModule,
+    AquisicoesModule,
   ],
   controllers: [AppController],
   providers: [

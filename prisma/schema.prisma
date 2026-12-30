@@ -1286,6 +1286,30 @@ model ContaRecorrente {
   criadoEm      DateTime @default(now())
 }
 
+/// PLANEJAMENTO DE AQUISIÇÕES (Financeiro) — bens que a empresa pretende comprar
+/// no ano: veículo por consórcio, terreno, máquina, obra. Só o login do dono vê.
+/// Valor nulo = ainda não cotado (nunca inventar preço).
+model PlanoAquisicao {
+  id          Int       @id @default(autoincrement())
+  empresaId   Int
+  ano         Int
+  titulo      String
+  categoria   String    // veiculo | imovel | maquina | obra | outro
+  modalidade  String    // consorcio | a_vista | financiamento | estudo
+  valor       Decimal?  @db.Decimal(12,2) // valor do bem / da carta de consórcio
+  entrada     Decimal?  @db.Decimal(12,2) // lance, sinal ou entrada que sai do caixa
+  prazo       String?   // como foi combinado: "1º trimestre de 2027"
+  dataAlvo    DateTime? // data-limite do prazo (ordena e marca atraso)
+  status      String    @default("planejado") // planejado | em_andamento | adquirido | adiado | cancelado
+  detalhes    String?   @db.Text
+  etapas      Json?     // [{ texto, feito }]
+  dependeDeId Int?      // ex.: o galpão depende do terreno
+  criadoEm    DateTime  @default(now())
+  atualizadoEm DateTime @updatedAt
+
+  @@index([empresaId, ano])
+}
+
 model Comissao {
   id         Int     @id @default(autoincrement())
   empresaId  Int

@@ -372,7 +372,7 @@ const ROTA_AREAS = {
   comissoes:['comissoes'], precificacao:['cadastros','vendas'],
   pcp:['pcp'], producao:['pcp','producao'], kits:['pcp','producao','expedicao','estoque'], piloto:['piloto'], compras:['compras'],
   estoque:['estoque'], expedicao:['expedicao'], painelexp:['expedicao'], entregas:['entregas'], notas:['vendas','expedicao','receber'], entrada:['compras'],
-  receber:['receber'], pagar:['pagar'], planocontas:['pagar'], banco:['pagar','fluxo'], fluxo:['fluxo'], impostos:['impostos'], rh:['rh'],
+  receber:['receber'], pagar:['pagar'], planocontas:['pagar'], aquisicoes:['usuarios'], banco:['pagar','fluxo'], fluxo:['fluxo'], impostos:['impostos'], rh:['rh'],
   sgq:['dashboard','tv','producao','estoque','expedicao','vendas','rh','pcp','usuarios'],
   produtos:['cadastros','vendas'], engenharia:['cadastros'], materia:['cadastros','estoque','compras'],
   aviamentos:['cadastros','estoque','compras'], fornecedores:['cadastros','compras'],
@@ -385,7 +385,7 @@ const NAVDEF = [
   ['Comercial', [['vendas','Vendas / Pedidos','cart'],['crm','CRM · Funil','trend'],['anomalias','Anomalias','shield'],['contratos','Contratos','file'],['posvenda','Pós-venda','spark'],['clientes','Clientes','users'],['representantes','Representantes','users'],['medidas','Ficha de Medidas','ruler'],['comissoes','Comissões','pct'],['precificacao','Precificação','tag']]],
   ['Produção / PCP', [['pcp','Painel de PCP','cal'],['producao','Ordens de Produção','fact'],['kits','Kits / Rastreio','box'],['piloto','Peças Piloto','clip'],['compras','Ordens de Compra','bag']]],
   ['Estoque & Logística', [['painelexp','Painel da Expedição','truck'],['entregas','Minhas Entregas','truck'],['estoque','Estoque','box'],['expedicao','Expedição','truck'],['notas','Notas Fiscais','file'],['entrada','Notas de Entrada','bag']]],
-  ['Financeiro', [['receber','A Receber','in'],['pagar','A Pagar','out'],['banco','Conciliação Bancária','trend'],['fluxo','Fluxo de Caixa','trend'],['impostos','Impostos','file'],['planocontas','Plano de Contas / DRE','book']]],
+  ['Financeiro', [['receber','A Receber','in'],['pagar','A Pagar','out'],['banco','Conciliação Bancária','trend'],['fluxo','Fluxo de Caixa','trend'],['impostos','Impostos','file'],['planocontas','Plano de Contas / DRE','book'],['aquisicoes','Planejamento de Aquisições','cal']]],
   ['Recursos Humanos', [['rh','Funcionários / Ponto','users']]],
   ['Qualidade / SGQ', [['sgq','SGQ · Universidade','book']]],
   ['Cadastros', [['produtos','Produtos','shirt'],['engenharia','Engenharia de Produtos','layers'],['materia','Matéria-prima','layers'],['aviamentos','Aviamentos','scissors'],['fornecedores','Fornecedores','users'],['regras','Categorias & Regras','book']]],
@@ -400,7 +400,7 @@ const NAV_SIGLA = {
   'Integrações':'IN', 'Administração':'AD', 'Portal':'PT',
 };
 // telas já implementadas nesta fatia vertical
-const READY = new Set(['equipe','painelexp','entregas','dashboard','diretoria','painelvend','bi','banco','clientes','contratos','crm','rh','produtos','vendas','materia','fornecedores','receber','pagar','fluxo','comissoes','impostos','planocontas','pcp','producao','kits','piloto','compras','estoque','expedicao','usuarios','logs','medidas','precificacao','aviamentos','tv','regras','empresa','notas','entrada','agente','filiais','mercadolivre','tray','whatsapp','portal','representantes','pct','sgq','engenharia','anomalias']);
+const READY = new Set(['equipe','painelexp','entregas','dashboard','diretoria','painelvend','bi','banco','clientes','contratos','crm','rh','produtos','vendas','materia','fornecedores','receber','pagar','fluxo','comissoes','impostos','planocontas','aquisicoes','pcp','producao','kits','piloto','compras','estoque','expedicao','usuarios','logs','medidas','precificacao','aviamentos','tv','regras','empresa','notas','entrada','agente','filiais','mercadolivre','tray','whatsapp','portal','representantes','pct','sgq','engenharia','anomalias']);
 const TITLES = {
   dashboard:['Dashboard','Visão geral · indicadores consolidados'],
   diretoria:['Painel do Diretor','Índice de acompanhamento por pilar: Clientes, Pedidos, Produção, Entrega e Faturamento'],
@@ -424,6 +424,7 @@ const TITLES = {
   comissoes:['Comissões','Comissão por venda e por vendedor'],
   impostos:['Impostos por empresa','Estimativa de tributos federais por regime (Real/Presumido/Simples)'],
   planocontas:['Plano de Contas / DRE','Resultado por conta · árvore de contas · para qual conta vai cada categoria de Contas a Pagar'],
+  aquisicoes:['Planejamento de Aquisições','Bens que a empresa pretende comprar no ano · consórcio, terreno, obra · só o administrador'],
   pcp:['Painel de PCP','Programação, capacidade e prazos das OPs'],
   producao:['Ordens de Produção','Quadro de OPs por etapa'],
   kits:['Kits / Rastreabilidade','Corte por kit · etiqueta Zebra · expedição/retorno facção · rastreio por lote'],
@@ -623,6 +624,12 @@ function logout(silent){
  */
 const LOGINS_DONO_UI = ['admin','agente'];
 function ehDonoUI(){ return LOGINS_DONO_UI.includes(String((S.user&&S.user.usuario)||'').trim().toLowerCase()); }
+/**
+ * Planejamento de Aquisições: SÓ o login admin (decisão do Herberth, 29/12/2026 —
+ * "só eu, adm"). Precisa casar com AQUISICOES_LOGINS de src/aquisicoes.
+ */
+const AQUISICOES_LOGINS_UI = ['admin'];
+function podeVerAquisicoesUI(){ return AQUISICOES_LOGINS_UI.includes(String((S.user&&S.user.usuario)||'').trim().toLowerCase()); }
 /** Telas de contas a pagar/receber: dono, financeiro ou contabilidade. */
 const ROTAS_DO_DONO = ['receber','pagar','planocontas'];
 function podeVerFinanceiroUI(){
@@ -642,6 +649,7 @@ function ehVendedorUI(){ return !!(S.user && S.user.acesso==='vendedor'); }
 function canAccess(route){
   const a=ACCESS[S.user.acesso];
   if(ROTAS_DO_DONO.includes(route) && !podeVerFinanceiroUI()) return false;
+  if(route==='aquisicoes' && !podeVerAquisicoesUI()) return false;
   if(a!=='*' && !a.includes(route)) return false;
   if(a==='*') return true;
   const areas=S.user.areas;
@@ -1030,6 +1038,7 @@ async function despacharRota(c){
     if(S.route==='comissoes') return await viewComissoes(c);
     if(S.route==='impostos') return await viewImpostos(c);
     if(S.route==='planocontas') return await viewPlanoContas(c);
+    if(S.route==='aquisicoes') return await viewAquisicoes(c);
     if(S.route==='pcp') return await viewPcp(c);
     if(S.route==='producao') return await viewProducao(c);
     if(S.route==='piloto') return await viewPiloto(c);
@@ -8381,6 +8390,114 @@ async function viewImpostos(c){
     <div class="card" style="margin-top:16px;background:#fbf7e8;border-color:#efe2b8">
       <div style="font-size:12.5px;color:#7a6a2e">⚠️ ${esc(t.observacao)}</div>
     </div>`;
+}
+
+// ======================= PLANEJAMENTO DE AQUISIÇÕES =======================
+// Bens que a empresa pretende comprar no ano. Valor em branco = ainda não cotado:
+// fica FORA do total e a tela avisa (nunca somar número inventado). "Sai do caixa"
+// conta o lance do consórcio, não as parcelas — elas dependem da administradora.
+const AQ = { ano: new Date().getFullYear()+1, dados:null };
+const AQ_CAT = { veiculo:'🚗 Veículo', imovel:'🏞 Imóvel / terreno', maquina:'⚙️ Máquina', obra:'🏗 Obra', outro:'📦 Outro' };
+const AQ_MOD = { consorcio:'Consórcio', a_vista:'À vista', financiamento:'Financiamento', estudo:'Em estudo' };
+const AQ_ST = { planejado:['Planejado','gray'], em_andamento:['Em andamento','gold'], adquirido:['Adquirido','green'], adiado:['Adiado','gray'], cancelado:['Cancelado','red'] };
+function aqData(d){ return d ? new Date(d).toLocaleDateString('pt-BR',{timeZone:'UTC'}) : ''; }
+async function viewAquisicoes(c){
+  c = c || $('content'); if(!c || S.route!=='aquisicoes') return;
+  const d = AQ.dados = await api('/aquisicoes?ano='+AQ.ano);
+  const r = d.resumo||{}, planos = d.planos||[];
+  const porId = Object.fromEntries(planos.map(p=>[p.id,p]));
+  const hoje = new Date(); hoje.setUTCHours(0,0,0,0);
+  const cards = planos.map(p=>{
+    const st = AQ_ST[p.status]||[p.status,'gray'];
+    const et = Array.isArray(p.etapas)?p.etapas:[];
+    const feitas = et.filter(e=>e.feito).length;
+    const alvo = p.dataAlvo ? new Date(p.dataAlvo) : null;
+    const vencido = alvo && alvo < hoje && !['adquirido','cancelado'].includes(p.status);
+    const dep = p.dependeDeId ? porId[p.dependeDeId] : null;
+    const valor = p.modalidade==='consorcio'
+      ? 'Carta '+(p.valor!=null?money(p.valor):'não cotada')+' · lance '+(p.entrada!=null?money(p.entrada):'a definir')
+      : p.modalidade==='estudo'
+        ? (p.valor!=null?'Estimativa '+money(p.valor):'Valor ainda não orçado')
+        : (p.valor!=null?money(p.valor):'Valor não cotado')+(p.entrada!=null?' · entrada '+money(p.entrada):'');
+    return `<div class="card" style="padding:14px 16px;${p.status==='cancelado'?'opacity:.55':''}">
+      <div style="display:flex;justify-content:space-between;gap:10px;align-items:flex-start">
+        <div><div style="font-size:11px;color:var(--muted)">${esc(AQ_CAT[p.categoria]||p.categoria)} · ${esc(AQ_MOD[p.modalidade]||p.modalidade)}</div>
+          <div style="font-weight:700;font-size:15px;margin-top:2px">${esc(p.titulo)}</div></div>
+        <span class="pill ${st[1]}" style="white-space:nowrap">${esc(st[0])}</span>
+      </div>
+      <div style="margin-top:8px;font-size:13.5px;font-weight:600">${esc(valor)}</div>
+      <div class="muted" style="font-size:12px;margin-top:4px">Prazo: ${esc(p.prazo||'—')}${alvo?' · até '+aqData(p.dataAlvo):''}${vencido?' · <b style="color:#c14a34">prazo vencido</b>':''}</div>
+      ${dep?`<div class="muted" style="font-size:12px;margin-top:4px">Depende de: <b>${esc(dep.titulo)}</b>${dep.status==='adquirido'?' ✓':' (ainda não adquirido)'}</div>`:''}
+      ${p.detalhes?`<div style="font-size:12.5px;margin-top:8px;white-space:pre-wrap">${esc(p.detalhes)}</div>`:''}
+      ${et.length?`<div style="margin-top:10px"><div style="font-size:11.5px;font-weight:600;color:var(--muted);margin-bottom:4px">Etapas ${feitas}/${et.length}</div>
+        ${et.map((e,i)=>`<label style="display:flex;gap:7px;align-items:flex-start;font-size:12.5px;margin:4px 0;cursor:pointer"><input type="checkbox" style="margin-top:2px" ${e.feito?'checked':''} onchange="APP.aqEtapa(${p.id},${i},this.checked)"><span style="${e.feito?'text-decoration:line-through;color:var(--muted)':''}">${esc(e.texto)}</span></label>`).join('')}</div>`:''}
+      <div style="margin-top:10px"><button class="btn-sm" onclick="APP.aqForm(${p.id})">✎ Editar</button></div>
+    </div>`;
+  }).join('');
+  c.innerHTML = `
+    <div style="display:flex;gap:8px;align-items:center;margin-bottom:12px;flex-wrap:wrap">
+      <button class="btn-sm" title="Ano anterior" onclick="APP.aqAno(-1)">◀</button><b style="font-size:16px">${AQ.ano}</b><button class="btn-sm" title="Próximo ano" onclick="APP.aqAno(1)">▶</button>
+      <span class="muted" style="font-size:12px">🔒 Só o login admin vê esta tela.</span>
+      <button class="btn-primary" style="margin-left:auto" onclick="APP.aqForm()">+ Novo plano</button>
+    </div>
+    <div class="cards">
+      ${kpi('Planos', String(r.qtd||0), (r.adquiridos||0)+' adquirido(s)')}
+      ${kpi('Valor dos bens', money(r.valorBens), 'cartas e bens cotados')}
+      ${kpi('Sai do caixa', money(r.desembolso), 'lances e compras · sem parcelas de consórcio')}
+    </div>
+    ${(r.semValor||[]).length?`<div class="card" style="margin:12px 0 0;background:#fbf7e8;border-color:#efe2b8;font-size:12.5px;color:#6b5d27">⚠️ Sem valor cotado (fora do total): ${esc(r.semValor.join(' · '))}</div>`:''}
+    <div class="cards" style="grid-template-columns:repeat(auto-fit,minmax(320px,1fr));margin-top:12px">${cards||`<div class="panel"><div class="empty">Nenhum plano para ${AQ.ano}.</div></div>`}</div>`;
+}
+function aqAno(d){ AQ.ano+=d; viewAquisicoes(); }
+function aqForm(id){
+  const planos=(AQ.dados&&AQ.dados.planos)||[];
+  const p = id ? (planos.find(x=>x.id===id)||{}) : {};
+  const opts=(m,v)=>Object.entries(m).map(([k,l])=>`<option value="${k}" ${k===v?'selected':''}>${esc(Array.isArray(l)?l[0]:l)}</option>`).join('');
+  const et=(Array.isArray(p.etapas)?p.etapas:[]).map(e=>(e.feito?'[x] ':'')+e.texto).join('\n');
+  const n=v=>v!=null?Number(v):'';
+  openModal(`<h3>${id?'Editar plano de aquisição':'Novo plano de aquisição'}</h3>
+    ${field('aq_tit','Nome do plano','maxlength="160" value="'+esc(p.titulo||'')+'"')}
+    <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px">
+      <div class="mrow"><label class="fl">Categoria</label><select id="aq_cat" class="inp">${opts(AQ_CAT,p.categoria||'veiculo')}</select></div>
+      <div class="mrow"><label class="fl">Forma</label><select id="aq_mod" class="inp">${opts(AQ_MOD,p.modalidade||'a_vista')}</select></div>
+      <div class="mrow"><label class="fl">Situação</label><select id="aq_st" class="inp">${opts(AQ_ST,p.status||'planejado')}</select></div>
+    </div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+      ${field('aq_val','Valor do bem / da carta (R$)','type="number" min="0" step="0.01" value="'+n(p.valor)+'" placeholder="em branco = não cotado"')}
+      ${field('aq_ent','Lance / entrada (R$)','type="number" min="0" step="0.01" value="'+n(p.entrada)+'"')}
+      ${field('aq_prazo','Prazo combinado','maxlength="80" value="'+esc(p.prazo||'')+'" placeholder="ex.: 1º trimestre de 2027"')}
+      ${field('aq_alvo','Data-limite','type="date" value="'+(p.dataAlvo?String(p.dataAlvo).slice(0,10):'')+'"')}
+    </div>
+    <div class="mrow"><label class="fl">Depende de</label><select id="aq_dep" class="inp"><option value="">— nenhum —</option>${planos.filter(x=>x.id!==id).map(x=>`<option value="${x.id}" ${x.id===p.dependeDeId?'selected':''}>${esc(x.titulo)}</option>`).join('')}</select></div>
+    ${taField('aq_det','Detalhes',p.detalhes||'',3)}
+    ${taField('aq_et','Etapas — uma por linha; [x] na frente = feita',et,5)}
+    <div class="mactions">
+      ${id?`<button class="btn-sm" style="margin-right:auto;color:#c14a34" onclick="APP.aqExcluir(${id})">Excluir</button>`:''}
+      <button class="btn-sm" onclick="APP.closeModal()">Cancelar</button>
+      <button class="btn-primary" onclick="APP.aqSalvar(${id||0})">Salvar</button>
+    </div>`);
+}
+async function aqSalvar(id){
+  const num=k=>{ const v=val(k); return v===''?null:Number(v); };
+  const etapas=val('aq_et').split('\n').map(l=>l.trim()).filter(Boolean).map(l=>{ const m=/^\[x\]\s*/i.exec(l); return { texto:m?l.slice(m[0].length):l, feito:!!m }; });
+  const body={ titulo:val('aq_tit'), categoria:val('aq_cat'), modalidade:val('aq_mod'), status:val('aq_st'),
+    valor:num('aq_val'), entrada:num('aq_ent'), prazo:val('aq_prazo')||null, dataAlvo:val('aq_alvo')||null,
+    dependeDeId:val('aq_dep')?Number(val('aq_dep')):null, detalhes:val('aq_det')||null, etapas };
+  if(!id) body.ano=AQ.ano;
+  if(!body.titulo){ toast('Informe o nome do plano.','err'); return; }
+  try{ await api(id?'/aquisicoes/'+id:'/aquisicoes',{method:id?'PATCH':'POST',body}); closeModal(); toast('Plano salvo.','ok'); await viewAquisicoes(); }
+  catch(e){ toast(e.message||'Falha ao salvar o plano.','err'); }
+}
+async function aqEtapa(id,i,feito){
+  const p=((AQ.dados&&AQ.dados.planos)||[]).find(x=>x.id===id); if(!p) return;
+  const etapas=(p.etapas||[]).map((e,j)=>j===i?{texto:e.texto,feito:!!feito}:e);
+  try{ await api('/aquisicoes/'+id,{method:'PATCH',body:{etapas},silent:true}); await viewAquisicoes(); }
+  catch(e){ toast(e.message||'Falha ao marcar a etapa.','err'); await viewAquisicoes(); }
+}
+async function aqExcluir(id){
+  if(!(await uiConfirm({titulo:'Excluir este plano?', msg:'O plano sai do planejamento. Nenhum título do financeiro é mexido.', ok:'Excluir'}))) return;
+  try{ await api('/aquisicoes/'+id,{method:'DELETE'}); closeModal(); toast('Plano excluído.','ok'); await viewAquisicoes(); }
+  catch(e){ toast(e.message||'Falha ao excluir.','err'); }
 }
 
 // ======================= PLANO DE CONTAS / DRE =======================
@@ -21371,6 +21488,7 @@ window.APP = { eqCodigo, eqConfigurar, eqSalvarToken, eqSalvarChaveVoz, eqSalvar
   formEntradaEstoque, enTipo, enItemFilter, enItemBlur, enItemPick, enDest, enPedidoAviso, enCol, enAndar, saveEntradaEstoque, verRetalhos, formEntradaEstoqueRetalho, reciclarRetalhos, delRetalho, etiquetaRetalho, imprimirEtqRetalho, formEnderecar, edCol, edAndar, enderecarBip, edDestino, edMarcarTodas, enderecarSelecionados, movPrever, formConsultaEtiqueta, consultarEtiqueta, consFechar, consReimprimir, consQuarentena, consResolver, consExcluir, consultarCaixa, verCaixa, etiquetasCaixasMaster, cxmCol, gerarCaixasMaster, reimprimirUnidade, reimprimirVisiveis, excluirUnidade, unSel, unSelAll, unBulkReimprimir, unBulkExcluir, renderUnidades, estSugestao, estMais, estMaisFecha, estAba, gavAbrir, gavFormArmario, gavSalvarArmario, gavGerarChave, gavFormGaveta, gavSalvarGaveta, gavFormRetirada, gavRetMat, gavSalvarRetirada, gavReimprimir, gavCancelar, gavFormLer, gavLer, estSet, estToggleSemMetragem, estVisao, estLightbox, fotoQuebrada, estBusca, estBuscaNoBanco, estRecarregar, estBip, estLimparBip, estLimpar, estRender, estBuscaAplica, estRenderChips, estRenderLista, estChips, dwTodas, dwConta, dwExcluir, estDestinoTxt, estVincPill, estMultiAbrir, estMultiBip, estMultiRender, estMultiTirar, estMultiLimpar, estMultiMover, estMultiReimprimir, estMultiExcluir, segPill, estSegFiltro, estSegundaForm, estSegundaOutro, estSegundaSalvar, estSegundaVoltar, estSegundaEnviar, enSeg, enSegOutro, enSegDefeito, enCarregarDefeitos, dwMover, dmCx, dwMoverAcao, dwMoverConfirmar, comodatoPreencher, comodatoVenda, comodatoVendaRecalc, comodatoVendaConfirmar, estMultiComodatoVenda, estLocCampo, estEnderecosOpc, estMostrarMais, estDrawer, estDrawerMaterial, estDrawerFechar, unLimparSel, unBulkQuarentena, unBulkReimprimirCods, consultarCaixaCodigo, formExpAvulsa, avMotivo, avAddItem, avDelItem, avSync, avRender, avResumo, avBorda, avSalvar,  enviarQuarentena, resolverQuarentena, formQuarentena, saveQuarentena,
   formUsuario, saveUsuario, usuAcessoToggle, removeUsuario, desbloquearUsuario, enviarAcessoPortal, enviarAcessoPortalConfirmar,
   logsFiltrar, logsLimpar, logsPdf,
+  viewAquisicoes, aqAno, aqForm, aqSalvar, aqEtapa, aqExcluir,
   viewRh, rhSetDiaVales, rhSetMesVales, rhAddRecesso, rhDelRecesso, rhFeriasControle, rhFeriasEditar, rhFeriasPeriodoSalvar, rhFeriasGozadas, rhFeriasPeriodoDel, formFuncionario, saveFuncionario, rhDelFunc, rhComprovantes, rhComprovanteAnexar, rhComprovanteVer, rhComprovanteDel, rhPonto, rhAddPonto, rhDelPonto, rhImportar, rhFileToTxt, rhImportarGo, rhFolha, rhFolhaCsv, rhFerias, rhAddFerias, rhDelFerias,
   formMedida, saveMedida, removeMedida, loadCusto, calcPreco,
   formAviamento, saveAviamento, matAtivo, aviRender, matRender, gerarDoc,
