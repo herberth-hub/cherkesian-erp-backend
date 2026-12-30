@@ -8403,7 +8403,13 @@ const AQ_ST = { planejado:['Planejado','gray'], em_andamento:['Em andamento','go
 function aqData(d){ return d ? new Date(d).toLocaleDateString('pt-BR',{timeZone:'UTC'}) : ''; }
 async function viewAquisicoes(c){
   c = c || $('content'); if(!c || S.route!=='aquisicoes') return;
-  const d = AQ.dados = await api('/aquisicoes?ano='+AQ.ano);
+  const [d, cap] = await Promise.all([ api('/aquisicoes?ano='+AQ.ano), api('/aquisicoes/capacidade').catch(()=>null) ]);
+  AQ.dados = d; AQ.cap = cap;
+  aqRender(c);
+}
+function aqRender(c){
+  c = c || $('content'); if(!c || S.route!=='aquisicoes' || !AQ.dados) return;
+  const d = AQ.dados;
   const r = d.resumo||{}, planos = d.planos||[];
   const porId = Object.fromEntries(planos.map(p=>[p.id,p]));
   const hoje = new Date(); hoje.setUTCHours(0,0,0,0);
@@ -8446,7 +8452,113 @@ async function viewAquisicoes(c){
       ${kpi('Sai do caixa', money(r.desembolso), 'lances e compras · sem parcelas de consórcio')}
     </div>
     ${(r.semValor||[]).length?`<div class="card" style="margin:12px 0 0;background:#fbf7e8;border-color:#efe2b8;font-size:12.5px;color:#6b5d27">⚠️ Sem valor cotado (fora do total): ${esc(r.semValor.join(' · '))}</div>`:''}
-    <div class="cards" style="grid-template-columns:repeat(auto-fit,minmax(320px,1fr));margin-top:12px">${cards||`<div class="panel"><div class="empty">Nenhum plano para ${AQ.ano}.</div></div>`}</div>`;
+    <div class="cards" style="grid-template-columns:repeat(auto-fit,minmax(320px,1fr));margin-top:12px">${cards||`<div class="panel"><div class="empty">Nenhum plano para ${AQ.ano}.</div></div>`}</div>
+    ${aqCapacidadeHtml(planos)}`;
+}
+// ---- Capacidade financeira: o faturamento REAL × o que os planos tiram do caixa ----
+// O ERP não apura lucro (custeio parcial), então a margem é PREMISSA do dono,
+// guardada neste navegador. A reserva já guardada abate dos planos de prazo mais curto.
+const AQ_LS = { margem:'aq_margem', reserva:'aq_reserva' };
+function aqPremissas(){ const g=k=>{ const v=Number(localStorage.getItem(AQ_LS[k])); return Number.isFinite(v)&&v>0?v:0; }; return { margem:g('margem'), reserva:g('reserva') }; }
+function aqPremissa(){
+  const m=val('aq_pm').replace(',','.'), rv=val('aq_pr').replace(',','.');
+  if(m==='') localStorage.removeItem(AQ_LS.margem); else if(Number(m)>0 && Number(m)<100) localStorage.setItem(AQ_LS.margem,String(Number(m))); else { toast('Margem entre 0 e 100%.','err'); return; }
+  if(rv==='') localStorage.removeItem(AQ_LS.reserva); else if(Number(rv)>=0) localStorage.setItem(AQ_LS.reserva,String(Number(rv)));
+  aqRender();
+}
+/** Meses para juntar: do mês que vem até o mês do prazo, inclusive (mínimo 1). */
+function aqMesesAte(iso){ const h=new Date(), a=new Date(iso); return Math.max(1,(a.getUTCFullYear()-h.getFullYear())*12+(a.getUTCMonth()-h.getMonth())); }
+function aqMesK(offset){ const h=new Date(); const d=new Date(h.getFullYear(), h.getMonth()+offset, 1); return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0'); }
+function aqMesNome(k){ const [a,m]=String(k).split('-').map(Number); return ['jan','fev','mar','abr','mai','jun','jul','ago','set','out','nov','dez'][m-1]+'/'+String(a).slice(2); }
+function aqCapacidadeHtml(planos){
+  const cap=AQ.cap;
+  if(!cap) return `<div class="card" style="margin-top:16px;font-size:12.5px">Não consegui carregar o faturamento para a visão de capacidade.</div>`;
+  const b=cap.base||{}, pm=aqPremissas(), mg=pm.margem/100, media=b.media||0;
+  const pct=v=>(v*100).toLocaleString('pt-BR',{maximumFractionDigits:1})+'%';
+  const vezes=v=>v.toLocaleString('pt-BR',{maximumFractionDigits:1})+'×';
+  const th='padding:7px 10px;font-size:11px;color:var(--muted);text-align:left;border-bottom:1px solid var(--line);font-weight:600;white-space:nowrap';
+  const td='padding:7px 10px;border-bottom:1px solid var(--line2);font-size:12.5px;vertical-align:top';
+  const tdn=td+';text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums';
+  // Planos que tiram dinheiro do caixa, do prazo mais curto ao mais longo.
+  const alvo=planos.filter(p=>!['adquirido','cancelado'].includes(p.status) && (p.desembolso||0)>0)
+    .sort((x,y)=>String(x.dataAlvo||'9999').localeCompare(String(y.dataAlvo||'9999')));
+  let sobra=pm.reserva, acum=0;
+  const lucroMes=media*mg, lucroFraco=Math.max(0,(media-(b.desvio||0))*mg);
+  const linhas=alvo.map(p=>{
+    const usa=Math.min(sobra,p.desembolso); sobra-=usa;
+    const falta=p.desembolso-usa, meses=p.dataAlvo?aqMesesAte(p.dataAlvo):null;
+    acum+=falta;
+    const ritmo=lucroMes>0?Math.max(1,Math.ceil(acum/lucroMes)):null;
+    const fraco=lucroFraco>0?Math.max(1,Math.ceil(acum/lucroFraco)):null;
+    return { p, usa, falta, meses, mensal:meses?falta/meses:null, ritmo, fraco };
+  });
+  const comPrazo=linhas.filter(l=>l.meses);
+  const horiz=Math.max(0,...comPrazo.map(l=>l.meses));
+  const agenda=[]; for(let k=1;k<=horiz;k++) agenda.push({ mes:aqMesK(k), valor:comPrazo.filter(l=>l.meses>=k).reduce((s,l)=>s+l.mensal,0) });
+  const pico=agenda.length?Math.max(...agenda.map(a=>a.valor)):0;
+  const mesesPico=agenda.filter(a=>Math.abs(a.valor-pico)<0.01).map(a=>a.mes);
+  const total=linhas.reduce((s,l)=>s+l.falta,0);
+  const fatNec=mg?pico/mg:0;
+  // Gráfico: faturamento real por mês + linha da média + linha do necessário.
+  const serie=cap.serie||[];
+  const topo=Math.max(1,...serie.map(s=>s.valor), fatNec);
+  const H=130, y=v=>Math.round(v/topo*H);
+  const barras=serie.map(s=>`<div style="flex:1;min-width:38px;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;height:100%" title="${esc(aqMesNome(s.mes))}: ${esc(money(s.valor))} em ${s.notas} nota(s)${s.motivo?' · fora da média: '+esc(s.motivo):''}">
+      <div style="font-size:10px;color:var(--muted);margin-bottom:2px;white-space:nowrap">${Math.round(s.valor/1000)} mil</div>
+      <div style="width:62%;height:${Math.max(2,y(s.valor))}px;background:${s.naMedia?'#c9a646':'#ddd8c8'};border-radius:4px 4px 0 0"></div></div>`).join('');
+  const linha=(v,cor,txt)=>v>0?`<div style="position:absolute;left:0;right:0;bottom:${y(v)}px;border-top:2px dashed ${cor};pointer-events:none"><span style="position:absolute;right:0;top:-17px;font-size:10.5px;color:${cor};background:#fff;padding:0 4px;font-weight:600">${esc(txt)}</span></div>`:'';
+  const grafico=serie.length?`<div style="position:relative;height:${H+16}px;display:flex;gap:4px;align-items:flex-end;border-bottom:1px solid var(--line)">${barras}
+      ${linha(media,'#6b5d27','média '+money(media))}${linha(fatNec,'#c14a34','necessário '+money(fatNec))}</div>
+    <div style="display:flex;gap:4px">${serie.map(s=>`<div style="flex:1;min-width:38px;text-align:center;font-size:10.5px;margin-top:3px;${s.naMedia?'':'color:var(--muted)'}">${esc(aqMesNome(s.mes))}</div>`).join('')}</div>`
+    :'<div class="empty">Sem nota de venda autorizada no ERP.</div>';
+  const manchete = !media ? 'Ainda não há mês fechado de faturamento para comparar.'
+    : `Para cumprir os prazos, a empresa precisa separar até <b>${money(pico)}/mês</b>${mesesPico.length?' ('+esc(aqMesNome(mesesPico[0]))+(mesesPico.length>1?' a '+esc(aqMesNome(mesesPico[mesesPico.length-1])):'')+')':''} — <b>${pct(pico/media)} do faturamento médio</b> de ${money(media)}.`
+      + (mg ? ` Com margem líquida de ${pct(mg)}, isso exige faturar <b>${money(fatNec)}/mês</b>, ou <b>${vezes(fatNec/media)} o faturamento atual</b>${fatNec>media?` — faltam ${money(fatNec-media)}/mês de venda`:' — o faturamento atual já cobre'}.`
+            : ' <b>Informe a margem líquida</b> abaixo para ver quanto a empresa precisa faturar.');
+  const tabPlanos=linhas.length?`<table style="width:100%;border-collapse:collapse;margin-top:6px"><thead><tr>
+      <th style="${th}">Plano</th><th style="${th};text-align:right">Sai do caixa</th><th style="${th};text-align:right">Já reservado</th><th style="${th}">Prazo</th>
+      <th style="${th};text-align:right">Guardar por mês</th><th style="${th};text-align:right">% do fat. médio</th><th style="${th};text-align:right">Faturar por mês</th><th style="${th}">No ritmo atual</th></tr></thead><tbody>
+      ${linhas.map(l=>{ const ok=l.ritmo!=null&&l.meses!=null&&l.ritmo<=l.meses;
+        return `<tr><td style="${td}"><b>${esc(l.p.titulo)}</b></td><td style="${tdn}">${money(l.p.desembolso)}</td><td style="${tdn}">${l.usa?money(l.usa):'—'}</td>
+        <td style="${td}">${l.meses?esc(aqData(l.p.dataAlvo))+' · '+l.meses+' mês(es)':'<span class="muted">sem data-limite</span>'}</td>
+        <td style="${tdn}">${l.mensal!=null?money(l.mensal):'—'}</td><td style="${tdn}">${l.mensal!=null&&media?pct(l.mensal/media):'—'}</td>
+        <td style="${tdn}">${l.mensal!=null&&mg?money(l.mensal/mg):'—'}</td>
+        <td style="${td}">${l.ritmo==null?'<span class="muted">informe a margem</span>':`<span class="pill ${ok?'green':'red'}" style="white-space:nowrap">${esc(aqMesNome(aqMesK(l.ritmo)))}</span>${l.fraco&&l.fraco!==l.ritmo?` <span class="muted" style="font-size:11px">· fraco: ${esc(aqMesNome(aqMesK(l.fraco)))}</span>`:''}`}</td></tr>`; }).join('')}
+      <tr><td style="${td};font-weight:700">Total</td><td style="${tdn};font-weight:700">${money(linhas.reduce((s,l)=>s+l.p.desembolso,0))}</td><td style="${tdn}">${pm.reserva?money(pm.reserva-sobra):'—'}</td><td style="${td}"></td>
+        <td style="${tdn};font-weight:700" title="pico da agenda abaixo">até ${money(pico)}</td><td style="${tdn};font-weight:700">${media?pct(pico/media):'—'}</td><td style="${tdn};font-weight:700">${mg?money(fatNec):'—'}</td><td style="${td}"></td></tr>
+    </tbody></table>`:'<div class="empty">Nenhum plano com valor que saia do caixa.</div>';
+  const tabAgenda=agenda.length?`<div style="overflow-x:auto"><table style="border-collapse:collapse;margin-top:6px"><thead><tr><th style="${th}">Mês</th>${agenda.map(a=>`<th style="${th};text-align:right">${esc(aqMesNome(a.mes))}</th>`).join('')}</tr></thead><tbody>
+      <tr><td style="${td}">Lucro a separar</td>${agenda.map(a=>`<td style="${tdn}">${money(a.valor)}</td>`).join('')}</tr>
+      <tr><td style="${td}">% do fat. médio</td>${agenda.map(a=>`<td style="${tdn}">${media?pct(a.valor/media):'—'}</td>`).join('')}</tr>
+      ${mg?`<tr><td style="${td}">Faturamento necessário</td>${agenda.map(a=>`<td style="${tdn}">${money(a.valor/mg)}</td>`).join('')}</tr>`:''}
+    </tbody></table></div>`:'';
+  const margens=[...new Set([5,10,15,20].concat(pm.margem?[pm.margem]:[]))].sort((a,b)=>a-b);
+  const tabCen=media?`<table style="width:100%;border-collapse:collapse;margin-top:6px"><thead><tr><th style="${th}">Margem líquida</th><th style="${th};text-align:right">Lucro/mês na média</th><th style="${th};text-align:right">No pior mês</th><th style="${th};text-align:right">Frente ao pico (${money(pico)})</th><th style="${th};text-align:right">Tempo p/ juntar tudo</th></tr></thead><tbody>
+      ${margens.map(m=>{ const l=media*m/100, dif=l-pico; return `<tr${m===pm.margem?' style="background:#fbf7e8"':''}><td style="${td}">${pct(m/100)}${m===pm.margem?' <b>(sua premissa)</b>':''}</td><td style="${tdn}">${money(l)}</td><td style="${tdn}">${money((b.minimo||0)*m/100)}</td>
+        <td style="${tdn};color:${dif>=0?'#2f7a4b':'#c14a34'};font-weight:600">${dif>=0?'sobra '+money(dif):'falta '+money(-dif)}</td><td style="${tdn}">${l>0?Math.ceil(total/l)+' mês(es)':'—'}</td></tr>`; }).join('')}
+    </tbody></table>`:'';
+  return `<div class="sect" style="margin-top:22px"><h3>📊 Capacidade financeira: faturamento real × planos</h3>
+    <div class="card" style="padding:14px 16px;background:linear-gradient(135deg,#fbf7e8,#fffdf7);border-color:#efe2b8;font-size:13.5px;line-height:1.55">${manchete}</div>
+    <div class="cards" style="margin-top:12px">
+      ${kpi('Faturamento médio/mês', money(media), (b.meses||0)+' mês(es) fechado(s)')}
+      ${kpi('Mediana', money(b.mediana), 'metade dos meses acima')}
+      ${kpi('Pior / melhor mês', money(b.minimo)+' / '+money(b.maximo), '')}
+      ${kpi('Oscilação', b.cv?pct(b.cv):'—', 'desvio ÷ média · desvio '+money(b.desvio))}
+    </div>
+    <div class="card" style="padding:12px 14px;margin-top:12px;display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap">
+      <div class="mrow" style="margin:0;min-width:180px"><label class="fl">Margem líquida (premissa, %)</label><input id="aq_pm" class="inp" type="number" min="0" max="99" step="0.5" value="${pm.margem||''}" placeholder="ex.: 10"></div>
+      <div class="mrow" style="margin:0;min-width:200px"><label class="fl">Já guardado para os planos (R$)</label><input id="aq_pr" class="inp" type="number" min="0" step="100" value="${pm.reserva||''}" placeholder="0"></div>
+      <button class="btn-primary" style="height:38px" onclick="APP.aqPremissa()">Recalcular</button>
+      <div class="muted" style="font-size:11.5px;flex:1;min-width:240px">O ERP <b>não apura o lucro</b> (o custeio ainda não fecha margem). A margem é premissa sua e fica salva neste navegador. O já guardado abate primeiro do plano de prazo mais curto.</div>
+    </div>
+    <div class="card" style="padding:14px 16px;margin-top:12px"><div style="font-weight:700;font-size:13px;margin-bottom:8px">Faturamento por mês (NF-e de venda)</div>${grafico}
+      <div class="muted" style="font-size:11px;margin-top:6px">Dourado = mês que entra na média · cinza = fora (mês em andamento ou início do ERP)${fatNec?' · linha vermelha = faturamento necessário no pico':''}.</div></div>
+    <div class="card" style="padding:14px 16px;margin-top:12px"><div style="font-weight:700;font-size:13px">Quanto cada plano exige</div>
+      <div class="muted" style="font-size:11.5px">"No ritmo atual" = mês em que o lucro na média junta o plano, juntando um depois do outro pela ordem de prazo; verde cumpre o prazo, vermelho não. "Fraco" = média menos um desvio.</div>${tabPlanos}</div>
+    ${tabAgenda?`<div class="card" style="padding:14px 16px;margin-top:12px"><div style="font-weight:700;font-size:13px">Agenda de reserva mês a mês</div><div class="muted" style="font-size:11.5px">Enquanto dois planos correm juntos, as reservas somam.</div>${tabAgenda}</div>`:''}
+    ${tabCen?`<div class="card" style="padding:14px 16px;margin-top:12px"><div style="font-weight:700;font-size:13px">Cenários de margem</div>${tabCen}</div>`:''}
+    <div class="muted" style="font-size:11.5px;margin-top:10px">Base: ${esc(cap.fonte||'')}${(b.meses||0)<6?` <b>Base curta (${b.meses||0} mês(es) fechado(s)): trate como indicativo.</b>`:''} As parcelas do consórcio depois da contemplação não estão no cálculo.</div>
+  </div>`;
 }
 function aqAno(d){ AQ.ano+=d; viewAquisicoes(); }
 function aqForm(id){
@@ -21488,7 +21600,7 @@ window.APP = { eqCodigo, eqConfigurar, eqSalvarToken, eqSalvarChaveVoz, eqSalvar
   formEntradaEstoque, enTipo, enItemFilter, enItemBlur, enItemPick, enDest, enPedidoAviso, enCol, enAndar, saveEntradaEstoque, verRetalhos, formEntradaEstoqueRetalho, reciclarRetalhos, delRetalho, etiquetaRetalho, imprimirEtqRetalho, formEnderecar, edCol, edAndar, enderecarBip, edDestino, edMarcarTodas, enderecarSelecionados, movPrever, formConsultaEtiqueta, consultarEtiqueta, consFechar, consReimprimir, consQuarentena, consResolver, consExcluir, consultarCaixa, verCaixa, etiquetasCaixasMaster, cxmCol, gerarCaixasMaster, reimprimirUnidade, reimprimirVisiveis, excluirUnidade, unSel, unSelAll, unBulkReimprimir, unBulkExcluir, renderUnidades, estSugestao, estMais, estMaisFecha, estAba, gavAbrir, gavFormArmario, gavSalvarArmario, gavGerarChave, gavFormGaveta, gavSalvarGaveta, gavFormRetirada, gavRetMat, gavSalvarRetirada, gavReimprimir, gavCancelar, gavFormLer, gavLer, estSet, estToggleSemMetragem, estVisao, estLightbox, fotoQuebrada, estBusca, estBuscaNoBanco, estRecarregar, estBip, estLimparBip, estLimpar, estRender, estBuscaAplica, estRenderChips, estRenderLista, estChips, dwTodas, dwConta, dwExcluir, estDestinoTxt, estVincPill, estMultiAbrir, estMultiBip, estMultiRender, estMultiTirar, estMultiLimpar, estMultiMover, estMultiReimprimir, estMultiExcluir, segPill, estSegFiltro, estSegundaForm, estSegundaOutro, estSegundaSalvar, estSegundaVoltar, estSegundaEnviar, enSeg, enSegOutro, enSegDefeito, enCarregarDefeitos, dwMover, dmCx, dwMoverAcao, dwMoverConfirmar, comodatoPreencher, comodatoVenda, comodatoVendaRecalc, comodatoVendaConfirmar, estMultiComodatoVenda, estLocCampo, estEnderecosOpc, estMostrarMais, estDrawer, estDrawerMaterial, estDrawerFechar, unLimparSel, unBulkQuarentena, unBulkReimprimirCods, consultarCaixaCodigo, formExpAvulsa, avMotivo, avAddItem, avDelItem, avSync, avRender, avResumo, avBorda, avSalvar,  enviarQuarentena, resolverQuarentena, formQuarentena, saveQuarentena,
   formUsuario, saveUsuario, usuAcessoToggle, removeUsuario, desbloquearUsuario, enviarAcessoPortal, enviarAcessoPortalConfirmar,
   logsFiltrar, logsLimpar, logsPdf,
-  viewAquisicoes, aqAno, aqForm, aqSalvar, aqEtapa, aqExcluir,
+  viewAquisicoes, aqAno, aqForm, aqSalvar, aqEtapa, aqExcluir, aqPremissa,
   viewRh, rhSetDiaVales, rhSetMesVales, rhAddRecesso, rhDelRecesso, rhFeriasControle, rhFeriasEditar, rhFeriasPeriodoSalvar, rhFeriasGozadas, rhFeriasPeriodoDel, formFuncionario, saveFuncionario, rhDelFunc, rhComprovantes, rhComprovanteAnexar, rhComprovanteVer, rhComprovanteDel, rhPonto, rhAddPonto, rhDelPonto, rhImportar, rhFileToTxt, rhImportarGo, rhFolha, rhFolhaCsv, rhFerias, rhAddFerias, rhDelFerias,
   formMedida, saveMedida, removeMedida, loadCusto, calcPreco,
   formAviamento, saveAviamento, matAtivo, aviRender, matRender, gerarDoc,

@@ -35,9 +35,87 @@ export function desembolsoPrevisto(p: { modalidade: string; valor: Prisma.Decima
   return v == null ? null : Number(v);
 }
 
+/**
+ * CFOP que NÃO é venda: bonificação/brinde/doação (x910) e remessa de entrega
+ * futura (x117 — a receita já entrou na nota de faturamento). Nota com vários
+ * CFOPs ("5102/5101") só sai se TODOS forem desses.
+ */
+export function cfopEhVenda(cfop: string | null | undefined): boolean {
+  const partes = String(cfop ?? '').split(/[\/,;\s]+/).map((c) => c.trim()).filter(Boolean);
+  if (!partes.length) return true;
+  return partes.some((c) => !/^[1-7](910|117)$/.test(c));
+}
+
+/** Mês civil de Brasília (a nota emitida às 22h do dia 31 é do mês 31, não do seguinte). */
+export function mesBrasil(d: Date): string {
+  return new Date(d.getTime() - 3 * 3600000).toISOString().slice(0, 7);
+}
+
+/** Média, mediana, mínimo, máximo, desvio-padrão (amostral) e coeficiente de variação. */
+export function estatistica(valores: number[]) {
+  const n = valores.length;
+  if (!n) return { meses: 0, media: 0, mediana: 0, minimo: 0, maximo: 0, desvio: 0, cv: 0 };
+  const ord = [...valores].sort((a, b) => a - b);
+  const media = valores.reduce((s, v) => s + v, 0) / n;
+  const mediana = n % 2 ? ord[(n - 1) / 2] : (ord[n / 2 - 1] + ord[n / 2]) / 2;
+  const desvio = n > 1 ? Math.sqrt(valores.reduce((s, v) => s + (v - media) ** 2, 0) / (n - 1)) : 0;
+  const r2 = (v: number) => Number(v.toFixed(2));
+  return { meses: n, media: r2(media), mediana: r2(mediana), minimo: r2(ord[0]), maximo: r2(ord[n - 1]), desvio: r2(desvio), cv: media ? Number((desvio / media).toFixed(4)) : 0 };
+}
+
 @Injectable()
 export class AquisicoesService {
   constructor(private readonly prisma: PrismaService) {}
+
+  /**
+   * Faturamento REAL por mês (NF-e de venda autorizadas emitidas pelo ERP), base
+   * da visão "quanto a empresa precisa guardar/lucrar para os planos". O lucro
+   * NÃO sai daqui: o custeio do ERP não fecha margem, então a margem é premissa
+   * informada pelo dono na tela.
+   *
+   * Entram na média só meses FECHADOS e completos: sai o mês corrente e o
+   * primeiro mês com nota (o ERP começou a emitir no meio dele). Até 12 meses.
+   */
+  async capacidade(empresaId: number, agora = new Date()) {
+    const notas = await this.prisma.notaFiscal.findMany({
+      where: { empresaId, status: 'autorizada', tipo: 'venda' },
+      select: { valor: true, emitidaEm: true, cfop: true },
+    });
+    const porMes = new Map<string, { valor: number; notas: number }>();
+    for (const n of notas) {
+      if (!cfopEhVenda(n.cfop)) continue;
+      const k = mesBrasil(n.emitidaEm);
+      const m = porMes.get(k) ?? { valor: 0, notas: 0 };
+      m.valor += Number(n.valor);
+      m.notas += 1;
+      porMes.set(k, m);
+    }
+    const mesAtual = mesBrasil(agora);
+    const chaves = [...porMes.keys()].sort();
+    const serie: { mes: string; valor: number; notas: number; naMedia: boolean; motivo?: string }[] = [];
+    if (chaves.length) {
+      // todos os meses do primeiro com nota até o atual, inclusive os sem venda (valem zero)
+      let [a, m] = chaves[0].split('-').map(Number);
+      const [aF, mF] = mesAtual.split('-').map(Number);
+      while (a < aF || (a === aF && m <= mF)) {
+        const k = `${a}-${String(m).padStart(2, '0')}`;
+        const v = porMes.get(k) ?? { valor: 0, notas: 0 };
+        const motivo = k === mesAtual ? 'mês em andamento' : k === chaves[0] ? 'início do ERP (mês incompleto)' : undefined;
+        serie.push({ mes: k, valor: Number(v.valor.toFixed(2)), notas: v.notas, naMedia: !motivo, ...(motivo ? { motivo } : {}) });
+        m += 1;
+        if (m > 12) { m = 1; a += 1; }
+      }
+    }
+    const fechados = serie.filter((s) => s.naMedia).slice(-12);
+    const usados = new Set(fechados.map((s) => s.mes));
+    for (const s of serie) if (s.naMedia && !usados.has(s.mes)) { s.naMedia = false; s.motivo = 'fora dos últimos 12 meses'; }
+    return {
+      mesAtual,
+      serie,
+      base: estatistica(fechados.map((s) => s.valor)),
+      fonte: 'NF-e de venda autorizadas emitidas pelo ERP (sem bonificação nem remessa de entrega futura). Não inclui o que foi faturado fora do ERP.',
+    };
+  }
 
   async listar(empresaId: number, ano: number) {
     const planos = await this.prisma.planoAquisicao.findMany({

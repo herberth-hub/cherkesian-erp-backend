@@ -33,6 +33,13 @@ export class AquisicoesController {
     return this.svc.listar(user.empresaId, a);
   }
 
+  /** Faturamento real por mês + estatística — base da visão de capacidade. */
+  @Get('capacidade')
+  capacidade(@CurrentUser() user: AuthUser) {
+    this.exigirDono(user);
+    return this.svc.capacidade(user.empresaId);
+  }
+
   @Post()
   criar(@Body() dto: DadosAquisicao, @CurrentUser() user: AuthUser) {
     this.exigirDono(user);
