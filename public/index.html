@@ -3728,7 +3728,9 @@ function uiSpinnerDone(st, sub, ms){
   if(_spinTimer){clearInterval(_spinTimer);_spinTimer=null;}
   const set=(id,v)=>{ const e=document.getElementById(id); if(e) e.textContent=v; };
   set('spin-st', st||'Concluído'); set('spin-sub', sub||''); set('spin-hint','');
-  const pin=document.querySelector('#spin-ov .spin-pin'); if(pin) pin.textContent='✓';
+  const pin=document.querySelector('#spin-ov .spin-pin'); if(pin){ pin.textContent='✓'; pin.style.animation='none'; pin.style.color='#3fbf7a'; pin.style.fontSize='34px'; }
+  const ar=document.querySelector('#spin-ov .ar'), ar2=document.querySelector('#spin-ov .ar2');
+  if(ar){ ar.style.animation='none'; ar.style.strokeDasharray='none'; ar.style.stroke='#3fbf7a'; } if(ar2) ar2.style.display='none';
   document.querySelectorAll('#spin-ov .sd').forEach(d=>d.classList.add('on'));
   return new Promise(r=>setTimeout(()=>{ uiSpinnerClose(); r(); }, ms||1300));
 }
