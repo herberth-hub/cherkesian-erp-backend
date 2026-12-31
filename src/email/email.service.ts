@@ -6,6 +6,8 @@ export interface EnvioEmail {
   para: string;
   assunto: string;
   texto: string;
+  /** Versão HTML opcional (vai junto com o texto puro: o leitor escolhe qual mostrar). */
+  html?: string;
   anexos?: Array<{ filename: string; content: Buffer; contentType?: string }>;
   /** Nome exibido no "De:" — reflete a empresa/filial que emite o documento
    *  (ex.: "HC QUALITY CORPORATE", "YEREVAN CONFECÇÕES"). O endereço de envio
@@ -93,6 +95,7 @@ export class EmailService {
       replyTo: envio.replyTo || undefined,
       subject: envio.assunto,
       text: envio.texto,
+      html: envio.html || undefined,
       attachments: envio.anexos,
     });
     return { enviado: true, simulado: false, detalhe: `messageId: ${info.messageId}` };

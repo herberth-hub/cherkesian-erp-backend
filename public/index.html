@@ -3712,7 +3712,7 @@ function uiSpinnerOpen(o){
     <div class="spin-sub" id="spin-sub">${esc(passos[0].sub)}</div>
     ${o.nota?`<div class="spin-nf">${esc(o.nota)}</div>`:''}
     <div class="spin-steps">${passos.map((p,i)=>`<span class="sd${i===0?' on':''}" id="sd${i}"></span>`).join('')}</div>
-    <div class="spin-hint">Comunicando com a SEFAZ · não feche esta janela</div>
+    <div class="spin-hint" id="spin-hint">${esc(o.hint||'Comunicando com a SEFAZ · não feche esta janela')}</div>
   </div>`;
   document.body.appendChild(ov);
   requestAnimationFrame(()=>ov.classList.add('on'));
@@ -3722,6 +3722,15 @@ function uiSpinnerOpen(o){
     st.textContent=passos[i].st; sub.textContent=passos[i].sub;
     passos.forEach((_,k)=>{ const d=document.getElementById('sd'+k); if(d) d.classList.toggle('on',k===i); });
   }, 1700);
+}
+/** Fecha o carregamento mostrando o resultado (✓ + texto) por um instante. */
+function uiSpinnerDone(st, sub, ms){
+  if(_spinTimer){clearInterval(_spinTimer);_spinTimer=null;}
+  const set=(id,v)=>{ const e=document.getElementById(id); if(e) e.textContent=v; };
+  set('spin-st', st||'Concluído'); set('spin-sub', sub||''); set('spin-hint','');
+  const pin=document.querySelector('#spin-ov .spin-pin'); if(pin) pin.textContent='✓';
+  document.querySelectorAll('#spin-ov .sd').forEach(d=>d.classList.add('on'));
+  return new Promise(r=>setTimeout(()=>{ uiSpinnerClose(); r(); }, ms||1300));
 }
 function uiSpinnerClose(){ if(_spinTimer){clearInterval(_spinTimer);_spinTimer=null;} const ov=document.getElementById('spin-ov'); if(ov){ ov.classList.remove('on'); setTimeout(()=>ov.remove(),180); } }
 
@@ -7758,6 +7767,62 @@ function receberPreset(kind){
 // ---------- Pós-venda (pesquisa de satisfação por entrega) ----------
 const PV_ST = { pendente:['gold','a enviar'], enviada:['blue','aguardando resposta'], respondida:['green','respondida'], sem_contato:['red','sem e-mail'], agrupada:['gray','agrupada'] };
 const PV_ORIGEM = { canhoto:'canhoto assinado', prazo:'prazo após a saída', manual:'confirmada à mão' };
+function pvDH(v){ if(!v) return '—'; const d=new Date(v); return d.toLocaleDateString('pt-BR',{day:'2-digit',month:'2-digit'})+' '+d.toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'}); }
+/** Situação do convite com o rastreio: não aberto → e-mail aberto → abriu a pesquisa → respondeu. */
+function pvSituacao(p){
+  if(p.status!=='enviada') return PV_ST[p.status]||['gray',p.status];
+  if(p.visitadaEm) return ['blue','abriu a pesquisa · sem resposta'];
+  if(p.abertoEm) return ['blue','e-mail aberto · sem resposta'];
+  return ['gray','enviado · ainda não aberto'];
+}
+function pvTrilha(p){
+  const t=[];
+  if(p.enviadaEm) t.push('✉ enviado '+pvDH(p.enviadaEm)+(p.envios>1?' ('+p.envios+'×)':''));
+  if(p.abertoEm) t.push('👁 e-mail aberto '+pvDH(p.abertoEm)+(p.aberturas>1?' ('+p.aberturas+'×)':''));
+  if(p.visitadaEm) t.push('🔗 abriu a pesquisa '+pvDH(p.visitadaEm)+(p.visitas>1?' ('+p.visitas+'×)':''));
+  if(p.respondidaEm) t.push('✅ respondeu '+pvDH(p.respondidaEm));
+  return t;
+}
+/** Barra de satisfação: como os clientes nos veem e onde melhorar. */
+function pvSatisfacao(d){
+  const r=d.resumo, m=v=>v==null?'—':v.toFixed(1).replace('.',',');
+  const pc=v=>v==null?'—':String(v).replace('.',',')+'%';
+  const nivel=x=>x>=80?['#1f8a4c','Ótima']:x>=60?['#3f7d3a','Boa']:x>=40?['#b8912b','Regular']:['#c14a34','Ruim'];
+  const barra=(w,cor,h)=>`<div style="background:#ece8dc;border-radius:4px;height:${h||10}px;overflow:hidden"><div style="width:${Math.max(0,Math.min(100,w))}%;height:100%;background:${cor};border-radius:4px"></div></div>`;
+  const ROT={notaAtendimento:'Atendimento',notaQualidade:'Qualidade do produto',notaPrazo:'Prazo de entrega',notaPedido:'Pedido conforme o combinado'};
+  const card=(tit,corpo)=>`<div class="card" style="padding:14px 16px;min-width:0"><div style="font-weight:700;font-size:13px;margin-bottom:10px">${tit}</div>${corpo}</div>`;
+  // funil de engajamento
+  const e=r.enviadas||0;
+  const etapa=(rot,n,dica)=>`<div style="margin-bottom:9px" title="${esc(dica||'')}"><div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:3px"><span>${rot}</span><span><b>${n}</b> <span class="muted">${e?'· '+pc(Math.round(n/e*1000)/10):''}</span></span></div>${barra(e?n/e*100:0,'#3b5b7a',8)}</div>`;
+  const funil=card('📬 Convites — quem abriu e quem respondeu', e
+    ? etapa('Convites enviados',e)+etapa('E-mail aberto',r.abertas||0,'Leitor baixou a imagem do e-mail ou o cliente abriu o link. Aproximado: há leitor que bloqueia imagem.')+etapa('Abriu a pesquisa',r.visitadas||0,'Clicou no link (e-mail ou WhatsApp).')+etapa('Respondeu',r.respondidas||0)
+      +'<div class="muted" style="font-size:11px">"E-mail aberto" é aproximado (há leitor que bloqueia imagens). "Abriu a pesquisa" e "Respondeu" são exatos.</div>'
+    : '<div class="muted" style="font-size:12px">Nenhum convite enviado ainda.</div>');
+  if(!r.respondidas){
+    return `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:12px;margin-bottom:12px">${card('⭐ Satisfação do cliente','<div class="muted" style="font-size:12px">Ainda sem respostas. A barra de satisfação e o "onde melhorar" aparecem com a primeira avaliação.</div>')}${funil}</div>`;
+  }
+  const [corG,txtG]=nivel(r.satisfacaoPct);
+  const geral=`<div style="display:flex;align-items:baseline;gap:10px;margin-bottom:6px"><span style="font-size:30px;font-weight:800;color:${corG}">${r.satisfacaoPct}%</span><span style="font-weight:700">${txtG}</span><span class="muted" style="font-size:12px">média ${m(r.mediaGeral)} / 5 · ${r.respondidas} resposta(s)</span></div>${barra(r.satisfacaoPct,corG,14)}
+    <div style="display:flex;justify-content:space-between;font-size:10.5px;color:#8a8674;margin-top:3px"><span>Ruim</span><span>Regular</span><span>Boa</span><span>Ótima</span></div>`;
+  const crits=Object.keys(ROT).filter(k=>r.medias[k]!=null).sort((a,b)=>r.medias[a]-r.medias[b]);
+  const linhas=crits.map(k=>{ const v=r.medias[k], x=Math.round((v-1)/4*100), [cor]=nivel(x), dist=(r.distribuicao||{})[k]||[];
+    const fraco=k===r.pontoFraco && crits.length>1;
+    return `<div style="margin-top:11px"><div style="display:flex;justify-content:space-between;font-size:12.5px;margin-bottom:3px"><span>${ROT[k]}${fraco?' <span class="pill red" style="font-size:10.5px">👉 onde melhorar</span>':''}</span><b style="color:${cor}">${m(v)}</b></div>${barra(x,cor,8)}
+      <div class="muted" style="font-size:10.5px;margin-top:2px">${dist.map((n,i)=>(i+1)+'★ '+n).join(' · ')}</div></div>`; }).join('');
+  const recs=r.promotores+r.neutros+r.detratores;
+  const seg=(n,cor,rot)=>n?`<div title="${rot}: ${n}" style="flex:${n};background:${cor};height:100%"></div>`:'';
+  const nps=recs?`<div style="display:flex;align-items:baseline;gap:8px;margin-bottom:6px"><span style="font-size:24px;font-weight:800">${r.nps}</span><span class="muted" style="font-size:12px">NPS (de −100 a 100) · ${recs} nota(s) de 0 a 10</span></div>
+      <div style="display:flex;gap:2px;height:12px;border-radius:4px;overflow:hidden">${seg(r.detratores,'#c14a34','Detratores (0–6)')}${seg(r.neutros,'#b9b3a1','Neutros (7–8)')}${seg(r.promotores,'#1f8a4c','Promotores (9–10)')}</div>
+      <div style="display:flex;gap:12px;font-size:11.5px;margin-top:5px"><span style="color:#c14a34">● detratores ${r.detratores}</span><span class="muted">● neutros ${r.neutros}</span><span style="color:#1f8a4c">● promotores ${r.promotores}</span></div>`
+    :'<div class="muted" style="font-size:12px">Nenhum cliente deu a nota de recomendação ainda.</div>';
+  const coms=d.pesquisas.filter(p=>p.status==='respondida'&&p.comentario).slice(0,3)
+    .map(p=>`<div style="border-left:3px solid #e6dcc0;padding:2px 0 2px 8px;margin-top:8px;font-size:12px">"${esc(p.comentario.length>160?p.comentario.slice(0,160)+'…':p.comentario)}"<div class="muted" style="font-size:10.5px">${esc(p.cliente)}${p.pedido?' · '+esc(p.pedido):''} · ${pvData(p.respondidaEm)}</div></div>`).join('');
+  return `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:12px;margin-bottom:12px">
+    ${card('⭐ Satisfação do cliente', geral+linhas)}
+    <div style="display:flex;flex-direction:column;gap:12px;min-width:0">${card('📣 Recomendaria a empresa?', nps)}${funil}</div>
+    ${coms?card('💬 O que os clientes disseram', coms):''}
+  </div>`;
+}
 function pvData(v){ return v?new Date(v).toLocaleDateString('pt-BR'):'—'; }
 function pvNota(n){ if(n==null) return '<span class="muted">—</span>'; const cor=n<=2?'#c14a34':(n===3?'#8a6a00':'#1f8a4c'); return `<b style="color:${cor}">${n}</b>`; }
 function pvRec(n){ if(n==null) return '<span class="muted">—</span>'; const cor=n<=6?'#c14a34':(n<=8?'#8a6a00':'#1f8a4c'); return `<b style="color:${cor}">${n}</b>`; }
@@ -7770,19 +7835,18 @@ async function viewPosVenda(c){
   c.innerHTML = toolbar('Pós-venda', null, null,
       `<select id="pv_f" class="inp" onchange="APP.pvRender()" style="font-size:12px;padding:6px 8px">
          <option value="">Todas as entregas</option><option value="critica">Avaliação baixa sem retorno</option><option value="respondida">Respondidas</option>
-         <option value="pendente">A enviar</option><option value="enviada">Aguardando resposta</option><option value="sem_contato">Sem e-mail</option></select>
+         <option value="pendente">A enviar</option><option value="enviada">Aguardando resposta</option><option value="aberto">Abriram e não responderam</option><option value="naoaberto">Ainda não abriram</option><option value="sem_contato">Sem e-mail</option></select>
        <input id="pv_busca" class="inp" placeholder="buscar cliente, pedido, NF…" oninput="APP.pvRender()" style="width:210px;font-size:12px;padding:6px 8px">
        <button class="btn-sm" onclick="APP.pvConfig()">⚙️ Configurar</button>`)
     + `<div class="muted" style="font-size:12px;margin:-4px 0 10px">O sistema identifica que o cliente recebeu pelo <b>canhoto assinado</b> (sem canhoto, ${cf.diasAposSaida} dia(s) após a saída) e abre a pesquisa de satisfação daquela entrega. Envio automático do convite: ${cf.automatico?'<span class="pill green">LIGADO · '+esc(cf.horario)+'</span>':'<span class="pill gray">desligado</span>'}${d.emailConfigurado?'':' <span class="pill red">e-mail em modo simulado</span>'}</div>`
     + `<div style="display:flex;gap:14px;flex-wrap:wrap;margin-bottom:12px">
-        ${kpi('Satisfação geral', r.mediaGeral==null?'—':m(r.mediaGeral)+' / 5', r.respondidas+' resposta(s)')}
-        ${kpi('Atendimento', m(r.medias.notaAtendimento), 'média de 1 a 5')}
-        ${kpi('Qualidade do produto', m(r.medias.notaQualidade), 'média de 1 a 5')}
-        ${kpi('Prazo de entrega', m(r.medias.notaPrazo), 'média de 1 a 5')}
+        ${kpi('Satisfação geral', r.satisfacaoPct==null?'—':r.satisfacaoPct+'%', r.mediaGeral==null?'sem respostas ainda':'média '+m(r.mediaGeral)+' / 5 · '+r.respondidas+' resposta(s)')}
         ${kpi('Recomendação (NPS)', r.nps==null?'—':String(r.nps), r.promotores+' promotor(es) · '+r.detratores+' detrator(es)')}
+        ${kpi('E-mails abertos', r.taxaAbertura==null?'—':String(r.taxaAbertura).replace('.',',')+'%', (r.abertas||0)+' de '+r.enviadas+' convite(s)')}
         ${kpi('Taxa de resposta', r.taxaResposta==null?'—':String(r.taxaResposta).replace('.',',')+'%', r.respondidas+' de '+r.enviadas+' convite(s)')}
         ${kpi('Avaliação baixa', String(r.criticasSemRetorno), 'sem retorno ao cliente')}
       </div>`
+    + pvSatisfacao(d)
     + (aEnviar.length?`<div style="margin-bottom:10px"><button class="btn-primary" onclick="APP.pvEnviarPendentes()">✉️ Enviar convite às ${aEnviar.length} entrega(s) a enviar</button></div>`:'')
     + `<div id="pv_wrap"></div>`
     + `<h3 style="font-size:14px;margin:18px 0 6px">🚚 Despachadas aguardando confirmação de entrega (${d.emTransito.length})</h3>
@@ -7795,14 +7859,17 @@ function pvRender(){
   const f=val('pv_f'), q=bnorm(val('pv_busca'));
   let list=d.pesquisas;
   if(f==='critica') list=list.filter(p=>pvCritica(p)&&!p.tratadaEm);
+  else if(f==='aberto') list=list.filter(p=>p.status==='enviada'&&(p.abertoEm||p.visitadaEm));
+  else if(f==='naoaberto') list=list.filter(p=>p.status==='enviada'&&!p.abertoEm&&!p.visitadaEm);
   else if(f) list=list.filter(p=>p.status===f);
   if(q){ const t=q.split(/\s+/); list=list.filter(p=>{ const s=bnorm([p.cliente,p.pedido,p.nf,p.expedicao,p.comentario,p.respondeuNome].filter(Boolean).join(' ')); return t.every(x=>s.includes(x)); }); }
   if(!list.length){ wrap.innerHTML=panelTable(null,null, d.pesquisas.length?'Nenhuma entrega para esse filtro.':'Nenhuma entrega identificada ainda. Assim que uma expedição despachada tiver o canhoto anexado, ela aparece aqui.'); }
   else wrap.innerHTML=panelTable(
     ['Entrega','Cliente','Pedido / NF','Situação','Atend.','Qualid.','Prazo','Pedido','Recom.','Comentário','Ações'],
     list.map(p=>{
-      const st=PV_ST[p.status]||['gray',p.status];
-      const quando = p.status==='respondida' ? 'em '+pvData(p.respondidaEm) : (p.enviadaEm ? 'convite em '+pvData(p.enviadaEm)+(p.envios>1?' ('+p.envios+'×)':'') : (p.status==='agrupada'?'cliente já recebeu convite recente':''));
+      const st=pvSituacao(p);
+      const trilha=pvTrilha(p);
+      const quando = trilha.length ? trilha.join('\n') : (p.status==='agrupada'?'cliente já recebeu convite recente':'');
       const crit = pvCritica(p) ? `<div style="margin-top:3px"><span class="pill red" title="${esc(p.criticos.join(', '))}">⚠ ${esc(p.criticos.join(', '))}</span></div>` + (p.tratadaEm?`<div style="margin-top:3px"><span class="pill green" title="${esc(p.tratativa||'')}">retorno dado em ${pvData(p.tratadaEm)}</span></div>`:'') : '';
       const com = p.comentario ? `<span title="${esc(p.comentario)}">${esc(p.comentario.length>90?p.comentario.slice(0,90)+'…':p.comentario)}</span>` : '<span class="muted">—</span>';
       const b=[];
@@ -7820,7 +7887,7 @@ function pvRender(){
         `${pvData(p.entregueEm)}<br><span class="muted" style="font-size:11px">${esc(PV_ORIGEM[p.entregaOrigem]||p.entregaOrigem)}</span>`,
         `<b>${esc(p.cliente)}</b>${p.emailDestino?'<br><span class="muted" style="font-size:11px">'+esc(p.emailDestino)+'</span>':''}${p.respondeuNome?'<br><span style="font-size:11px">por '+esc(p.respondeuNome)+'</span>':''}`,
         `${p.pedido?'<b>'+esc(p.pedido)+'</b>':'<span class="muted">—</span>'}${p.nf?'<br><span class="muted" style="font-size:11px">NF '+esc(p.nf)+'</span>':''}${p.expedicao?'<br><span class="muted" style="font-size:11px">'+esc(p.expedicao)+(p.pecas?' · '+p.pecas+' pç':'')+'</span>':''}`,
-        `<span class="pill ${st[0]}">${esc(st[1])}</span>${quando?'<br><span class="muted" style="font-size:11px">'+esc(quando)+'</span>':''}${crit}`,
+        `<span class="pill ${st[0]}">${esc(st[1])}</span>${quando?'<br><span class="muted" style="font-size:11px;white-space:pre-line">'+esc(quando)+'</span>':''}${crit}`,
         pvNota(p.notaAtendimento), pvNota(p.notaQualidade), pvNota(p.notaPrazo), pvNota(p.notaPedido), pvRec(p.recomenda),
         com, b.join(' ')||'<span class="muted">—</span>',
       ];
@@ -7859,10 +7926,15 @@ async function pvEnviar(ids){
   const um=ids.length===1?pvAchar(ids[0]):null;
   if(!(await uiConfirm({tipo:'warn', titulo: um?('Enviar o convite para '+um.cliente+'?'):('Enviar o convite a '+ids.length+' cliente(s)?'), ok:'Enviar', cancel:'Voltar',
     msg:(um?('O e-mail vai para '+(um.emailDestino||'—')+'. '):'Cada cliente recebe um e-mail com o link da pesquisa da sua entrega. ')+(sim?'ATENÇÃO: o e-mail do sistema está em modo simulado — nada sai de verdade.':'')}))) return;
-  uiSpinnerOpen({nota:'Enviando convite'+(ids.length>1?'s':'')});
+  const plural=ids.length>1;
+  uiSpinnerOpen({pin:'✉', hint:'Enviando por e-mail · não feche esta janela', passos:[
+    {st:'Carregando envio…', sub:'Preparando o convite da pesquisa'+(plural?' de '+ids.length+' cliente(s)':'')},
+    {st:'Enviando convite'+(plural?'s':'')+'…', sub:'Entregando o e-mail ao servidor'},
+  ]});
   try{
     const r=await api('/pos-venda/enviar',{method:'POST',body:{ids},silent:true});
-    uiSpinnerClose();
+    if(r.enviadas) await uiSpinnerDone('Enviado', r.enviadas+' convite(s) enviado(s)'+(r.simulado?' (simulado)':''));
+    else uiSpinnerClose();
     const partes=[r.enviadas+' convite(s) enviado(s)'+(r.simulado?' (simulado)':'')];
     if(r.semEmail) partes.push(r.semEmail+' sem e-mail');
     if(r.falhas) partes.push(r.falhas+' falha(s): '+(r.detalhes||[]).join(' | '));

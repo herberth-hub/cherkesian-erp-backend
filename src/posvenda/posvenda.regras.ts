@@ -4,7 +4,9 @@
  * 1. Quando o sistema considera que o cliente RECEBEU o pedido.
  * 2. O que é uma resposta válida da pesquisa.
  * 3. O que é uma avaliação CRÍTICA (precisa de retorno da casa).
- * 4. Indicadores: média por critério, NPS, taxa de resposta.
+ * 4. Indicadores: média por critério, NPS, taxa de resposta, funil de
+ *    engajamento (enviado → e-mail aberto → abriu a pesquisa → respondeu) e o
+ *    "onde melhorar" (critério com a menor média).
  */
 
 export const CRITERIOS = ['notaAtendimento', 'notaQualidade', 'notaPrazo', 'notaPedido'] as const;
@@ -121,8 +123,19 @@ export const ehCritica = (p: NotasPesquisa): boolean => criteriosCriticos(p).len
 
 export interface ResumoPosVenda {
   enviadas: number;
+  /** Convites cujo e-mail foi aberto (pixel) OU cuja pesquisa foi aberta/respondida — quem abriu o link leu o convite. */
+  abertas: number;
+  /** Abriram a página da pesquisa (clicaram no link do e-mail ou do WhatsApp). */
+  visitadas: number;
   respondidas: number;
+  taxaAbertura: number | null; // % sobre enviadas
   taxaResposta: number | null; // %
+  /** Índice de satisfação 0–100: média geral (1 a 5) levada para porcentagem. */
+  satisfacaoPct: number | null;
+  /** Quantas notas 1, 2, 3, 4 e 5 cada critério recebeu (posição 0 = nota 1). */
+  distribuicao: Record<Criterio, number[]>;
+  /** Critério com a MENOR média (empate: o primeiro da lista) — onde melhorar primeiro. */
+  pontoFraco: Criterio | null;
   medias: Record<Criterio, number | null>;
   mediaGeral: number | null;
   nps: number | null; // -100 a 100
@@ -135,26 +148,51 @@ export interface ResumoPosVenda {
 
 const media = (ns: number[]): number | null => (ns.length ? Math.round((ns.reduce((a, b) => a + b, 0) / ns.length) * 100) / 100 : null);
 
-export function resumir(pesquisas: Array<NotasPesquisa & { status: string; tratadaEm?: Date | null }>): ResumoPosVenda {
+export interface PesquisaParaResumo extends NotasPesquisa {
+  status: string;
+  tratadaEm?: Date | null;
+  abertoEm?: Date | null;
+  visitadaEm?: Date | null;
+}
+
+const pct = (parte: number, total: number): number | null => (total ? Math.round((parte / total) * 1000) / 10 : null);
+
+export function resumir(pesquisas: PesquisaParaResumo[]): ResumoPosVenda {
   const resp = pesquisas.filter((p) => p.status === 'respondida');
-  const enviadas = pesquisas.filter((p) => p.status === 'enviada' || p.status === 'respondida').length;
+  const convidadas = pesquisas.filter((p) => p.status === 'enviada' || p.status === 'respondida');
+  const enviadas = convidadas.length;
+  const visitadas = convidadas.filter((p) => p.visitadaEm || p.status === 'respondida').length;
+  const abertas = convidadas.filter((p) => p.abertoEm || p.visitadaEm || p.status === 'respondida').length;
   const medias = {} as Record<Criterio, number | null>;
+  const distribuicao = {} as Record<Criterio, number[]>;
   const todas: number[] = [];
+  let pontoFraco: Criterio | null = null;
   for (const c of CRITERIOS) {
     const ns = resp.map((p) => p[c]).filter((n): n is number => typeof n === 'number');
     medias[c] = media(ns);
+    distribuicao[c] = [1, 2, 3, 4, 5].map((v) => ns.filter((n) => n === v).length);
     todas.push(...ns);
+    const m = medias[c];
+    if (m != null && (pontoFraco === null || m < (medias[pontoFraco] as number))) pontoFraco = c;
   }
+  const mediaGeral = media(todas);
   const recs = resp.map((p) => p.recomenda).filter((n): n is number => typeof n === 'number');
   const promotores = recs.filter((n) => n >= 9).length;
   const detratores = recs.filter((n) => n <= 6).length;
   const criticas = resp.filter(ehCritica);
   return {
     enviadas,
+    abertas,
+    visitadas,
     respondidas: resp.length,
-    taxaResposta: enviadas ? Math.round((resp.length / enviadas) * 1000) / 10 : null,
+    taxaAbertura: pct(abertas, enviadas),
+    taxaResposta: pct(resp.length, enviadas),
+    // da média SEM arredondar, para o % não herdar o arredondamento da média
+    satisfacaoPct: todas.length ? Math.round(((todas.reduce((x, y) => x + y, 0) / todas.length - 1) / 4) * 100) : null,
+    distribuicao,
+    pontoFraco,
     medias,
-    mediaGeral: media(todas),
+    mediaGeral,
     nps: recs.length ? Math.round(((promotores - detratores) / recs.length) * 100) : null,
     promotores,
     neutros: recs.length - promotores - detratores,
@@ -186,4 +224,37 @@ export function textoDoConvite(o: { contato?: string | null; empresa: string; pe
       o.empresa,
     ].join('\n'),
   };
+}
+
+const escHtml = (v: string) => v.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+/**
+ * Versão HTML do MESMO convite (o texto puro continua indo junto, para quem lê
+ * sem HTML). Leva um botão para a pesquisa e, se `pixel` vier, a imagem 1×1 que
+ * avisa o ERP quando o e-mail é aberto. Abertura por imagem é APROXIMADA: há
+ * leitor que bloqueia imagens (não conta) e há o Apple Mail, que baixa a imagem
+ * antes de a pessoa abrir (conta antes). O sinal firme é o clique no link.
+ */
+export function htmlDoConvite(o: { contato?: string | null; empresa: string; pedido?: string | null; link: string; pixel?: string | null }): string {
+  const ola = o.contato && o.contato.trim() ? `Olá, ${escHtml(o.contato.trim().split(/\s+/)[0])}.` : 'Olá.';
+  const ref = o.pedido ? `o pedido <b>${escHtml(o.pedido)}</b>` : 'o seu pedido';
+  const emp = escHtml(o.empresa);
+  const link = escHtml(o.link);
+  return [
+    '<!doctype html><html lang="pt-BR"><body style="margin:0;background:#f6f3ea;font-family:Arial,Helvetica,sans-serif;color:#1f1d17">',
+    '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f6f3ea;padding:24px 12px"><tr><td align="center">',
+    '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;background:#ffffff;border:1px solid #e6e0cf;border-radius:12px">',
+    `<tr><td style="padding:24px 24px 8px;font-size:12px;letter-spacing:1px;text-transform:uppercase;color:#b8912b;font-weight:bold">${emp}</td></tr>`,
+    `<tr><td style="padding:0 24px;font-size:15px;line-height:1.5">`,
+    `<p style="margin:8px 0">${ola}</p>`,
+    `<p style="margin:8px 0">Identificamos que ${ref} foi entregue. Queremos saber como foi a sua experiência com a ${emp}.</p>`,
+    '<p style="margin:8px 0">São 4 notas rápidas (atendimento, qualidade do produto, prazo de entrega e conferência do pedido) e um espaço livre para comentar. Leva menos de 1 minuto.</p>',
+    '</td></tr>',
+    `<tr><td align="center" style="padding:18px 24px"><a href="${link}" style="display:inline-block;background:#1f1d17;color:#ffffff;text-decoration:none;font-weight:bold;font-size:15px;padding:13px 28px;border-radius:8px">Avaliar a entrega</a></td></tr>`,
+    `<tr><td style="padding:0 24px 8px;font-size:12px;color:#6f6a5a">Se o botão não abrir, copie este endereço: <a href="${link}" style="color:#6f6a5a">${link}</a></td></tr>`,
+    `<tr><td style="padding:8px 24px 24px;font-size:14px;line-height:1.5"><p style="margin:8px 0">Sua resposta chega direto à nossa diretoria e é usada para corrigir o que não foi bem.</p><p style="margin:8px 0">Obrigado,<br>${emp}</p></td></tr>`,
+    '</table></td></tr></table>',
+    o.pixel ? `<img src="${escHtml(o.pixel)}" width="1" height="1" alt="" style="display:block;width:1px;height:1px;border:0">` : '',
+    '</body></html>',
+  ].join('');
 }

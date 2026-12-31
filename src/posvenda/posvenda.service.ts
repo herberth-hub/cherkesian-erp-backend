@@ -3,10 +3,12 @@ import { ConfigService } from '@nestjs/config';
 import { randomBytes } from 'crypto';
 import { PrismaService } from '../prisma/prisma.service';
 import { EmailService } from '../email/email.service';
-import { criteriosCriticos, ehPedidoDeMarketplace, identificarEntrega, resumir, textoDoConvite, validarResposta } from './posvenda.regras';
+import { criteriosCriticos, ehPedidoDeMarketplace, htmlDoConvite, identificarEntrega, resumir, textoDoConvite, validarResposta } from './posvenda.regras';
 
 const DIA = 86_400_000;
 const emailValido = (e?: string | null) => !!e && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e.trim());
+/** O token da pesquisa é randomBytes(18) em base64url = 24 caracteres. Fora disso nem vai ao banco. */
+const tokenValido = (t?: string | null) => !!t && /^[A-Za-z0-9_-]{24}$/.test(t);
 
 /**
  * PÓS-VENDA — pesquisa de satisfação por ENTREGA.
@@ -159,9 +161,17 @@ export class PosVendaService implements OnModuleInit {
 
   // -------------------------------------------------------------------- tela
 
+  private baseUrl(): string {
+    return (this.config.get<string>('PORTAL_URL') || 'https://portal.hcqualitycorp.com.br').replace(/\/+$/, '');
+  }
+
   private linkDaPesquisa(token: string): string {
-    const base = (this.config.get<string>('PORTAL_URL') || 'https://portal.hcqualitycorp.com.br').replace(/\/+$/, '');
-    return `${base}/pesquisa.html?t=${encodeURIComponent(token)}`;
+    return `${this.baseUrl()}/pesquisa.html?t=${encodeURIComponent(token)}`;
+  }
+
+  /** Imagem 1×1 do convite: quando o leitor de e-mail a baixa, o ERP sabe que o e-mail foi aberto. */
+  private pixelDaPesquisa(token: string): string {
+    return `${this.baseUrl()}/api/v1/pesquisa/${encodeURIComponent(token)}/a.gif`;
   }
 
   async painel(empresaId: number) {
@@ -236,8 +246,12 @@ export class PosVendaService implements OnModuleInit {
     return (filial?.nomeFantasia || filial?.nome || 'HC Quality').trim();
   }
 
-  /** Prévia do convite de uma pesquisa (o texto exato que o cliente recebe). */
-  async previa(empresaId: number, id: number) {
+  /**
+   * Prévia do convite de uma pesquisa (o texto exato que o cliente recebe).
+   * O HTML da prévia vai SEM a imagem de rastreio — abrir a prévia no ERP não
+   * pode contar como "cliente abriu o e-mail". O envio monta com a imagem.
+   */
+  async previa(empresaId: number, id: number, comPixel = false) {
     const p = await this.prisma.pesquisaSatisfacao.findUnique({ where: { id } });
     if (!p || p.empresaId !== empresaId) throw new NotFoundException('Pesquisa não encontrada.');
     const [cli, ped, empresa] = await Promise.all([
@@ -245,8 +259,10 @@ export class PosVendaService implements OnModuleInit {
       p.pedidoId ? this.prisma.pedido.findUnique({ where: { id: p.pedidoId }, select: { numero: true } }) : null,
       this.empresaDoPedido(empresaId, p.pedidoId),
     ]);
-    const t = textoDoConvite({ contato: cli?.contato, empresa, pedido: ped?.numero, link: this.linkDaPesquisa(p.token) });
-    return { para: p.emailDestino, ...t, remetente: empresa };
+    const base = { contato: cli?.contato, empresa, pedido: ped?.numero, link: this.linkDaPesquisa(p.token) };
+    const t = textoDoConvite(base);
+    const html = htmlDoConvite({ ...base, pixel: comPixel ? this.pixelDaPesquisa(p.token) : null });
+    return { para: p.emailDestino, ...t, html, remetente: empresa };
   }
 
   /**
@@ -277,8 +293,8 @@ export class PosVendaService implements OnModuleInit {
     for (const p of alvo) {
       if (!emailValido(p.emailDestino)) { r.semEmail++; continue; }
       if (!manual && jaContatado.has(p.clienteId)) { agrupar.push(p.id); continue; }
-      const pv = await this.previa(empresaId, p.id);
-      const envio = await this.email.enviar({ para: p.emailDestino as string, assunto: pv.assunto, texto: pv.texto, remetenteNome: pv.remetente });
+      const pv = await this.previa(empresaId, p.id, true);
+      const envio = await this.email.enviar({ para: p.emailDestino as string, assunto: pv.assunto, texto: pv.texto, html: pv.html, remetenteNome: pv.remetente });
       if (!envio.enviado && !envio.simulado) { r.falhas++; r.detalhes.push(`#${p.id}: ${envio.detalhe}`); continue; }
       await this.prisma.pesquisaSatisfacao.update({ where: { id: p.id }, data: { status: 'enviada', enviadaEm: new Date(), envios: { increment: 1 } } });
       jaContatado.add(p.clienteId);
@@ -303,10 +319,35 @@ export class PosVendaService implements OnModuleInit {
 
   // ----------------------------------------------------------------- público
 
+  /**
+   * O leitor de e-mail baixou a imagem do convite = e-mail aberto. Guarda a 1ª
+   * abertura e soma as seguintes. Nunca falha para quem chama (é uma imagem).
+   */
+  async registrarAbertura(token: string): Promise<void> {
+    if (!tokenValido(token)) return;
+    try {
+      const r = await this.prisma.pesquisaSatisfacao.updateMany({ where: { token }, data: { aberturas: { increment: 1 } } });
+      if (r.count) await this.prisma.pesquisaSatisfacao.updateMany({ where: { token, abertoEm: null }, data: { abertoEm: new Date() } });
+    } catch (e) {
+      this.logger.warn(`Abertura do convite não registrada: ${String(e)}`);
+    }
+  }
+
+  /** A página da pesquisa foi aberta pelo link (sinal firme de que o cliente viu o convite). */
+  private async registrarVisita(id: number): Promise<void> {
+    try {
+      await this.prisma.pesquisaSatisfacao.update({ where: { id }, data: { visitas: { increment: 1 } } });
+      await this.prisma.pesquisaSatisfacao.updateMany({ where: { id, visitadaEm: null }, data: { visitadaEm: new Date() } });
+    } catch (e) {
+      this.logger.warn(`Visita à pesquisa não registrada: ${String(e)}`);
+    }
+  }
+
   /** Dados que a página pública mostra — só o necessário para o cliente reconhecer a entrega. */
   async publico(token: string) {
     const p = token ? await this.prisma.pesquisaSatisfacao.findUnique({ where: { token } }) : null;
     if (!p) throw new NotFoundException('Pesquisa não encontrada. Confira o link recebido.');
+    if (p.status !== 'respondida') await this.registrarVisita(p.id);
     const [ped, exp, empresa] = await Promise.all([
       p.pedidoId ? this.prisma.pedido.findUnique({ where: { id: p.pedidoId }, select: { numero: true, itens: { select: { descricao: true, quantidade: true } } } }) : null,
       this.prisma.expedicao.findUnique({ where: { id: p.expedicaoId }, select: { itens: true, pecas: true, nf: true } }),

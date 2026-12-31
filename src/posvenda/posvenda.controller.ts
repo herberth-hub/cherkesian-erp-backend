@@ -1,7 +1,7 @@
-import { Body, Controller, Get, HttpCode, HttpStatus, Param, ParseIntPipe, Post, Req } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, HttpStatus, Param, ParseIntPipe, Post, Req, Res } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import { IsArray, IsBoolean, IsInt, IsOptional, IsString, Matches, Max, MaxLength, Min, MinLength } from 'class-validator';
-import { Request } from 'express';
+import { Request, Response } from 'express';
 import { PosVendaService } from './posvenda.service';
 import { Areas } from '../common/decorators/acesso.decorator';
 import { Public } from '../common/decorators/public.decorator';
@@ -75,11 +75,30 @@ export class PosVendaController {
  * link (token aleatório de 24 caracteres) responde. Limite de chamadas apertado
  * para ninguém varrer tokens.
  */
+/** GIF transparente de 1×1 (43 bytes) — a "imagem" que o convite carrega. */
+const GIF_1X1 = Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 'base64');
+
 @Public()
 @Throttle({ default: { limit: 20, ttl: 60000 } })
 @Controller('pesquisa')
 export class PesquisaPublicaController {
   constructor(private readonly service: PosVendaService) {}
+
+  /** Imagem de rastreio do convite: registra "e-mail aberto" e devolve 1×1 transparente. */
+  @Get(':token/a.gif')
+  async aberto(@Param('token') token: string, @Res() res: Response) {
+    await this.service.registrarAbertura(token);
+    res.set({
+      'Content-Type': 'image/gif',
+      'Content-Length': String(GIF_1X1.length),
+      // sem cache: cada abertura pede a imagem de novo
+      'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0',
+      Pragma: 'no-cache',
+      // o webmail carrega de outro domínio — o helmet põe same-origin por padrão
+      'Cross-Origin-Resource-Policy': 'cross-origin',
+    });
+    res.status(200).end(GIF_1X1);
+  }
 
   @Get(':token')
   ver(@Param('token') token: string) {

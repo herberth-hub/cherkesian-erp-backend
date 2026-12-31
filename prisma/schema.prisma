@@ -2050,6 +2050,13 @@ model PesquisaSatisfacao {
   emailDestino    String?
   enviadaEm       DateTime?
   envios          Int       @default(0)
+  // Rastreio do convite. abertoEm = 1ª vez que a imagem do e-mail foi baixada
+  // (APROXIMADO: leitor que bloqueia imagem não conta; Apple Mail conta antes).
+  // visitadaEm = 1ª vez que a página da pesquisa foi aberta pelo link (firme).
+  abertoEm        DateTime?
+  aberturas       Int       @default(0)
+  visitadaEm      DateTime?
+  visitas         Int       @default(0)
   respondidaEm    DateTime?
   notaAtendimento Int?                       // 1 a 5
   notaQualidade   Int?                       // 1 a 5

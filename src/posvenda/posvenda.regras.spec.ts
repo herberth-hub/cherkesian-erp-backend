@@ -1,4 +1,4 @@
-import { criteriosCriticos, ehCritica, ehPedidoDeMarketplace, identificarEntrega, resumir, textoDoConvite, validarResposta } from './posvenda.regras';
+import { criteriosCriticos, ehCritica, ehPedidoDeMarketplace, htmlDoConvite, identificarEntrega, resumir, textoDoConvite, validarResposta } from './posvenda.regras';
 
 const d = (s: string) => new Date(s);
 
@@ -135,5 +135,50 @@ describe('textoDoConvite', () => {
     const t = textoDoConvite({ empresa: 'HC QUALITY', link: 'L' });
     expect(t.texto.startsWith('Olá.')).toBe(true);
     expect(t.assunto).toBe('Como foi a sua entrega? — HC QUALITY');
+  });
+});
+
+describe('resumir — funil de engajamento e onde melhorar', () => {
+  const ontem = new Date('2026-12-30T12:00:00Z');
+  const r = resumir([
+    { status: 'enviada' },                                   // não abriu
+    { status: 'enviada', abertoEm: ontem },                   // só abriu o e-mail
+    { status: 'enviada', visitadaEm: ontem },                 // abriu a pesquisa (pixel bloqueado) e não respondeu
+    { status: 'respondida', notaAtendimento: 5, notaQualidade: 4, notaPrazo: 2, notaPedido: 5, recomenda: 9 },
+    { status: 'respondida', notaAtendimento: 5, notaQualidade: 5, notaPrazo: 3, notaPedido: null, recomenda: 10 },
+    { status: 'pendente', abertoEm: ontem },                  // ainda não enviada: fora do funil
+  ]);
+  it('conta aberturas: pixel, visita ou resposta (quem respondeu leu)', () => {
+    expect(r.enviadas).toBe(5);
+    expect(r.abertas).toBe(4);
+    expect(r.visitadas).toBe(3);
+    expect(r.respondidas).toBe(2);
+    expect(r.taxaAbertura).toBe(80);
+    expect(r.taxaResposta).toBe(40);
+  });
+  it('distribuição das notas e critério mais fraco', () => {
+    expect(r.distribuicao.notaPrazo).toEqual([0, 1, 1, 0, 0]);
+    expect(r.distribuicao.notaPedido).toEqual([0, 0, 0, 0, 1]);
+    expect(r.pontoFraco).toBe('notaPrazo');
+  });
+  it('índice de satisfação em % (1 = 0%, 5 = 100%)', () => {
+    // notas: 5,4,2,5,5,5,3 → média 4,14 → (4,14-1)/4 = 78,6%
+    expect(r.satisfacaoPct).toBe(79);
+    expect(resumir([{ status: 'pendente' }]).satisfacaoPct).toBeNull();
+    expect(resumir([{ status: 'pendente' }]).pontoFraco).toBeNull();
+  });
+});
+
+describe('htmlDoConvite', () => {
+  it('leva o botão com o link, o pixel e escapa o que vem do cadastro', () => {
+    const h = htmlDoConvite({ contato: 'Ana <b>Maria</b>', empresa: 'HC & Cia', pedido: 'PV284', link: 'https://x/pesquisa.html?t=abc', pixel: 'https://x/api/v1/pesquisa/abc/a.gif' });
+    expect(h).toContain('href="https://x/pesquisa.html?t=abc"');
+    expect(h).toContain('src="https://x/api/v1/pesquisa/abc/a.gif"');
+    expect(h).toContain('HC &amp; Cia');
+    expect(h).toContain('Olá, Ana');
+    expect(h).not.toContain('<b>Maria');
+  });
+  it('sem pixel não tem imagem', () => {
+    expect(htmlDoConvite({ empresa: 'HC', link: 'https://x' })).not.toContain('<img');
   });
 });
